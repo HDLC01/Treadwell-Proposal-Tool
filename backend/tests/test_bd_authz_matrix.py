@@ -183,8 +183,7 @@ def request_for(bd_db, method, template, role):
     the role check (so the check is the door, not the handler)."""
     if template.startswith("/api/bd/tasks/"):
         url = template.replace("{id}", "303" if template.endswith("/reopen") else "302")
-    elif template in ("/api/bd/contacts/{id}/archive", "/api/bd/contacts/{id}/confirm",
-                      "/api/bd/contacts/{id}/merge"):
+    elif template in ("/api/bd/contacts/{id}/confirm", "/api/bd/contacts/{id}/merge"):
         url = template.replace("{id}", str(THROWAWAY_CONTACT))
     elif template.startswith("/api/bd/contacts/{id}"):
         url = template.replace("{id}", str(SHARED_CONTACT))
@@ -378,8 +377,8 @@ def test_ten_more_with_a_malformed_or_non_salesperson_owner_is_404_not_a_bypass(
 
 def test_a_salesperson_reads_and_edits_a_colleagues_contact(bd_seeded, bd_db, bd_as_user):
     """The contract has no "own" rule on a contact (unlike the week and the task buttons): the whole
-    team shares the list, so Blair reads, edits, confirms, logs a note on and archives a contact Avery
-    owns, and the contact stays Avery's."""
+    team shares the list, so Blair reads, edits, confirms and logs a note on a contact Avery owns, and the
+    contact stays Avery's. Archive is the account's owner's (#1017): Blair may not archive Avery's account."""
     cid = SHARED_CONTACT
     assert bd_db.execute("select owner_id from bd.contacts where id = %s", (cid,)).fetchone()["owner_id"] == 1
     for uid in UID.values():
@@ -392,8 +391,9 @@ def test_a_salesperson_reads_and_edits_a_colleagues_contact(bd_seeded, bd_db, bd
     assert blair.post("/api/bd/contacts/%d/confirm" % cid, json={"confirmed": True}).status_code == 200
     log = blair.post("/api/bd/contacts/%d/interactions" % cid, json={"kind": "note", "summary": "Blair's note"})
     assert log.status_code == 200 and log.json()["interaction"]["user"]["id"] == BLAIR
-    assert blair.post("/api/bd/contacts/%d/archive" % cid, json={"archived": True}).status_code == 200
-    assert bd_db.execute("select archived_at from bd.contacts where id = %s", (cid,)).fetchone()["archived_at"]
+    co = bd_db.execute("select company_id from bd.contacts where id = %s", (cid,)).fetchone()["company_id"]
+    assert blair.post("/api/bd/contacts/accounts/%d/archive" % co, json={"archived": True}).status_code == 403
+    assert bd_db.execute("select archived_at from bd.companies where id = %s", (co,)).fetchone()["archived_at"] is None
 
 
 def test_a_salesperson_may_hand_a_contact_to_another_owner_by_the_contract(bd_seeded, bd_db, bd_as_user):
@@ -407,26 +407,29 @@ def test_a_salesperson_may_hand_a_contact_to_another_owner_by_the_contract(bd_se
 
 
 def test_a_patch_cannot_restore_or_archive_a_contact_by_an_archived_key(bd_seeded, bd_db, bd_as_user):
-    """Archiving and restoring go through POST .../archive only. A PATCH that names archived_at or
-    archived is taken for its other fields and leaves the archive as it was, both ways."""
+    """Archiving and restoring go through POST /api/bd/contacts/accounts/{id}/archive only (#1017: the
+    company's archive). A PATCH that names archived_at or archived is taken for its other fields and leaves
+    the archive as it was, both ways."""
     cid = THROWAWAY_CONTACT
     avery = bd_as_user(1)
+    co = bd_db.execute("select company_id from bd.contacts where id = %s", (cid,)).fetchone()["company_id"]
+    emery = bd_as_user(5)
 
     def archived_at():
-        return bd_db.execute("select archived_at from bd.contacts where id = %s", (cid,)).fetchone()["archived_at"]
+        return bd_db.execute("select archived_at from bd.contacts_summary where id = %s", (cid,)).fetchone()["archived_at"]
 
     r = avery.patch("/api/bd/contacts/%d" % cid, json={"archived_at": "2026-11-01T09:00:00-06:00", "archived": True,
                                                        "notes": "live"})
     assert r.status_code == 200, r.text
     assert archived_at() is None, "a PATCH archived a live contact"
-    assert avery.post("/api/bd/contacts/%d/archive" % cid, json={"archived": True}).status_code == 200
+    assert emery.post("/api/bd/contacts/accounts/%d/archive" % co, json={"archived": True}).status_code == 200
     was = archived_at()
     assert was is not None
     r = avery.patch("/api/bd/contacts/%d" % cid, json={"archived_at": None, "archived": False, "notes": "n"})
     assert r.status_code == 200, r.text
-    row = bd_db.execute("select archived_at, notes from bd.contacts where id = %s", (cid,)).fetchone()
+    row = bd_db.execute("select archived_at, notes from bd.contacts_summary where id = %s", (cid,)).fetchone()
     assert (row["archived_at"], row["notes"]) == (was, "n"), "a PATCH restored an archived contact"
-    assert avery.post("/api/bd/contacts/%d/archive" % cid, json={"archived": False}).status_code == 200
+    assert emery.post("/api/bd/contacts/accounts/%d/archive" % co, json={"archived": False}).status_code == 200
     assert archived_at() is None
 
 

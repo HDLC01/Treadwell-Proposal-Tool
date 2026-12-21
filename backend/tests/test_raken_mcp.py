@@ -41,6 +41,7 @@ import raken
 import raken_actuals
 import raken_mcp
 import supabase_client
+from _log_text import without_timestamps
 from test_plan_vs_actual import CAL_ID, TODAY, FakeDrafts, FakeGoogle, mob
 from test_raken_actuals import FakeRaken, card, project, time_card_hits
 
@@ -874,7 +875,8 @@ def test_nothing_read_from_raken_reaches_the_log(client, google, mcp, caplog):
     with pytest.raises(raken.RakenError):
         raken_mcp.call_tool("list_projects", {})
     # The test client logs its own request addresses (logger "httpx2"); the app's lines are these.
-    text = "\n".join(r.getMessage() for r in caplog.records if r.name != "httpx2")
+    # The audit line's clock reading is out too: ":26.777..." in it is no leak.
+    text = without_timestamps("\n".join(r.getMessage() for r in caplog.records if r.name != "httpx2"))
     assert "raken mcp: connected" in text
     for leak in ("Secretname", "Hidden Name", "26.777", "r-made-up-uuid", "w-made-up-worker",
                  "made-up-mcp-access", "made-up-mcp-refresh", "made-up-mcp-code", "Leakyword",

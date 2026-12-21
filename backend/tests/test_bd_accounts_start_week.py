@@ -156,11 +156,13 @@ def test_next_weeks_list_keeps_it_when_next_week_is_its_start_week(bd_seeded, bd
     from bd import weekly
 
     bd_today("2026-11-06")
+    # This week finished, so nothing carries (#1012) and Nora is picked; then 301 is opened again below.
+    bd_db.execute("update bd.tasks set status = 'done', done_at = bd_now() where id in (301, 302)")
     nxt = weekly.build_batch(bd_db, AVERY, "2026-11-06")
     nora = [r["id"] for r in bd_db.execute("select id from bd.tasks where batch_id = %s and contact_id = %s",
                                            (nxt["batch"]["id"], NORA)).fetchall()]
     assert len(nora) == 1
-    # the build's rollover already closed this week's 301; reopen it as if it were still open
+    # this week's 301 was finished before the build; open it as if it were still open
     bd_db.execute("update bd.tasks set status = 'open', snoozed_until = null where id = 301")
     assert put(bd_as_user(AVERY), {"start_week": "2026-11-09"}).json()["calls_off"] == 1
     assert _task(bd_db, 301)[0] == "snoozed" and _task(bd_db, nora[0]) == ("open", None)

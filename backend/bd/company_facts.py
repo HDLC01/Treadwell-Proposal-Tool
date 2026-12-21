@@ -20,7 +20,9 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
   1. MISS_OUTCOMES          a miss is a call that reached nobody: a voicemail, or a call nobody
      (MISS_SQL, is_miss())  answered (outcome no_answer). It counts for the company, whoever was
                             called, by its Central date, since the last live talk with anyone there
-                            (a live talk with anyone there sets it back to 0). MISS_SQL and is_miss()
+                            (a live talk with anyone there sets it back to 0), and only from the
+                            company's restore day on (companies.cadence_from, #1018: a restored company
+                            starts fresh; the view's attempts_since_live does the same). MISS_SQL and is_miss()
                             are built from MISS_OUTCOMES; voicemails only would be
                             {"voicemail": ("voicemail",)}. The contact page's "Send follow-up" card
                             (routers/contacts.py _missed_call) reads MISS_SQL too. One separate
@@ -33,7 +35,7 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             person's own: their last_live_at is never laid over.
   3. score_facts()          the 3-day rest is the company's: last_attempt_at = the latest try (TRY_SQL)
                             with anyone there, so a company where anyone was tried in the last 3 days
-                            is left out of a new list and out of Give Me 10 More.
+                            is left out of a new list and out of Give me another.
      (2 and 3 are for the BD picks only: a due maintenance person keeps their own facts, as before
      #828, until the maintenance ticket makes that cycle the company's.)
   4. (gone, #1011)          nothing logged closes a company's row: only Done (or "Not this week")
@@ -60,6 +62,8 @@ And the row rules This Week and its buttons share:
      CALLABLE_SQL           was marked on which task; who on a row can still be called: a phone number,
                             and not marked not the right person there. With nobody left the row stays
                             open all the same (#1011) and the answer says so: only Done takes it off.
+                            A carried-over row (#1012) reads the marks of the rows it was carried from
+                            (TASK_LINE_SQL, through tasks.carried_from_task_id); no event is copied.
 
 PURE apart from load(); no clock: bd_today() is the caller's business date.
 """
@@ -77,28 +81,30 @@ MISS_SQL = "(" + " or ".join(
 # A try, for the 3-day rest: a call (any outcome) or a voicemail (contacts_summary.last_attempt_at's rule).
 TRY_SQL = "i.kind in ('call', 'voicemail')"
 
-# A live talk BD counts (interactions.counts_as_touch), dated on or before today, with someone at
-# company `co` who is not archived (#810's account last_live_at).
+# A live talk BD counts (interactions.counts_as_touch), dated on or before today, with anyone at company
+# `co` (#810's account last_live_at). An archive is the company's since #1017, never one person's, so nobody
+# at a company is left out of its own facts: an Archived account keeps them (its Archived tab row shows
+# them), and it is on no list to be scored.
 LIVE_AT_COMPANY = (
     "select max(i.occurred_at) as last_live_at from contacts c2 join interactions i on i.contact_id = c2.id"
-    " where c2.company_id = co.id and c2.archived_at is null and i.counts_as_touch"
+    " where c2.company_id = co.id and i.counts_as_touch"
     " and bd_date(i.occurred_at) <= bd_today()")
 
-# The Last connection (#858, GLOSSARY.md) with someone at company `co` who is not archived: the latest
-# of their own contacts_summary.last_connection_at (migration 010 holds the one counting rule).
+# The Last connection (#858, GLOSSARY.md) with anyone at company `co`: the latest of their own
+# contacts_summary.last_connection_at (migration 010 holds the one counting rule).
 CONNECTION_AT_COMPANY = (
     "select max(cs.last_connection_at) as last_connection_at from contacts_summary cs"
-    " where cs.company_id = co.id and cs.archived_at is null")
+    " where cs.company_id = co.id")
 
 _FACTS_SELECT = "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses"
 _FACTS_LIVE = " from companies co left join lateral (" + LIVE_AT_COMPANY + ") live on true"
 _FACTS_TRIES = (
     " left join lateral ("
     "   select max(i.occurred_at) filter (where " + TRY_SQL + ") as last_attempt_at,"
-    "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at))"
-    "     as misses"
+    "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at)"
+    "     and (co.cadence_from is null or bd_date(i.occurred_at) >= co.cadence_from)) as misses"
     "   from contacts c2 join interactions i on i.contact_id = c2.id"
-    "   where c2.company_id = co.id and c2.archived_at is null and bd_date(i.occurred_at) <= bd_today()"
+    "   where c2.company_id = co.id and bd_date(i.occurred_at) <= bd_today()"
     " ) tries on true"
     " where co.id = any(%s)")
 _FACTS_SQL = _FACTS_SELECT + _FACTS_LIVE + _FACTS_TRIES
@@ -110,10 +116,18 @@ EMPTY = {"last_live_at": None, "last_attempt_at": None, "misses": 0}
 # Marked "not the right person" on a task: the unconfirmed event not-right-person logs, which carries
 # the task id (data->>'task_id', compared as TEXT, so no event's data is ever cast). Over events `e`.
 NRP_EVENT = "e.kind = 'unconfirmed' and e.data->>'via' = 'not_right_person'"
-# The person `p` (contacts) was marked not the right person on one of %(tasks)s (task ids as text).
+# A carried-over row (#1012) keeps the marks made on the rows it was carried from: the tasks %(tasks)s
+# (ids as text) and every task they were copied from (tasks.carried_from_task_id, migration 024), as
+# text. No event is ever copied: the marks are read through the link.
+TASK_LINE_SQL = (
+    "with recursive line(id, up) as (select t.id, t.carried_from_task_id from tasks t"
+    " where t.id::text = any(%(tasks)s::text[])"
+    " union select t.id, t.carried_from_task_id from tasks t join line on t.id = line.up)"
+    " select id::text from line")
+# The person `p` (contacts) was marked not the right person on one of %(tasks)s or a task it carries on.
 NOT_RIGHT_PERSON_SQL = (
     "exists (select 1 from events e where " + NRP_EVENT + " and e.contact_id = p.id"
-    " and e.data->>'task_id' = any(%(tasks)s::text[]))")
+    " and e.data->>'task_id' in (" + TASK_LINE_SQL + "))")
 # Someone on a row who can still be called: a phone number, and not marked not the right person there.
 CALLABLE_SQL = "coalesce(btrim(p.phone), '') <> '' and not " + NOT_RIGHT_PERSON_SQL
 
@@ -136,13 +150,17 @@ def load(conn: Any, company_ids: Any, with_connection: bool = False) -> dict:
 
 
 def flagged(conn: Any, task_ids: Any) -> set:
-    """{(contact_id, task_id)}: who was marked not the right person on which of these tasks."""
-    ids = [str(i) for i in (task_ids or [])]
+    """{(contact_id, task_id)}: who was marked not the right person on which of these tasks, a mark on
+    a task one of them was carried from (#1012, carried_from_task_id) counting for it."""
+    ids = [int(i) for i in (task_ids or [])]
     if not ids:
         return set()
     return {(r["contact_id"], int(r["task_id"])) for r in conn.execute(
-        "select e.contact_id, e.data->>'task_id' as task_id from events e where " + NRP_EVENT +
-        " and e.data->>'task_id' = any(%s::text[])", (ids,)).fetchall()}
+        "with recursive line(task_id, id, up) as (select t.id, t.id, t.carried_from_task_id from tasks t"
+        " where t.id = any(%s) union select line.task_id, t.id, t.carried_from_task_id from tasks t"
+        " join line on t.id = line.up)"
+        " select distinct e.contact_id, line.task_id from events e join line on e.data->>'task_id' = line.id::text"
+        " where " + NRP_EVENT, (ids,)).fetchall()}
 
 
 def is_miss(kind: Any, outcome: Any) -> bool:
@@ -179,12 +197,21 @@ def company_kind(company: Any) -> str:
     return "followup" if company and company.get("last_live_at") is not None else "new"
 
 
+def row_key(kind: Any, batch_id: Any, company_id: Any) -> tuple:
+    """THE ROW: which This Week row a task is on. The maintenance group for a maintenance task (its
+    company's "Due now" row, across every list of the week), else its batch; then its company (its
+    person's company now). routers/week.py (the page, as its _row_key) and calls_due.py (the bell's
+    morning list) both group by this one rule, so the two never count a week differently."""
+    return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
+
+
 def row_status(statuses: Any, due: bool = False) -> str:
     """The status of a row of tasks. A BD row (due False): done once any task is done, else open while
-    any is open, else snoozed. A "Due now" row (due True): open while any is open, else done when any is
-    done, else snoozed. Done, "Not this week" and Undo act on every task of a row at once, so a row's
-    tasks share one status since #1011 (only Done closes a row); the order matters only for a row that
-    an account change took part of (a move, a merge or a Start week)."""
+    any is open, else carried (#1012: moved to a later week's list) while any is carried, else snoozed.
+    A "Due now" row (due True): open while any is open, else done when any is done, else carried, else
+    snoozed. Done, "Not this week" and Undo act on every task of a row at once, so a row's tasks share
+    one status since #1011 (only Done closes a row); the order matters only for a row that an account
+    change took part of (a move, a merge or a Start week), or a carry that left a task behind."""
     found = set(statuses or ())
-    order = ("open", "done") if due else ("done", "open")
+    order = ("open", "done", "carried") if due else ("done", "open", "carried")
     return next((s for s in order if s in found), "snoozed")

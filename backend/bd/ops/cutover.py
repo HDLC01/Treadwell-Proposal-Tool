@@ -35,6 +35,17 @@ And companies.starred_contact_id (014, #861): a rollback loses the Starred conta
 those accounts' rows lead with their best person again.
 And tasks.done_by (022, #1011): a rollback loses who pressed Done, which only means those rows read
 "Done" with their date and no name.
+And tasks.carried_from_task_id (024, #1012): a rollback loses which copy a carried-over row was made
+from. Its status `carried` has no place in the old app (its check is open, done, snoozed), so the reverse
+copy is refused by the old database once any row has carried over (docs/bd/cutover-runbook.md keeps the
+rollback open through day 7 only, which ended on 2026-12-01).
+And users.done_before_crm (025, #1014): a rollback loses each person's "Done before the CRM" number
+(0 on every person copied forward), which only means the pace counts their Done rows alone.
+And contacts.primary_at and primary_by (026, #1015): a rollback loses the Primary contacts, which only
+means those accounts' rows lead with their best person again.
+And companies.archived_at, archived_by, archive_reason and cadence_from (028, #1017): a rollback loses
+the Archived accounts (the old app archives a person, contacts.archived_at, which the copy still carries
+both ways), which only means those companies are live again.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -199,12 +210,13 @@ MAP: tuple = (
     Table("users", "users", (
         ("id", BIGINT), ("email", TEXT), ("name", TEXT), ("role", TEXT), ("active", BOOL), ("auth_sub", TEXT),
         ("last_seen_at", TS), ("created_at", TS)),
-        tool_only=(("pace_start", DATE),)),
+        tool_only=(("pace_start", DATE), ("done_before_crm", INT))),
     Table("companies", "companies", (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),
         tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT), ("start_week", DATE),
-                   ("starred_by", BIGINT), ("starred_at", TS), ("starred_contact_id", BIGINT))),
+                   ("starred_by", BIGINT), ("starred_at", TS), ("starred_contact_id", BIGINT),
+                   ("archived_at", TS), ("archived_by", BIGINT), ("archive_reason", TEXT), ("cadence_from", DATE))),
     Table("contacts", "contacts", (
         ("id", BIGINT), ("company_id", BIGINT), ("name", TEXT), ("title", TEXT), ("email", TEXT),
         ("phone", TEXT), ("city", TEXT), ("industry", TEXT), ("lead_source", TEXT), ("stage", TEXT),
@@ -215,6 +227,7 @@ MAP: tuple = (
         ("archived_at", TS), ("created_at", TS), ("import_values", JSONB), ("cadence_override", TEXT),
         ("cadence_override_until", DATE)),
         generated=(("email_lower", TEXT), ("phone_e164", TEXT)),
+        tool_only=(("primary_at", TS), ("primary_by", BIGINT)),
         deferred=("duplicate_of",)),
     Table("interactions", "interactions", (
         ("id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("direction", TEXT), ("outcome", TEXT),
@@ -229,7 +242,7 @@ MAP: tuple = (
         ("id", BIGINT), ("batch_id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("reason", TEXT),
         ("reasons", TEXTS), ("score", INT), ("status", TEXT), ("done_at", TS), ("snoozed_until", DATE),
         ("snooze_reason", TEXT), ("closed_by_archive", BOOL), ("created_at", TS)),
-        tool_only=(("done_by", BIGINT),)),
+        tool_only=(("done_by", BIGINT), ("carried_from_task_id", BIGINT))),
     Table("ai_recommendations", "ai_recommendations", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("action", TEXT), ("due_date", DATE),
         ("reason", TEXT), ("source", TEXT), ("status", TEXT), ("created_at", TS), ("decided_at", TS),
@@ -269,7 +282,8 @@ MAP: tuple = (
 # summary's attempts (008, #848), Record a Call's recordings (013, #884; their transcript's times and
 # what was heard, 021, #885) and the Gmail connections and Connect states of the follow-up drafts (015;
 # keyed by the person's sign-in email since 017) and Find email's runs and found details (018, #998)
-# have no place in the old app:
+# have no place in the old app, nor have Potential BD Contacts' per-person decisions (023, #1026; the old
+# per-project candidates table is still copied as it was, and nothing reads it any more):
 # a rollback leaves them in schema bd, where the next forward copy's preflight names them like any table
 # holding rows.
 TOOL_ONLY_TABLES: tuple = (
@@ -301,11 +315,16 @@ TOOL_ONLY_TABLES: tuple = (
         ("created_at", TS), ("email", TEXT)), key=("nonce",), identity=False),
     Table("", "find_runs", (
         ("id", BIGINT), ("contact_id", BIGINT), ("started_by", BIGINT), ("created_at", TS), ("state", TEXT),
-        ("started_at", TS), ("finished_at", TS), ("failure", TEXT)), identity=False),
+        ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL), ("pressed_at", TS)),
+        identity=False),
     Table("", "found_details", (
         ("id", BIGINT), ("contact_id", BIGINT), ("run_id", BIGINT), ("kind", TEXT), ("value", TEXT),
         ("source_url", TEXT), ("found", BOOL), ("reason", TEXT), ("status", TEXT), ("status_by", BIGINT),
         ("status_at", TS), ("created_at", TS)), identity=False),
+    Table("", "potential_contacts", (
+        ("email", TEXT), ("state", TEXT), ("name", TEXT), ("company", TEXT), ("phone", TEXT), ("contact_id", BIGINT),
+        ("decided_by", BIGINT), ("decided_at", TS), ("snapshot", JSONB), ("created_at", TS), ("updated_at", TS)),
+        key=("email",), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

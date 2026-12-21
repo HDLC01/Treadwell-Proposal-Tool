@@ -110,6 +110,9 @@ class El {
   set id(v) { this.attrs.id = String(v); }
   get className() { return this.attrs.class || ""; }
   set className(v) { this.attrs.class = String(v); }
+  // The bell names its unread Urgent count on its button's aria-label (#971).
+  setAttribute(k, v) { this.attrs[String(k).toLowerCase()] = String(v); }
+  getAttribute(k) { const v = this.attrs[String(k).toLowerCase()]; return v === undefined ? null : v; }
   get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
   get options() { return this.children.filter((n) => n.tagName === "OPTION"); }
   get textContent() { return this.childNodes.map((n) => n.textContent).join(""); }
@@ -368,8 +371,8 @@ const out = { PAY, ATTR_PAY };
 
   // ═══ 4. NOTIFICATION LINKS ═══════════════════════════════════════════════════
   // The real mountNotifications, polled once against a stub /api/bell that answers ONE card (#969):
-  // the bell list's <a href> is read off its parsed markup, and the toast is clicked for real to see
-  // where the page is sent.
+  // the bell list's <a href> is read off its parsed markup, and the Urgent pop-up's Open (#971) is
+  // clicked for real to see where the page is sent.
   const ORIGIN = "https://proposals.wetreadwell.com";
   const bell = async (link) => {
     const document = makeDocument();
@@ -397,11 +400,12 @@ const out = { PAY, ATTR_PAY };
       setTimeout: () => 0,
       setInterval: () => 0,
       fetch: async () => ({ json: async () => ({ ok: true, set_up: true, cards: [card],
-                                                  badge: 1 }) }),
+                                                  badge: 1, urgent: 1, popups: [card.id] }) }),
     }, ["mountNotifications", "safeNotifLink"]);
     api.mountNotifications();
     for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
-    const toast = document.body.querySelector(".tw-toast");
+    const pop = document.body.querySelector("#tw-urgent");
+    const toast = pop && pop.classList.contains("is-on") ? pop.querySelector("#tw-urgent-open") : null;
     if (toast) toast.fire("click");
     bellBtn.fire("click");
     const a = document.body.querySelector("a.tw-notif-item");

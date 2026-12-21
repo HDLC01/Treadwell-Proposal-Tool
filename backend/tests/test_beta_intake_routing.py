@@ -204,6 +204,18 @@ def test_both_doors_save_the_drawings_and_specs_answers(ran):
 
 
 @needs_node
+def test_both_doors_save_the_company_box_and_a_reload_writes_it_back(ran):
+    """The intake's Company box (#1030) is a plain named input, so it rides TW.readForm out and
+    TW.writeForm back like the contact's other fields. A blank box saves blank, and changes nothing.
+
+    Mutation: rename the input, or take it out of #intake-form."""
+    for door in ("beta", "submit"):
+        assert ran["saves"][door]["contact_company"] == "Nearman Builders", door
+    assert ran["company"]["reloaded"] == "Nearman Builders"
+    assert ran["company"]["blankSaved"] == ""
+
+
+@needs_node
 def test_the_composition_the_estimate_sheet_depends_on_survives_the_beta_door(ran):
     """city_state feeds the sheet's C3, the proposal's {{city_state}} and the tax lookup;
     `deadline` is what the Projects list, the bell's reminders and the folder date read."""

@@ -82,6 +82,7 @@ import invoice_writer
 import leads
 import leads_worker
 import bell
+import notification_worker
 import library
 import item_categories
 import markup
@@ -111,11 +112,14 @@ import proposal_writer
 import pull_window
 import project_gmail
 import reference_tax
+import sent_proposal_people
 import supabase_client
 import template_versions
 from bd import api as bd_api
 from bd import call_summary_worker as bd_call_summary_worker
 from bd import find_email_worker as bd_find_email_worker
+from bd import nightly_search as bd_nightly_search
+from bd import sent_proposals as bd_sent_proposals
 import claude_web_runner
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
@@ -1862,12 +1866,26 @@ def _portal(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = Non
 
 
 def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
+    """Fetch /api/admin/pipeline, falling back to the shared cache on failure (_pipeline_read, without
+    the failure's type)."""
+    rows, status, _error_type = _pipeline_read()
+    return rows, status
+
+
+def _pipeline_read(quiet: bool = False,
+                   strict: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
     """Fetch /api/admin/pipeline, falling back to the shared cache on failure.
 
     Shared by every reader of the pipeline — the Active Projects board, Follow-ups, and the
     digest preview — so a portal outage degrades exactly one way instead of three different
-    ways depending which page you had open. Returns (rows, portal_status), status one of
-    "live" / "stale" / "offline"; see _PIPELINE_CACHE above for why the cache isn't persisted.
+    ways depending which page you had open. Returns (rows, portal_status, error_type): status one
+    of "live" / "stale" / "offline" (see _PIPELINE_CACHE above for why the cache isn't persisted),
+    error_type the failure's exception TYPE, None when live.
+
+    `quiet` skips this function's own warning, which carries the error's TEXT. The sent-proposal
+    people provider (#1023) reads quietly and logs one line of its own with the type and the
+    freshness word only: BD's rule is that an error's text can quote a row, and its calls must put
+    no customer's email or phone in a log.
 
     The try is deliberately tight — the portal call and nothing else. Widen it and a genuine
     bug in a caller's own decoration starts reporting itself as "the portal is offline".
@@ -1876,23 +1894,31 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
     unconfigured, 502 unreachable), but a json decode on a half-written response or an httpx
     surprise must not blank a page either. The point is that NOTHING about the other
     service's health reaches the estimator as a broken page.
+
+    `strict` (the bell's read, #972): an answer without its `proposals` list is a failed read, not
+    "nothing is sent". The bell's Project scan reads every unsent Project with a past bid date as
+    overdue, so for it "no rows" read off a malformed answer would raise an Urgent alert on every
+    sent job. The board keeps its old reading (an empty board), unchanged.
     """
     try:
         data = _portal("/api/admin/pipeline", "GET") or {}
+        if strict and not isinstance(data.get("proposals"), list):
+            raise ValueError("the pipeline came back without its proposals")
         rows = data.get("proposals") or []
         _PIPELINE_CACHE["rows"] = rows
         _PIPELINE_CACHE["fetched_at"] = time.time()
-        return rows, "live"
+        return rows, "live", None
     except Exception as exc:  # noqa: BLE001 (the page matters more than the portal)
         # Type AND message: "refused" on its own costs an SSH session to find out what refused.
-        log.warning("portal pipeline unreachable, degrading: %s: %s",
-                    type(exc).__name__, getattr(exc, "detail", None) or exc)
+        if not quiet:
+            log.warning("portal pipeline unreachable, degrading: %s: %s",
+                        type(exc).__name__, getattr(exc, "detail", None) or exc)
         if _PIPELINE_CACHE["rows"] is not None:
             # Tier 1. Full fidelity — real stages, real deposit and approval timestamps — just
             # as of a few minutes ago. This is the common case: a blip, a redeploy, an auto-sleep.
-            return _PIPELINE_CACHE["rows"], "stale"
+            return _PIPELINE_CACHE["rows"], "stale", type(exc).__name__
         # Tier 2. Nothing cached — a fresh container that has never had a good answer.
-        return [], "offline"
+        return [], "offline", type(exc).__name__
 
 
 # WHAT THE PORTAL ON THE OTHER END CAN DO, asked before anything that only a portal with scope groups
@@ -3562,8 +3588,15 @@ def api_portal_assign(proposal_id: str, request: Request,
     """Hand a proposal to a different estimator. They inherit the follow-up notes and
     the morning digest entry, which is the point of reassigning."""
     email = _clean_estimator(payload.estimator_email if payload else "")
-    return _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/assign", "POST",
-                   {"estimator_email": email, "by": _user_email(request)})
+    out = _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/assign", "POST",
+                  {"estimator_email": email, "by": _user_email(request)})
+    # A sent Project's assignment lands on the portal's row only, so nothing is written to our
+    # events log: tell the bell here, the moment it happened (#970). Best-effort, like every
+    # tool event: the bell never fails the assignment.
+    if email:
+        bell.on_tool_event(proposal_id, _user_email(request), "assigned", {"to": email},
+                           project_facts.now_utc().isoformat())
+    return out
 
 
 @app.post("/api/portal/proposal/{proposal_id}/followup-automation")
@@ -5073,6 +5106,9 @@ _AUTOFILL_SYSTEM_PROMPT = (
     '  "schedule_notes":  "<one short sentence>",               // "Assumes all areas available at one time, approx. N weeks to complete full scope"\n'
     '  "exclusions":      "<comma-separated list of standard exclusions>", // multi-layer demo, FF&E moving, etc.\n'
     "\n"
+    '  // ─── Intake: the contact\'s company (the Company box) ───\n'
+    '  "contact_company": "<company name as the notes spell it>", // ONLY if named outright, else OMIT\n'
+    "\n"
     '  // ─── Reasoning trail (auditability) ─────────────────\n'
     '  "reasoning": {"<key>": "<short why-this-value>", ...}\n'
     "}\n"
@@ -5116,6 +5152,11 @@ _AUTOFILL_SYSTEM_PROMPT = (
     "Weekend or night work, Credit for Unused mobilizations'.\n"
     "- schedule_notes: estimate duration from SF — ≤5k SF: 1 week, ≤15k: "
     "2 weeks, ≤30k: 3 weeks, >30k: 4+ weeks.\n"
+    "- contact_company: ONLY when the notes name the company the contact\n"
+    "  works for outright (a signature line, 'Pat Owner, Acme Builders',\n"
+    "  'from Acme Builders'), copied as the notes spell it. Never guess it:\n"
+    "  not from an email address or its domain, not from the project's\n"
+    "  name, a city or a product. If the notes do not name it, OMIT the key.\n"
     "- reasoning: one short phrase per filled key citing the source in notes."
 )
 
@@ -5356,6 +5397,73 @@ def _without_hard_bid_flags(data: Any) -> Any:
     return out
 
 
+def _words(text: Any) -> str:
+    """Text as its lower-case words between single spaces, padded, so one name can be looked for in
+    another text word for word: "Acme" is not in "acmebuilders.example.com"."""
+    return " " + " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower())) + " "
+
+
+# Email and web addresses in lead notes: a domain is not the company named outright, so they are taken
+# out before the company is looked for ("Brightwater" off jo@brightwater.com is the domain guess).
+# Word by word, with no regular expression: the notes are pasted text, and a pattern like \S+@\S+ runs
+# in quadratic time on a long run of punctuation (CodeQL py/polynomial-redos).
+_ADDRESS_TLDS = frozenset(("com", "net", "org", "us", "co", "io", "biz", "info", "edu", "gov",
+                           "construction", "build"))
+_DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-")
+
+
+def _is_domain(piece: str) -> bool:
+    """brightwater.com, mail.acme.build: labels joined by dots, ending in a known top-level name."""
+    labels = piece.strip(".-").split(".")
+    return len(labels) > 1 and labels[-1] in _ADDRESS_TLDS and all(labels)
+
+
+def _without_addresses(notes: Any) -> str:
+    """The notes with every email address, web address and bare domain left out: a word holding "@",
+    "://" or "www." goes whole, and any run of domain characters inside a word that reads as a domain
+    goes too ("(brightwater.com)." keeps nothing of the domain)."""
+    kept = []
+    for word in str(notes or "").split():
+        low = word.lower()
+        if "@" in low or "://" in low or "www." in low:
+            continue
+        piece, pieces = [], []
+        for ch in low + " ":
+            if ch in _DOMAIN_CHARS:
+                piece.append(ch)
+                continue
+            run = "".join(piece)
+            pieces.append(" " if _is_domain(run) else run)
+            pieces.append(ch)
+            piece = []
+        kept.append("".join(pieces))
+    return " ".join(kept)
+
+
+def _company_named_in(data: Any, notes: Any) -> Any:
+    """The AI's answer with its `contact_company` (the intake's Company box, #1030) kept only when the
+    notes name that company outright, word for word (case, spacing and punctuation aside), outside any
+    email or web address. The prompt asks for exactly that; this is for a model that guesses anyway
+    from an email domain, so that guess never reaches the page and the box stays blank (decided 9). A
+    company dropped takes its reasoning line with it.
+
+    It cannot tell a company from other words the notes do contain: a model that answers with the
+    project's name, when the notes repeat it, gets through. Only the prompt stands against that, and a
+    project named after its customer ("Project name / company") would make a guard here drop real
+    answers."""
+    if not isinstance(data, dict) or "contact_company" not in data:
+        return data
+    out = dict(data)
+    raw = out.pop("contact_company")
+    company = " ".join(raw.split()) if isinstance(raw, str) else ""
+    named = _words(_without_addresses(notes))
+    if company and _words(company).strip() and _words(company) in named:
+        out["contact_company"] = company
+    elif isinstance(out.get("reasoning"), dict):
+        out["reasoning"] = {k: v for k, v in out["reasoning"].items() if k != "contact_company"}
+    return out
+
+
 @app.post("/api/autofill")
 def api_autofill(payload: AutofillIn, request: Request) -> Any:
     """Infer Yes/No flags + system selections from lead notes via the
@@ -5390,7 +5498,7 @@ def api_autofill(payload: AutofillIn, request: Request) -> Any:
     )
 
     try:
-        data = _without_hard_bid_flags(_autofill_via_cli(user_input))
+        data = _company_named_in(_without_hard_bid_flags(_autofill_via_cli(user_input)), payload.notes)
         return {"ok": True, "cell_values": data, "via": "cli"}
     except FileNotFoundError:
         _autofill_rate_refund(bucket)   # error → don't consume the project's budget
@@ -8437,6 +8545,17 @@ def _start_digest() -> None:
 
 
 @app.on_event("startup")
+def _start_bell_worker() -> None:
+    """The bell's notification worker (#972, backend/notification_worker.py) runs from a startup
+    hook for the digest's reason: a Customer's 10 PM question must reach the bell whether or not
+    anybody has a tab open. It reads the portal every minute, Basisboard and the Lead inbox every
+    15 minutes in Central office hours within a daily budget (#973, and starts the Lead autopilot
+    then), and the Projects every few minutes; the feed reads only the store.
+    BELL_WORKER_ENABLED=off holds it back. Never raises."""
+    notification_worker.ensure_started()
+
+
+@app.on_event("startup")
 def _start_pva_refresh() -> None:
     """Plan vs Actual's 7:30 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
     startup hook for the digest's reason: nobody may open the page by 7:30 AM. It runs the "Refresh now"
@@ -8520,6 +8639,37 @@ def _start_bd_find_email() -> None:
     imports main.py. Runs with BD_ENABLED and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
     bd_find_email_worker.set_runner(_bd_find_email_via_cli)
     bd_find_email_worker.ensure_started()
+
+
+@app.on_event("startup")
+def _start_bd_nightly_search() -> None:
+    """The BD Nightly search (#1069, backend/bd/nightly_search.py): a thread that, inside the night's window
+    (1 to 5 AM Central), queues one automatic Find email run at a time, at most 10 a night, for contacts missing
+    an email or a phone; Find email's worker runs each and fills the field as an Unconfirmed value. Registered
+    after _start_bd_find_email, because it starts only once that worker has its web-only runner. Runs with
+    BD_ENABLED, BD_FIND_EMAIL_ENABLED and BD_NIGHTLY_SEARCH_ENABLED (default off), and touches only the owners
+    BD_NIGHTLY_SEARCH_OWNERS allows. Never raises."""
+    bd_nightly_search.ensure_started()
+
+
+def _sent_proposal_people(since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any]:
+    """The sent-proposal people provider BD's Potential BD Contacts reads (#1023, spec #1022): one
+    row per (sent proposal, person) since `since`, or on one project, with the freshness word. The
+    board's pipeline snapshot (one portal call, its cache on a blip, read quietly: the provider logs
+    the type and the freshness word itself) and the drafts looked up by id; sent_proposal_people.py
+    holds the rules. Reads only. Raises ValueError for a `since` it cannot read. BD never imports
+    main.py, so this is handed to bd/sent_proposals.py at startup and called in-process: no HTTP
+    hop, no token."""
+    return sent_proposal_people.provide(lambda: _pipeline_read(quiet=True),
+                                        drafts.sent_proposal_fields,
+                                        since=since, project_id=project_id)
+
+
+@app.on_event("startup")
+def _register_sent_proposal_people() -> None:
+    """Hand BD the sent-proposal people provider (#1023), the way the call summary is handed its
+    runner. No thread, no network: a registration only. Never raises."""
+    bd_sent_proposals.set_provider(_sent_proposal_people)
 
 
 @app.on_event("startup")
@@ -10443,13 +10593,9 @@ def api_history() -> Dict[str, Any]:
 
 @app.get("/api/notifications")
 def api_notifications() -> Dict[str, Any]:
-    """Notification-bell feed: proposal deadlines (overdue / due today / due soon /
-    no deadline) + Basisboard pipeline changes, with a global unread count."""
-    # Every page polls the bell, so this is where the lead autopilot wakes up
-    # after a deploy — no cron, and nothing running while the office is empty
-    # and nobody has opened the app. Starts once; a no-op on every later poll.
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
+    """The OLD notification-bell feed, kept for tabs opened before #969: proposal deadlines and
+    what the bell's worker found on Basisboard, with a global unread count. It reads no Basisboard
+    and no longer starts the Lead autopilot: the worker does both, on its own clock (#973)."""
     try:
         return {"ok": True, **notifications.get_notifications()}
     except Exception as exc:  # noqa: BLE001
@@ -10475,6 +10621,7 @@ def api_notifications_seen(request: Request) -> Dict[str, Any]:
 # "set_up": false, never a 500.
 class BellSeenIn(BaseModel):
     up_to: int = 0                    # the newest row id the panel actually showed
+    card: Optional[str] = None        # or ONE card: what closing its Urgent pop-up sends (#971)
 
 
 class BellCardIn(BaseModel):
@@ -10502,23 +10649,134 @@ def _bell_action(request: Request, act) -> Dict[str, Any]:
         return {"ok": False, "error": "Couldn't update your notifications. Try again."}
 
 
-@app.get("/api/bell")
-def api_bell(request: Request) -> Dict[str, Any]:
-    """The signed-in person's cards and badge. Every page polls it, so, like the old route, it is
-    where the lead autopilot wakes up after a deploy."""
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
-    person = _bell_person(request)
+def _bell_board_rows() -> Optional[List[Dict[str, Any]]]:
+    """The board's copy of the portal rows for the bell: None until the board has read them once.
+    NOT KNOWN YET IS NOT NOBODY: `[]` here would tell the bell that nothing is sent, and it would
+    route a sent Project's news to the wrong estimator, once, for good."""
+    return _PIPELINE_CACHE.get("rows")
+
+
+def _bell_sent_rows() -> List[Dict[str, Any]]:
+    """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
+    One pipeline read path for the whole app: the board's copy while it is under a minute old,
+    otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
+    did not answer, so the bell keeps its last good answer rather than taking a stale one as new.
+    An EMPTY board copy is not taken: the board reads an answer without its rows as empty, and the
+    bell must tell that from "nothing is sent" (_pipeline_read's `strict`), so it asks itself."""
+    rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
+    if rows and at is not None and time.time() - at < bell._TTL_S:
+        return rows
+    rows, status, error_type = _pipeline_read(quiet=True, strict=True)
+    if status != "live":
+        raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
+    return rows
+
+
+# Routing (#970): the Notification Sending roster through the portal, and a sent Project's
+# estimator off the portal's rows, both read away from the feed request (bell._PortalRead).
+bell.set_hooks(portal=_portal, portal_rows=_bell_board_rows, pipeline=_bell_sent_rows)
+
+
+def _bell_denied_pages(request: Request, person: str) -> List[str]:
+    """The pages this person's role may not open (after their Special permissions), which All team
+    leaves out. Fails open, like the menu: a policy blip costs a filter, never the bell."""
     try:
+        prof = _caller_profile(request) or {}
+        role = str(prof.get("role") or "user")
+        return list(nav_access.denied_page_map(role, _nav_policy_for(role, person)))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell: the page access could not be read (%s)", type(exc).__name__)
+        return []
+
+
+@app.get("/api/bell")
+def api_bell(request: Request, view: str = "mine", hidden: int = 0) -> Dict[str, Any]:
+    """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
+    the newest news on every page they may open, which never changes their badge). Mine also names
+    the unread Urgent count and the pop-up candidates (#971), and `sources`, the plain lines that
+    say a source is down (#972).
+
+    It reads the notification store and nothing else (#972): the notification worker reads the
+    sources on its own clock, Basisboard and the Lead inbox included (every 15 minutes in office
+    hours, #973), and it starts the Lead autopilot. So no check, in view or hidden (`hidden=1`, #971:
+    at most every 5 minutes), costs a Basisboard request (basisboard-429-outage)."""
+    person = _bell_person(request)
+    team = (view or "").strip().lower() == bell.TEAM
+    try:
+        if team:
+            return bell.feed(person, view=bell.TEAM,
+                             denied_pages=_bell_denied_pages(request, person))
         return bell.feed(person)
     except Exception as exc:  # noqa: BLE001
         log.warning("bell feed failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}
 
 
+class BellRoleIn(BaseModel):
+    role: str = ""
+    emails: Optional[List[str]] = None     # the whole list (replaces it)
+    add: List[str] = []                    # or one tab's change: people put on ...
+    remove: List[str] = []                 # ... and people taken off, applied to the list as stored
+
+
+@app.get("/api/bell/roles")
+def api_bell_roles(request: Request) -> Dict[str, Any]:
+    """The role lists (Billing, Company owner, Estimating head, BD, system alerts) for the
+    Notification Sending page. Anyone signed in may read them; changing one is admin-only."""
+    _bell_person(request)
+    try:
+        return {"ok": True, "set_up": True, **bell.role_lists()}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell roles read failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't load the role lists."}
+
+
+@app.put("/api/bell/roles")
+def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
+    """Change one role list: `add` / `remove` (what the page sends, so two tabs never drop each
+    other's change), or `emails` to replace it. Admin, or a member given Notification Sending on
+    Special permissions."""
+    _require_grant(request, special_permissions.NOTIFICATIONS)
+
+    def clean(values: Optional[List[str]]) -> List[str]:
+        out = [str(e or "").strip().lower() for e in (values or [])]
+        if len(out) > 50:
+            raise HTTPException(400, "A role list holds at most 50 people.")
+        for e in out:
+            if len(e) > 254 or not _PORTAL_EMAIL_RE.match(e):
+                raise HTTPException(400, "Enter a valid email address.")
+        return out
+
+    emails, add, remove = clean(body.emails), clean(body.add), clean(body.remove)
+    role = (body.role or "").strip().lower()
+    try:
+        if body.emails is not None:
+            saved = bell.set_role_list(role, emails)
+        else:
+            saved = bell.change_role_list(role, add=add, remove=remove)
+    except bell.RoleListFull as exc:
+        raise HTTPException(400, "A role list holds at most 50 people.") from exc
+    except ValueError as exc:
+        raise HTTPException(400, "Unknown role list.") from exc
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell role save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the role list. Try again."}
+    drafts.log_event(None, _user_email(request), "bell_role_changed",
+                     {"role": body.role, "count": len(saved)})
+    return {"ok": True, "role": body.role, "emails": saved}
+
+
 @app.post("/api/bell/seen")
 def api_bell_seen(body: BellSeenIn, request: Request) -> Dict[str, Any]:
-    """Seen, up to the newest row the panel showed. Clears only the caller's own badge."""
+    """Seen, up to the newest row the panel showed; or, with `card`, that one card (closing its
+    Urgent pop-up, #971: it stays unread and pinned). Clears only the caller's own badge."""
+    if body.card is not None:                 # `up_to` here is the Urgent row the pop-up showed
+        return _bell_action(request, lambda person: notification_store.mark_card_seen(
+            person, body.card, body.up_to))
     person = _bell_person(request)
     try:
         return {"ok": True, "set_up": True,
@@ -11316,6 +11574,9 @@ def _prequalify_lead(msg: Dict[str, Any],
     if guess and guess != "none" and not (row.get("category") or ""):
         patch["category"] = guess
     leads.upsert_lead(mid, patch, actor_email=actor_email)
+    # A "pursue" score is a Normal bell item for the Estimating head (#973), the button's and the
+    # autopilot's alike. Best-effort: it never fails the score.
+    bell.record_lead_pursue(msg, ai, actor_email)
     return ai
 
 
@@ -11372,6 +11633,11 @@ def _create_estimate_from_lead(msg: Dict[str, Any], actor_email: Optional[str] =
             "ai_used": bool(ai), "ai_ran": ai_ran, "warning": warning or None}
 
 
+# The Lead autopilot runs these two, the drawer buttons' own code. The bell's notification worker
+# starts it after its office-hours Basisboard read (#973), never a request.
+leads_worker.set_hooks(create_estimate=_create_estimate_from_lead, prequalify=_prequalify_lead)
+
+
 @app.get("/api/leads")
 def api_leads() -> Dict[str, Any]:
     """The lead inbox: live Basisboard messages LEFT-merged with our lead rows.
@@ -11379,9 +11645,8 @@ def api_leads() -> Dict[str, Any]:
     Always HTTP 200. An unset key or an unreachable Basisboard comes back as
     {ok: false} with the reason, because the page renders its own empty state
     (and keeps its stale-while-revalidate list) — a 500 would blank a work queue
-    over someone else's outage."""
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
+    over someone else's outage. It does not start the Lead autopilot: the bell's worker does,
+    on its office-hours clock (#973)."""
     data = basisboard_client.get_inbox()
     if not data.get("ok"):
         return {"ok": False, "configured": bool(data.get("configured")),

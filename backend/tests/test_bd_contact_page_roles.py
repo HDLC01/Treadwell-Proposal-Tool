@@ -1,10 +1,12 @@
 """Who may call each route #808 moves under /api/bd/, over HTTP, role by role: BD's checks unchanged.
 
 One table: the routes the contact page and Add contact add (the contacts list, the possible-duplicate
-person check, create and archive; the companies type-ahead, one company, create and patch), and what
+person check, create and Archive company (#1017: the per-person archive is gone); the companies
+type-ahead, one company, create and patch), and what
 each BD role gets on the fixture seed (bd/ops/fixture_seed.py). Admins and super admins pass every
 role check. None of these routes has an own-list rule, so the other salesperson gets what the first
-gets. A refusal is BD's 403 envelope. The routes the contact page shares with This Week (one contact,
+gets, but Archive company: it is the account's owner's (Avery owns Bluestem Logistics, 16) or a BD
+admin's (OWNER_ONLY). A refusal is BD's 403 envelope. The routes the contact page shares with This Week (one contact,
 its timeline, logging, editing and deleting an entry, confirm) are in test_bd_this_week_roles.py.
 
     salesperson  Avery (1), Blair (2)
@@ -28,8 +30,8 @@ TABLE = [
     ("duplicates", "GET", "/api/bd/contacts/duplicates?company=Bluestem%20Logistics", None, EVERYONE),
     ("add_contact", "POST", "/api/bd/contacts", {"company": {"name": "Tallgrass Dental"}, "name": "Rae Lindgren"},
      {"avery": NEW, "blair": NEW, "casey": NEW, "devon": NO, "emery": NEW, "frankie": NEW}),
-    ("archive", "POST", "/api/bd/contacts/32/archive", {"archived": True},
-     {"avery": OK, "blair": OK, "casey": OK, "devon": NO, "emery": OK, "frankie": OK}),
+    ("archive", "POST", "/api/bd/contacts/accounts/16/archive", {"archived": True},
+     {"avery": OK, "blair": NO, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}),
     ("companies", "GET", "/api/bd/companies?q=cedar", None, EVERYONE),
     ("company", "GET", "/api/bd/companies/16", None, EVERYONE),
     ("add_company", "POST", "/api/bd/companies", {"name": "Tallgrass Dental"},
@@ -39,6 +41,8 @@ TABLE = [
 ]
 
 CASES = [(label, method, path, body, who, want[who]) for label, method, path, body, want in TABLE for who in ROLES]
+# A salesperson passes Archive company's role check and is refused by its owner rule, in its own words.
+OWNER_ONLY = {("archive", "blair"): "Only the account's owner or a BD admin can archive or restore it."}
 
 
 @pytest.mark.parametrize("label, method, path, body, who, status", CASES,
@@ -49,18 +53,19 @@ def test_each_route_lets_in_exactly_the_roles_bd_lets_in(bd_seeded, bd_as_user, 
     r = bd_as_user(UID[who]).request(method, path, **kw)
     assert r.status_code == status, (label, who, r.status_code, r.text)
     if status == NO:
-        assert r.json() == {"ok": False, "error": "forbidden", "message": "Your role can't do that."}
+        message = OWNER_ONLY.get((label, who), "Your role can't do that.")
+        assert r.json() == {"ok": False, "error": "forbidden", "message": message}
 
 
 def test_a_refused_write_changes_nothing(bd_seeded, bd_as_user, bd_db):
     devon = bd_as_user(UID["devon"])
     devon.post("/api/bd/contacts", json={"company": {"name": "Tallgrass Dental"}, "name": "Rae Lindgren"})
-    devon.post("/api/bd/contacts/32/archive", json={"archived": True})
+    devon.post("/api/bd/contacts/accounts/16/archive", json={"archived": True})
     devon.post("/api/bd/companies", json={"name": "Tallgrass Dental"})
     devon.patch("/api/bd/companies/16", json={"city": "Olathe"})
     assert bd_db.execute("select count(*) as n from bd.contacts").fetchone()["n"] == 13
     assert bd_db.execute("select count(*) as n from bd.companies").fetchone()["n"] == 9
-    assert bd_db.execute("select archived_at from bd.contacts where id = 32").fetchone()["archived_at"] is None
+    assert bd_db.execute("select archived_at from bd.companies where id = 16").fetchone()["archived_at"] is None
     assert bd_db.execute("select city from bd.companies where id = 16").fetchone()["city"] == "Lenexa"
     assert bd_db.execute("select count(*) as n from bd.events").fetchone()["n"] == 0
 
@@ -89,7 +94,7 @@ def test_the_table_covers_every_route_this_stage_moved():
     from bd import api
 
     moved = {("GET", "/api/bd/contacts"), ("GET", "/api/bd/contacts/duplicates"), ("POST", "/api/bd/contacts"),
-             ("POST", "/api/bd/contacts/{id}/archive"), ("GET", "/api/bd/companies"),
+             ("POST", "/api/bd/contacts/accounts/{id}/archive"), ("GET", "/api/bd/companies"),
              ("GET", "/api/bd/companies/{id}"), ("POST", "/api/bd/companies"), ("PATCH", "/api/bd/companies/{id}")}
     served = {(m, r.path) for r in api.bd_routes() for m in r.methods}
     assert moved <= served

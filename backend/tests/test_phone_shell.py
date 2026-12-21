@@ -359,6 +359,19 @@ def test_the_chrome_is_reachable_with_a_thumb(width):
         "name .tw-burger-inline too, or it is outweighed" % (inline, width))
 
 
+@pytest.mark.parametrize("width", PHONE_WIDTHS)
+def test_the_bell_panels_buttons_are_reachable_with_a_thumb(width):
+    """Mine / All team, Mark read, Dismiss and the close button sit a few pixels apart in the
+    bell's panel; at 28px tall on a phone, taps land on the neighbour (#970 review)."""
+    css = sidebar_css()
+    for cls in ("tw-notif-view", "tw-notif-read", "tw-notif-dismiss", "tw-notif-close"):
+        v = resolve(css, "min-height", "", width, root_open=True, el_classes=(cls,))
+        h = float(re.sub(r"[^\d.]", "", v)) if v and v.endswith("px") else None
+        assert h and h >= 44, ".%s resolves min-height %s at %dpx" % (cls, h, width)
+    desk = resolve(css, "min-height", "", 1440, root_open=True, el_classes=("tw-notif-view",))
+    assert desk == "28px", "the desktop panel is untouched"
+
+
 def test_the_sheet_leaves_a_strip_of_the_page_showing():
     """It is a modal sheet on a phone, not a rail, and it has to read as one.
 

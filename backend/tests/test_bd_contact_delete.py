@@ -237,7 +237,8 @@ def test_the_company_counts_are_worked_out_without_them(bd_seeded, bd_as_user, b
 
 
 def test_an_archived_contact_can_be_deleted_for_good(bd_seeded, bd_as_user, bd_db):
-    assert bd_as_user(AVERY).post(url(DANA) + "/archive", json={}).status_code == 200
+    """#1017: Dana's company is archived; Delete for good still works on her."""
+    assert bd_as_user(AVERY).post("/api/bd/contacts/accounts/10/archive", json={}).status_code == 200
     assert bd_as_user(AVERY).delete(url(DANA)).status_code == 200
     assert count(bd_db, "bd.contacts where id = %s", (DANA,)) == 0
     assert count(bd_db, "bd.events where kind = 'contact_deleted'") == 1

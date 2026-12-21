@@ -1,10 +1,11 @@
 """Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
-POST /api/bd/contacts/{id}/confirm, POST /api/bd/contacts/{id}/archive and PUT/DELETE
-/api/bd/contacts/{id}/star (merge stays in pending.py).
+POST /api/bd/contacts/{id}/confirm and PUT/DELETE /api/bd/contacts/{id}/primary (merge stays in pending.py).
+There is no per-person archive since #1017: Archive puts a whole company to sleep
+(bd/routers/account_archive.py, POST /api/bd/contacts/accounts/{id}/archive).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
 contact (get, patch, confirm) for This Week; #808 brings the rest with the contact page and Add
-contact: the list, the possible-duplicate person check, create and archive.
+contact: the list, the possible-duplicate person check and create.
 
 docs/bd/api-contract.md "Contacts" is the spec; where it is silent this follows BD's mock (api.js
 listContacts, findDuplicates, createContact, getContact, patchContact, confirmContact,
@@ -15,26 +16,33 @@ bd/contacts_service.py, because no BD router imports another.
 
 Who:
     list, duplicates, GET one   any BD role
-    POST (create), archive      salesperson, assistant, admin
+    POST (create)               salesperson, assistant, admin
     PATCH    salesperson, assistant, admin; a manager only the cadence override and a maintenance
              contact's frequency_per_year ("Managers can change only how often to follow up.");
              only the assistant (or an admin) clears a duplicate flag
     confirm  salesperson, assistant, admin
     DELETE   the salesperson who owns the contact, and the admins (#853, auth.may_delete_contact;
              the erase is contacts_service.erase_contact)
-    star     salesperson (only on a contact they own) and the admins (#861)
+    primary  salesperson (only on a contact they own) and the admins (#1015)
 
-THE STARRED CONTACT (#861, GLOSSARY.md "Starred contact"): the one person at a company to reach first.
-Whenever the company is on This Week its row leads with them, at once (GET /api/bd/week orders a row's
-people by weekly.lead_first), and the Friday build gives the company's task to them (bd/weekly.py). It
-puts no company on any list. Stored as companies.starred_contact_id (migration 014): one per company by
-the table's shape, so starring someone else there moves the star in the same update. The contact's
-owner or a BD admin stars and unstars; any other salesperson is 403 and the assistant and the manager
-403 at the door (can.star_account, now the person star's door alone). Starring the starred person
-again, or taking a star off someone without one, changes nothing and logs nothing. One event,
-"contact_starred" {"company_id", "moved_from": the contact id the star moved from, or null} /
-"contact_unstarred" {"company_id"}, by the caller, on the contact.
-The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
+PRIMARY CONTACTS (#1015, GLOSSARY.md "Primary contact"; spec #1009): a person at an account marked as one
+to reach first. An account may have several, and marking one never unmarks another. Whenever the
+account is on This Week its row leads with the best-scoring of them, at once (GET /api/bd/week orders a
+row's people by weekly.lead_first), and the Friday build gives the company's task to them
+(bd/weekly.py). It puts no company on any list. Stored on the person (contacts.primary_at and
+primary_by, migration 026); a company change (PATCH) clears it in the same statement, and a merge moves
+people with it. The contact's owner or a BD admin marks and unmarks; any other salesperson is 403 and
+the assistant and the manager 403 at the door (can.set_primary). Marking a primary contact again, or
+unmarking someone who is not one, changes nothing and logs nothing. One event on the contact, by the
+caller: "contact_made_primary" / "contact_primary_removed" {"company_id"} (timeline words "Made a
+primary contact" / "No longer a primary contact"). The older "contact_starred" / "contact_unstarred"
+rows stay in the audit log and off the timeline.
+The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "primary"}.
+
+SLEEP-MODE GUARDS (#1019, GLOSSARY.md "Archived account"): nobody joins an Archived account. POST at one (by
+id or by name, or a merged-away account whose survivor is archived), and a PATCH that moves a person's
+company to one, are 409 "Restore <Company> first." with fields.company, and nothing in the request is
+saved (contacts_service.create_contact, contacts_service.restore_first).
 """
 from __future__ import annotations
 
@@ -42,13 +50,13 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, paging,
+from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, notify, paging,
                recordings, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
-                                default_frequency, erase_contact, find_duplicates, lock_companies, resolve_company,
-                                tags, too_long, user_exists)
+                                account_block, default_frequency, erase_contact, find_duplicates, lock_companies,
+                                archived_name, resolve_company, restore_first, tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -104,6 +112,8 @@ def list_contacts(request: Request, user: dict = Depends(auth.current_user)):
     fields: dict = {}
     where, params = [], []
 
+    # The view's archived_at is the company's (#1017, migration 028): archived=true lists the people at an
+    # Archived account, and every other list leaves them out.
     archived = _flag(q, "archived", fields)
     where.append("cs.archived_at is not null" if archived == "true" else "cs.archived_at is null")
     category = q.get("category") or None
@@ -245,75 +255,73 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
         # Find email (#998): its state and what it found, or null with its switch off (no button then).
-        return {"ok": True, "contact": serialize.contact(row), "open_task": _open_task(conn, cid),
+        # `account` (#1017): the person's account, its owner and people count (the page offers Archive company
+        # to the owner or a BD admin and names the people in its confirm) and its archive, when it has one.
+        return {"ok": True, "contact": serialize.contact(row), "account": account_block(conn, row["company_id"]),
+                "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
                 "missed_call": _missed_call(conn, row),
                 "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
 
 
-# ── the Starred contact (#861) ───────────────────────────────────────────────────────────────
-STAR_ROLES = ("salesperson",)          # and admins; a salesperson only on a contact they own
-NOT_YOUR_STAR = "Only the contact's owner or a BD admin can star them."
+# ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────
+PRIMARY_ROLES = ("salesperson",)       # and admins; a salesperson only on a contact they own
+NOT_YOURS_PRIMARY = "Only the contact's owner or a BD admin can mark a primary contact."
 MOVED_COMPANY = "This person just moved to another company. Try again."
-CONTACT_STARRED, CONTACT_UNSTARRED = "contact_starred", "contact_unstarred"
+MADE_PRIMARY, PRIMARY_REMOVED = "contact_made_primary", "contact_primary_removed"
 
 
-def _star_person(conn, cid) -> dict:
-    """The contact to star or unstar (every contact is at a company), its company locked
-    (lock_companies, the order a merge takes): 404 unknown, 409 when they moved company meanwhile.
-    {id, name, owner_id, company_id, company}: `company` the locked companies row."""
-    row = conn.execute("select id, name, owner_id, company_id from contacts where id = %s", (cid,)).fetchone()
+def _primary_person(conn, cid) -> dict:
+    """The contact to mark or unmark (every contact is at a company), its company locked
+    (lock_companies, the order a company move and a merge take) and then the person: 404 unknown, 409
+    when they moved company meanwhile. {id, name, owner_id, company_id, primary, company}: `company` the
+    locked companies row."""
+    row = conn.execute("select id, company_id from contacts where id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(CONTACT_NOT_FOUND)
-    person = dict(row, company=lock_companies(conn, [row["company_id"]])[row["company_id"]])
-    now = conn.execute("select company_id from contacts where id = %s", (cid,)).fetchone()
+    company = lock_companies(conn, [row["company_id"]])[row["company_id"]]
+    now = conn.execute("select id, name, owner_id, company_id, primary_at is not null as primary"
+                       " from contacts where id = %s for update", (cid,)).fetchone()
     if now is None:
         raise errors.not_found(CONTACT_NOT_FOUND)
     if now["company_id"] != row["company_id"]:
         raise errors.conflict(MOVED_COMPANY)
-    return person
+    return dict(now, company=company)
 
 
-def _star_answer(person, starred: bool, moved_from=None) -> dict:
+def _primary_answer(person, primary: bool) -> dict:
     co = person["company"]
     return {"ok": True, "contact": {"id": person["id"], "name": person["name"]},
-            "company": serialize.company_ref(co["id"], co["name"]), "starred": starred,
-            "moved_from": {"id": moved_from["id"], "name": moved_from["name"]} if moved_from else None}
+            "company": serialize.company_ref(co["id"], co["name"]), "primary": primary}
 
 
-def _may_star(me, person) -> None:
+def _may_mark_primary(me, person) -> None:
     if not auth.is_admin(me) and person["owner_id"] != me["id"]:
-        raise errors.forbidden(NOT_YOUR_STAR)
+        raise errors.forbidden(NOT_YOURS_PRIMARY)
 
 
-@router.put("/api/bd/contacts/{id}/star")
-def star_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+@router.put("/api/bd/contacts/{id}/primary")
+def make_primary(id: str, me: dict = Depends(auth.require_role(*PRIMARY_ROLES))):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     with db.connect() as conn:
-        person = _star_person(conn, cid)
-        co = person["company"]
-        _may_star(me, person)
-        if co["starred_contact_id"] == cid:
-            return _star_answer(person, True)
-        before = conn.execute("select id, name from contacts where id = %s and company_id = %s",
-                              (co["starred_contact_id"], co["id"])).fetchone() if co["starred_contact_id"] else None
-        conn.execute("update companies set starred_contact_id = %s where id = %s", (cid, co["id"]))
-        log_event(conn, CONTACT_STARRED, actor=me, contact_id=cid,
-                  data={"company_id": co["id"], "moved_from": before["id"] if before else None})
-        return _star_answer(person, True, before)
+        person = _primary_person(conn, cid)
+        _may_mark_primary(me, person)
+        if not person["primary"]:
+            conn.execute("update contacts set primary_at = bd_now(), primary_by = %s where id = %s", (me["id"], cid))
+            log_event(conn, MADE_PRIMARY, actor=me, contact_id=cid, data={"company_id": person["company_id"]})
+        return _primary_answer(person, True)
 
 
-@router.delete("/api/bd/contacts/{id}/star")
-def unstar_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+@router.delete("/api/bd/contacts/{id}/primary")
+def remove_primary(id: str, me: dict = Depends(auth.require_role(*PRIMARY_ROLES))):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     with db.connect() as conn:
-        person = _star_person(conn, cid)
-        _may_star(me, person)
-        co = person["company"]
-        if co["starred_contact_id"] == cid:
-            conn.execute("update companies set starred_contact_id = null where id = %s", (co["id"],))
-            log_event(conn, CONTACT_UNSTARRED, actor=me, contact_id=cid, data={"company_id": co["id"]})
-        return _star_answer(person, False)
+        person = _primary_person(conn, cid)
+        _may_mark_primary(me, person)
+        if person["primary"]:
+            conn.execute("update contacts set primary_at = null, primary_by = null where id = %s", (cid,))
+            log_event(conn, PRIMARY_REMOVED, actor=me, contact_id=cid, data={"company_id": person["company_id"]})
+        return _primary_answer(person, False)
 
 
 EDITABLE = ("name", "title", "email", "phone", "city", "industry", "lead_source", "stage", "category",
@@ -400,7 +408,12 @@ def _validate_patch(body: dict, user: dict, row=None) -> dict:
 def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.current_user)):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     body = paging.json_object(body)
+    given = None                          # a hand-over, told to the bell after the commit (#979)
     with db.connect() as conn:
+        if "owner_id" in body:
+            # Two people giving the same contact away at once: the second waits for the first and
+            # then reads its owner, so only a real change of owner tells anyone "Given to you".
+            conn.execute("select 1 from contacts where id = %s for update", (cid,))
         row = _summary_row(conn, cid)
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
@@ -433,9 +446,23 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
         if body.get("company"):
             co = resolve_company(conn, body["company"], body)
             if co["id"] != row["company_id"]:
+                # Never into an Archived account (#1019): it is read with the company held FOR SHARE
+                # (resolve_company), so an archive cannot commit between this look and the move.
+                asleep = archived_name(conn, co["id"])
+                if asleep is not None:
+                    raise restore_first(asleep, "company")
                 check_company = co["name"]
-                sets.append("company_id = %s")
+                # A Primary contact leads the company they are at (#1015): moving company clears it, in
+                # the same statement, and says so on their history. Whether they are primary is read with
+                # their row locked, not from the first read above: a mark or unmark that committed since
+                # then must neither go unlogged nor be logged twice.
+                sets += ["company_id = %s", "primary_at = null", "primary_by = null"]
                 params.append(co["id"])
+                was = conn.execute("select primary_at is not null as primary from contacts where id = %s for update",
+                                   (cid,)).fetchone()
+                if was is not None and was["primary"]:
+                    log_event(conn, PRIMARY_REMOVED, actor=user, contact_id=cid,
+                              data={"company_id": row["company_id"], "moved_to": co["id"]})
 
         new_freq = as_int(body["frequency_per_year"]) if "frequency_per_year" in body else None
         # The number a person typed is the stored column (a BD contact's shown number is derived).
@@ -493,6 +520,9 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
                           detail="Now " + (owner["name"] if owner else "nobody"),
                           data={"from": row["owner_id"], "to": new_owner})
                 _release_pinned_tasks(conn, cid, new_owner)
+                if owner:
+                    to = conn.execute("select email from users where id = %s", (new_owner,)).fetchone()
+                    given = {"to_email": to["email"] if to else "", "to_name": owner["name"]}
             sets.append("owner_id = %s")
             params.append(new_owner)
         if "co_owner_id" in body:
@@ -521,15 +551,21 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
         if sets:
             conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [cid])
         contact = serialize.fetch_contact(conn, cid)
+    if given and contact:
+        # Committed and the connection closed: only now the bell (bd/notify.py, spec #967).
+        notify.send("contact_given", contact_id=cid, contact_name=contact.get("name"),
+                    company_name=(contact.get("company") or {}).get("name"), actor_email=user.get("email"),
+                    actor_name=user.get("name"), **given)
     return {"ok": True, "contact": contact, "possible_duplicates": dups}
 
 
 def _release_pinned_tasks(conn, contact_id, new_owner_id) -> None:
     """A contact changed hands: the previous owner's open maintenance tasks for it (this week's list
-    and later ones) are snoozed to the following Monday, as the weekly rollover does, so the pin sits
+    and later ones) are snoozed to the following Monday, as the weekly build does for a row whose person
+    changed hands (#1012: it does not carry), so the pin sits
     on exactly one list. They are not the old owner's to do any more (decided 17 of #1009: a change of
-    owner still takes the row off, though since #1011 the old owner could also press Done). The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
-    ranking sees a due maintenance contact that is on none of their lists)."""
+    owner still takes the row off, though since #1011 the old owner could also press Done). The new owner gets the pin at the next Friday build
+    (Give me another never adds a maintenance follow-up, #859)."""
     conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7, closed_by_archive = false"
         " from task_batches b where b.id = t.batch_id and t.contact_id = %s and t.kind = 'maintenance'"
@@ -553,48 +589,6 @@ def confirm_contact(id: str, body: Any = Body(None),
             conn.execute("update contacts set confirmed = %s where id = %s", (yes, cid))
             log_event(conn, "confirmed" if yes else "unconfirmed", actor=user, contact_id=cid)
     return {"ok": True, "contact": {"id": cid, "confirmed": yes}}
-
-
-@router.post("/api/bd/contacts/{id}/archive")
-def archive_contact(id: str, body: Any = Body(None),
-                    user: dict = Depends(auth.require_role("salesperson", "assistant"))):
-    """Off every list and batch (the history is kept); {"archived": false} restores it and reopens
-    what the archive closed on this week's list or a later one."""
-    body = paging.json_object(body)
-    fields = {}
-    if "archived" in body and body["archived"] is not None and not isinstance(body["archived"], bool):
-        fields["archived"] = "Use true or false."
-    if body.get("reason") is not None and not isinstance(body["reason"], str):
-        fields["reason"] = "Use text."
-    elif isinstance(body.get("reason"), str) and len(body["reason"].strip()) > TEXT_DEFAULT_MAX:
-        fields["reason"] = too_long(TEXT_DEFAULT_MAX)
-    if fields:
-        raise errors.bad_request(FIX, fields)
-    cid = paging.path_id(id, CONTACT_NOT_FOUND)
-    on = body.get("archived") is not False
-    reason = (body.get("reason") or "").strip() or None
-    with db.connect() as conn:
-        if conn.execute("select id from contacts where id = %s", (cid,)).fetchone() is None:
-            raise errors.not_found(CONTACT_NOT_FOUND)
-        if on:
-            row = conn.execute("update contacts set archived_at = bd_now() where id = %s returning archived_at",
-                               (cid,)).fetchone()
-            # An open task on any weekly list closes; the flag remembers the archive closed it.
-            conn.execute("update tasks set status = 'snoozed', closed_by_archive = true"
-                         " where contact_id = %s and status = 'open'", (cid,))
-        else:
-            row = conn.execute("update contacts set archived_at = null where id = %s returning archived_at",
-                               (cid,)).fetchone()
-            # Undo the archive's own closures on THIS week's lists and on later ones (next week's
-            # Friday batch exists from Friday 16:00); an earlier week stays closed.
-            conn.execute(
-                "update tasks t set status = 'open', snoozed_until = null from task_batches b"
-                " where b.id = t.batch_id and t.contact_id = %s and t.closed_by_archive"
-                " and t.status = 'snoozed' and b.week_start >= %s", (cid, bizdate.week_start()))
-            conn.execute("update tasks set closed_by_archive = false where contact_id = %s and closed_by_archive",
-                         (cid,))
-        log_event(conn, "archived" if on else "restored", actor=user, contact_id=cid, detail=reason)
-    return {"ok": True, "contact": {"id": cid, "archived_at": serialize.ts(row["archived_at"])}}
 
 
 # ── delete for good (#853) ────────────────────────────────────────────────────────────────────

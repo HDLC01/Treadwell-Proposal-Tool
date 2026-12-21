@@ -164,7 +164,7 @@ def test_a_found_detail_is_only_used_on_its_own_contact(on, bd_as_user, bd_db):
 
 def test_an_archived_contact_takes_nothing_from_the_box(on, bd_as_user, bd_db):
     found = searched(bd_as_user, MARISA, GOOD)
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = %s", (MARISA,))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 12")     # Marisa's (#1017)
     refused(bd_as_user(AVERY).post(use_url(MARISA, found[FOUND_EMAIL]["id"]), json={}), 409,
             "This contact is archived. Restore them first.")
     refused(bd_as_user(AVERY).post(not_them_url(MARISA, found[FOUND_EMAIL]["id"])), 409,

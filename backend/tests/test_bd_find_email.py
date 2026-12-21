@@ -22,6 +22,7 @@ import logging
 
 import pytest
 
+from _log_text import without_timestamps
 from bd import config as bd_config
 from bd import find_email, find_email_worker
 
@@ -292,7 +293,8 @@ def test_the_raw_reply_never_reaches_the_server_log(on, bd_as_user, caplog):
     tick(FakeClaude(GOOD))
     ok(bd_as_user(AVERY).post(url(RORY)))
     tick(FakeClaude({"results": "Rory's cell is 913-555-0142, gate code 4471"}))
-    text = "\n".join(r.getMessage() for r in caplog.records)
+    # Clock readings out: "4471" can sit in the audit line's ".447123".
+    text = without_timestamps("\n".join(r.getMessage() for r in caplog.records))
     for secret in ("marisa.cole", "Marisa", "linkedin", REASON, "4471", "913-555-0142", "Rory", "Cole"):
         assert secret.lower() not in text.lower(), secret
 
@@ -315,7 +317,7 @@ def test_a_bd_manager_is_refused_a_find_and_reads_the_results(on, bd_as_user, bd
 
 def test_an_archived_contact_and_one_with_both_details_are_not_searched(on, bd_as_user, bd_db):
     refused(bd_as_user(AVERY).post(url(DANA)), 409, find_email.NOTHING_MISSING)
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = %s", (MARISA,))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 12")     # Marisa's (#1017)
     refused(bd_as_user(AVERY).post(url(MARISA)), 409, find_email.ARCHIVED)
     assert runs(bd_db, DANA) == [] and runs(bd_db, MARISA) == []
 

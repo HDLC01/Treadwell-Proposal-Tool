@@ -43,6 +43,12 @@ services:
       # here (not in .env) so it ships with the repo and overrides any stale
       # DROPBOX_ROOT_FOLDER left in .env (environment: beats env_file:).
       - "DROPBOX_ROOT_FOLDER=/2023 Treadwell Team Folder/Estimating/$$Commercial Sales Estimates/*Hanz/Hanz Estimate Automation"
+      # The BD Nightly search (#1069, spec #1064): overnight, Find email's search fills a contact's missing
+      # email or phone as an Unconfirmed value. OFF until Hanz says go; then set
+      # BD_NIGHTLY_SEARCH_ENABLED=on and BD_NIGHTLY_SEARCH_OWNERS=everyone in /opt/treadwell/.env and run
+      # up -d again. It needs BD_FIND_EMAIL_ENABLED on too, and does nothing while the owner list is empty.
+      - BD_NIGHTLY_SEARCH_ENABLED=${BD_NIGHTLY_SEARCH_ENABLED:-off}
+      - BD_NIGHTLY_SEARCH_OWNERS=${BD_NIGHTLY_SEARCH_OWNERS:-}
     env_file:
       - .env
     volumes:

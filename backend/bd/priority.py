@@ -5,6 +5,7 @@ score, reasons and exclusion, word for word.
 
     score(contact, facts, today) -> {"score", "reasons", "excluded", "exclude_reason"}
     reason_text(reasons) -> str          the chip: the top two reasons as sentences
+    cadence_start(contact) -> str        BDCore.cadenceStart: the day the cadence clock runs from
     ago_text(days), short_date(iso)      the two phrase helpers the reasons use (BDCore.agoText,
                                          BDCore.shortDate)
 
@@ -13,7 +14,7 @@ PURE: no database, no clock. `today` is a Central date ("2026-11-04" or a date).
 THE CONTACT. Any mapping with the Contact fields the rules read (a contacts_summary row, a
 serialised Contact, or a hand-built dict): last_live_at, last_attempt_at, attempts_since_live,
 category, frequency_per_year, importance, confirmed, promised_date, next_step_date,
-last_quote_date, archived_at, and for maintenance contacts maintenance_due, maintenance_due_date,
+last_quote_date, archived_at, cadence_from (the account's restore day, #1018), and for maintenance contacts maintenance_due, maintenance_due_date,
 last_followup_at (the follow-up clock of the contacts_summary view). Database values (date, aware datetime) are turned into the strings
 the mock holds ("2026-11-02", "2026-11-02T09:20:00-06:00") first, so every comparison below is
 the JavaScript one on the same text.
@@ -22,7 +23,7 @@ THE FACTS. What is true about the contact that is not a column of it, laid OVER 
 exactly as scoreContact does (a fact with the same name as a field replaces it):
     has_open_task    bool   the contact is already on the list being built (see
                             weekly.load_facts: the target week's OPEN tasks for a Friday batch,
-                            this week's tasks in ANY state for "Give Me 10 More"). The mock
+                            this week's tasks in ANY state for Give me another). The mock
                             always sends it, true or false.
     last_quote_date  "YYYY-MM-DD" (optional)  the proposal tool's latest quote to this contact.
                             Today it is the contacts.last_quote_date column (the Phase 6 bridge
@@ -32,9 +33,13 @@ exactly as scoreContact does (a fact with the same name as a field replaces it):
 THE FACTORS (BD's Phase 3 rules; the order below is the order points are added, which
 breaks ties between reasons of equal points):
     never had a live talk     +40  "Never contacted" / "Never reached after N tries"
-    cadence                   min(40, round(30 x days_since_live / interval)), interval = 120
+    cadence                   min(40, round(30 x days_since_start / interval)), interval = 120
                               (maintenance) or the UNFLOORED 365 / frequency; only when > 0:
-                              "Last live talk <ago>; needs N a year"
+                              "Last live talk <ago>; needs N a year". The start is cadence_start: the
+                              last live talk's day, or the restore day (cadence_from, #1018) when that
+                              is later, which reads "Restored <ago>; needs N a year". A restored
+                              company's tries from before the restore are already out of
+                              attempts_since_live (the view and company_facts count from cadence_from).
     promised / next step      the earlier of the two dates that is AFTER the last live talk (one
                               on or before it was met by that talk): due or past +50, within 7
                               days +25: "Promised a call by Fri, Nov 6" / "Next step due ..."
@@ -223,6 +228,18 @@ def touches_needed(c: Any) -> int | float:
     return MAINTENANCE_TOUCHES if (c or {}).get("category") == "maintenance" else freq_of(c)
 
 
+def cadence_start(c: Any) -> str:
+    """BDCore.cadenceStart (#1018): the Central day a contact's cadence clock runs from. The day of
+    the last live talk, or the account's restore day (cadence_from) when that is later; "" when never
+    reached (or the last live talk cannot be read): "Never contacted" still applies to them."""
+    c = c or {}
+    live = biz_date_of(c.get("last_live_at"))
+    if not live:
+        return ""
+    fresh = biz_date_of(c.get("cadence_from"))
+    return fresh if fresh and fresh > live else live
+
+
 # ── the score ────────────────────────────────────────────────────────────────────────────────
 def score(contact: Any, facts: Any = None, today: Any = None) -> dict:
     """BDCore.scoreContact. `facts` is laid over `contact` (see the module docstring)."""
@@ -242,13 +259,15 @@ def score(contact: Any, facts: Any = None, today: Any = None) -> dict:
     if not _truthy(c.get("last_live_at")):
         add(40, ("Never reached after " + plural(tries_all, "try", "tries")) if tries_all > 0 else "Never contacted")
     else:
-        since = days_between(c.get("last_live_at"), today_iso)
+        start = cadence_start(c)
+        restored = bool(start) and start != biz_date_of(c.get("last_live_at"))
+        since = days_between(start if restored else c.get("last_live_at"), today_iso)
         interval = MAINTENANCE_TOUCH_DAYS if c.get("category") == "maintenance" else 365 / freq_of(c)
         if since is not None:
             cadence = min(CADENCE_CAP, js_round(30 * since / interval))
             need = "needs " + js_str(touches_needed(c)) + " a year"
             if cadence > 0:
-                add(cadence, "Last live talk " + ago_text(since) + "; " + need)
+                add(cadence, ("Restored " if restored else "Last live talk ") + ago_text(since) + "; " + need)
 
     # A date on or before the last live talk was met by that talk: it never adds points again.
     last_live = biz_date_of(c.get("last_live_at"))

@@ -366,7 +366,7 @@ def test_scanner_finds_the_calls():
         ("POST", "/api/bd/interactions/{x}/recommend"),                # f.req("POST", BDApi.path(...))
         ("POST", "/api/bd/recommendations/{x}/confirm"),
         ("DELETE", "/api/bd/interactions/{x}"),                        # Api.del(Api.path("interactions", id))
-        ("GET", "/api/bd/review/candidates?status=all"),               # Potential BD Contacts
+        ("GET", "/api/bd/review/candidates"),                          # Potential BD Contacts: one load, no query
         ("GET", "/api/bd/analytics/export.csv?{x}"),                   # Analytics' CSV
         ("POST", "/api/bd/admin/import"),                              # Admin > Imports
     ]:

@@ -21,6 +21,7 @@ Objects and the functions that make them:
     (dup match)        duplicate_match(row, reason)  {"contact_id","name","company","city","reason"}
     Account            account(row, category, ...)   one Contacts-page tab row (bd/routers/accounts.py)
     AccountPerson      account_person(row)           contacts_summary row
+    (Done tab line)    done_account(...)             a Done tab line (#1020, bd/done_tab.py)
     (company move)     account_move(...)             what POST /api/bd/contacts/accounts/{id}/move answers
     Interaction        interaction(row)              INTERACTION_SELECT row
     TaskBatch          task_batch(row)               BATCH_SELECT row
@@ -29,7 +30,7 @@ Objects and the functions that make them:
     WeekRowPerson      week_row_person(row, ...)     contacts_summary row: one person on a company row
     Recommendation     recommendation(row)           RECOMMENDATION_SELECT row
     FollowupDraft      followup_draft(row)           followup_drafts row
-    Candidate          candidate(row)                CANDIDATE_SELECT row
+    PotentialContact   potential_contact(person)     bd/potential_contacts.py's person dict
     Import             import_record(row)            IMPORT_SELECT row
     (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
     RecorderKey        recorder_key(row)             recorder.key_rows row (never the key or its hash)
@@ -56,6 +57,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .bizdate import iso_date, to_iso_central
+from .matching import filled_detail
 
 ts = to_iso_central
 
@@ -97,7 +99,8 @@ def user_compact(row: Row) -> dict:
 # ── companies ────────────────────────────────────────────────────────────────────────────────
 COMPANY_SELECT = (
     "select co.id, co.name, co.city, co.industry, co.created_at,"
-    " (select count(*) from contacts c where c.company_id = co.id and c.archived_at is null)::integer"
+    # Nobody counts at an Archived account (#1017): its people are archived with it.
+    " (select count(*) from contacts c where c.company_id = co.id and co.archived_at is null)::integer"
     " as contact_count from companies co"
 )
 
@@ -118,10 +121,41 @@ def company(row: Row) -> dict:
 
 
 # ── contacts ─────────────────────────────────────────────────────────────────────────────────
-# `starred` (#861): the person is their company's Starred contact (companies.starred_contact_id, migration
-# 014). Read with the person's company now, so a star never follows someone to another company.
-CONTACT_SELECT = ("select cs.*, exists (select 1 from companies sco where sco.id = cs.company_id"
-                  " and sco.starred_contact_id = cs.id) as starred from contacts_summary cs")
+# `primary` in the payloads (#1015, GLOSSARY.md "Primary contact") is the view's is_primary (migration 026,
+# contacts.primary_at): a flag on the person, several per company, cleared when they move company.
+#
+# Unconfirmed email / Unconfirmed phone (#1066, spec #1064; GLOSSARY.md): the field holds the value of a Found
+# detail the Nightly search filled in (found_details.status 'filled', migration 027). Worked out here, never
+# stored on the contact: the email compared in lower case, the phone in E.164 (contacts.phone_e164), so any
+# writer of a different value (Details, Use, the Workbook import, the Unmatched call attach) ends it on its
+# own, and an empty field is never unconfirmed. The test is matching.filled_detail, the one every match reads
+# (#1070), so the page never calls a value unconfirmed that a match treats as confirmed, or the other way.
+# The lateral columns carry names of their own (ue_*, up_*), so a WHERE or ORDER BY written against
+# contacts_summary's columns never reads one of them by mistake.
+_FILLED = ("select fd.id as {p}_id, fd.source_url as {p}_source_url, fd.found as {p}_found from found_details fd"
+           " where {where} order by fd.id desc limit 1")
+CONTACT_SELECT = ("select cs.*,"
+                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found"
+                  " from contacts_summary cs"
+                  " left join lateral (" + _FILLED.format(p="ue", where=filled_detail("fd", "cs", "email"))
+                  + ") ue on true"
+                  " left join lateral (" + _FILLED.format(p="up", where=filled_detail("fd", "cs", "phone"))
+                  + ") up on true")
+
+
+def unconfirmed(row: Row, kind: str) -> dict | None:
+    """{"found_detail_id", "source_url", "found"} when the contact's email (kind "email") or phone ("phone") is
+    unconfirmed (CONTACT_SELECT's ue_* / up_* columns), else None. `found` true: "Found on <page>"; false
+    with a page: a guess from the company website's pattern; false with none: a guess from co-workers' emails."""
+    p = "ue" if kind == "email" else "up"
+    if row.get(p + "_id") is None:
+        return None
+    return {"found_detail_id": row[p + "_id"], "source_url": row.get(p + "_source_url"),
+            "found": bool(row.get(p + "_found"))}
+
+
+def _unconfirmed_pair(row: Row) -> dict:
+    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone")}
 
 
 def _co_owner(row: Row) -> dict | None:
@@ -188,7 +222,9 @@ def contact(row: Row) -> dict:
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "start_week": iso_date(row.get("start_week")),
-        "starred": bool(row.get("starred")),
+        "cadence_from": iso_date(row.get("cadence_from")),
+        "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -210,6 +246,8 @@ def contact_compact(row: Row) -> dict:
         "lead_source": row.get("lead_source"),
         "last_live_at": ts(row.get("last_live_at")),
         "cadence_status": row["cadence_status"],
+        "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
 
 
@@ -251,7 +289,8 @@ def account_person(row: Row) -> dict:
         "cadence_override_until": iso_date(row.get("cadence_override_until")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
-        "starred": bool(row.get("starred")),
+        "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
 
 
@@ -276,6 +315,46 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "account_owner": account_owner,
         "people": [account_person(p) for p in people],
     }
+
+
+def archived_account(row: Row, owner: dict | None, other_owners: int, people: list) -> dict:
+    """An Archived tab row (#1017): an account (the Archived tab's `category`, "archived"), with everyone
+    there as `people`, its owner (the account's owner, worked out from everyone there), and its archive:
+    when, by whom (UserRef or null), why (the confirm's "Why?", or null) and the tabs it came from
+    (`tabs`, from its people's categories, BD first), where Restore puts it back."""
+    out = account(row, "archived", owner, other_owners, people, owner)
+    out.update({
+        "archived_at": ts(row["archived_at"]),
+        "archived_by": user_ref(row["archived_by"], row.get("archived_by_name")) if row.get("archived_by") is not None
+        else None,
+        "archive_reason": row.get("archive_reason"),
+        "tabs": [t for t in ("bd", "maintenance") if t in (row.get("tabs") or [])],
+    })
+    return out
+
+
+def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, people: list,
+                 account_owner: dict | None, back: dict, undo: bool) -> dict:
+    """A Done tab line (#1020, bd/done_tab.py): an account (the Done tab's `category`, "done") with its people on
+    `tab` (the done row's tab, "bd" or "maintenance", or the other one when the company was moved after its Done
+    and nobody is left on the row's tab), the row Undo reopens (`task_id`, `week_start`, whose list:
+    `week_owner`), who pressed Done and when, when it comes back (`back_week` for maintenance, `due_again_from`
+    for BD, `waiting` once that week has come or that date has passed) and whether the asker gets Undo."""
+    out = account(row, "done", owner, other_owners, people, account_owner)
+    out.update({
+        "tab": tab,
+        "task_id": row["task_id"],
+        "week_start": iso_date(row["week_start"]),
+        "week_owner": user_ref(row["owner_id"], row.get("week_owner_name")),
+        "done_at": ts(row["done_at"]),
+        "done_by": user_ref(row["done_by"], row.get("done_by_name")) if row.get("done_by") is not None else None,
+        "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
+        "back_week": iso_date(back["back_week"]),
+        "due_again_from": iso_date(back["due_again_from"]),
+        "waiting": bool(back["waiting"]),
+        "undo": bool(undo),
+    })
+    return out
 
 
 def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, due: int,
@@ -399,7 +478,9 @@ def task_batch(row: Row) -> dict:
 def task(row: Row, contact: Any = None) -> dict:
     """Task from a tasks row; `contact` is the ContactCompact (serialised) or None. `done_by_name` is
     who pressed Done (#1011: the row's done_by_name column, fetch_tasks joins it), null for an open or
-    snoozed task and for one a logged call closed before #1011."""
+    snoozed task and for one a logged call closed before #1011. `carried_from_week` (#1012) is the
+    Monday of the week a carried-over copy came from (the carried_from_week column fetch_tasks joins),
+    else null. `closed_by_archive` (#1017): a snoozed task its company's archive took off."""
     return {
         "id": row["id"],
         "batch_id": row["batch_id"],
@@ -412,14 +493,19 @@ def task(row: Row, contact: Any = None) -> dict:
         "done_at": ts(row.get("done_at")),
         "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "snoozed_until": iso_date(row.get("snoozed_until")),
+        "carried_from_week": iso_date(row.get("carried_from_week")) if row.get("carried_from_task_id") is not None else None,
+        # Taken off by its company's archive (#1017): the week reads its row "Archived".
+        "closed_by_archive": bool(row.get("closed_by_archive")),
     }
 
 
-def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
+def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any = 0) -> dict:
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
     their own last live talk, tries and Last connection, any promised call or next step, the task
-    this row holds for them (or None), whether they were marked not the right person on this row, and
-    whether they are the company's Starred contact and who owns them (#861: the page's person star)."""
+    this row holds for them (or None), whether they were marked not the right person on this row,
+    whether they are a Primary contact and who owns them (#1015: the page's primary star), whether they
+    are a maintenance contact due now, and their priority `score` now (scored as the Friday build scores
+    them): these order the row's people (weekly.lead_first, BDCore.leadFirst)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -436,8 +522,11 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
         "next_step_date": iso_date(row.get("next_step_date")),
         "task_id": task_id,
         "not_right_person": bool(not_right_person),
-        "starred": bool(row.get("starred")),
+        "primary": bool(row.get("is_primary")),
+        "maintenance_due": bool(row.get("maintenance_due")),
+        "score": score,
         "owner": user_ref(row.get("owner_id"), row.get("owner_name")) if row.get("owner_id") is not None else None,
+        **_unconfirmed_pair(row),
     }
 
 
@@ -467,6 +556,11 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "done_by_name": pressed.get("done_by_name") if pressed else None,
         "snoozed_until": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t["snoozed_until"]),
                               None),
+        # The week a carried-over row came from (#1012; the page's "From last week"), else null.
+        "carried_from_week": next((t.get("carried_from_week") for t in tasks if t.get("carried_from_week")), None),
+        # Why a snoozed row is off (#1017): "archived" when its company's archive took it off (the page reads
+        # "Archived", not "Not this week"), else null.
+        "taken_off": "archived" if status == "snoozed" and any(t.get("closed_by_archive") for t in tasks) else None,
         "reason": first["reason"],
         "reasons": list(first["reasons"]),
         "score": first["score"],
@@ -518,32 +612,39 @@ def followup_draft(row: Row) -> dict:
     }
 
 
-# ── review candidates ────────────────────────────────────────────────────────────────────────
-CANDIDATE_SELECT = (
-    "select k.*, pd.name as pd_name, pdco.name as pd_company"
-    " from candidates k"
-    " left join contacts pd on pd.id = k.possible_duplicate_id"
-    " left join companies pdco on pdco.id = pd.company_id"
-)
-
-
-def candidate(row: Row) -> dict:
-    dup = None
-    if row.get("possible_duplicate_id") is not None:
-        dup = {"contact_id": row["possible_duplicate_id"], "name": row.get("pd_name"),
-               "company": row.get("pd_company")}
+# ── Potential BD Contacts (#1024) ────────────────────────────────────────────────────────────────────────
+# One person (bd/potential_contacts.py builds the dict), keyed by the lower-cased email. The old
+# per-project candidates table is no longer read (spec #1022).
+def potential_proposal(p: Mapping[str, Any]) -> dict:
     return {
-        "id": row["id"],
-        "project_id": row["project_id"],
-        "project_name": row.get("project_name"),
-        "company": row.get("company"),
-        "contact_name": row.get("contact_name"),
-        "email": row.get("email"),
-        "phone": row.get("phone"),
-        "quote_total": _num(row.get("quote_total")),
-        "quote_date": iso_date(row.get("quote_date")),
-        "status": row["status"],
-        "possible_duplicate": dup,
+        "project_id": p.get("project_id"),
+        "project_name": p.get("project_name"),
+        "scope_name": p.get("scope_name"),
+        "pipeline": p.get("pipeline"),
+        "bid": _num(p.get("bid")),
+        "sent_at": ts(p.get("sent_at")),
+        "outcome": p.get("outcome"),
+    }
+
+
+def potential_contact(person: Mapping[str, Any]) -> dict:
+    return {
+        "email": person["email"],
+        "name": person.get("name"),
+        "company": person.get("company"),
+        "company_source": person.get("company_source") or "none",
+        "company_note": person.get("company_note"),
+        "phone": person.get("phone"),
+        "state": person["state"],
+        "added_by": person.get("added_by"),
+        "set_aside_by": person.get("set_aside_by"),
+        "decided_at": ts(person.get("decided_at")),
+        "contact": person.get("contact"),
+        # #1029: the Archived account the person is at ({id, name, owner}) and, when they are a BD contact
+        # there, that contact ({id, name}); else null. The page offers "Restore <Company> first" instead of Add.
+        "archived_account": person.get("archived_account"),
+        "archived_contact": person.get("archived_contact"),
+        "proposals": [potential_proposal(p) for p in person.get("proposals") or ()],
     }
 
 
@@ -647,7 +748,9 @@ DEFAULT_LIMIT = 500
 MAX_LIMIT = 500
 CONTACT_ORDERS = {"id": "cs.id", "id_desc": "cs.id desc", "name": "cs.name, cs.id",
                   "name_desc": "cs.name desc, cs.id desc"}
-TASK_ORDERS = {"id": "t.id", "id_desc": "t.id desc", "batch": "b.id, t.id"}
+# "batch": a batch's carried-over copies first (#1012: a copy a weekend Undo puts back is on top too,
+# though its id is newer), then its tasks in id order.
+TASK_ORDERS = {"id": "t.id", "id_desc": "t.id desc", "batch": "b.id, t.carried_from_task_id is null, t.id"}
 
 
 def _list_sql(head: str, where: Any, order: str, orders: dict, limit: Any) -> Any:
@@ -700,8 +803,11 @@ def fetch_tasks(conn: Any, where: Any = None, params: Any = (), order: str = "id
     """Tasks with their ContactCompact. `where` is a psycopg sql.Composable on the tasks table as `t`
     and task_batches as `b` (None: every row), with its values in `params`; `order` is a
     TASK_ORDERS key."""
-    query = _list_sql("select t.*, du.name as done_by_name from tasks t join task_batches b on b.id = t.batch_id"
-                      " left join users du on du.id = t.done_by",
+    query = _list_sql("select t.*, du.name as done_by_name, fb.week_start as carried_from_week"
+                      " from tasks t join task_batches b on b.id = t.batch_id"
+                      " left join users du on du.id = t.done_by"
+                      " left join tasks ft on ft.id = t.carried_from_task_id"
+                      " left join task_batches fb on fb.id = ft.batch_id",
                       _true() if where is None else where, order, TASK_ORDERS, limit)
     rows = conn.execute(query, params).fetchall()
     if not rows:

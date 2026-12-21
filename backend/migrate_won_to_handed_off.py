@@ -45,40 +45,19 @@ import sys
 from typing import Any, Dict, List
 
 import drafts
+import sent_proposal_people
 from main import api_portal_pipeline
 
 
-def _approved_in_portal(p: Dict[str, Any]) -> bool:
-    """crm-core.js approvedInPortal. The stamp as well as the status, because closed_lost REPLACES
-    'approved' in the portal's one terminal column while `approved_at` survives it."""
-    return str(p.get("proposal_status") or "") == "approved" or bool(p.get("approved_at"))
-
-
-def _deposit_satisfied(p: Dict[str, Any]) -> bool:
-    """crm-core.js depositSatisfied. A job that collects no deposit is settled — unless an invoice
-    actually went out, which means money is outstanding whatever the flag says."""
-    return p.get("deposit_status") == "received" or (
-        p.get("deposit_required") is False and not p.get("deposit_requested_at"))
-
-
-def _is_won(p: Dict[str, Any]) -> bool:
-    """crm-core.js isWon: a human said so, or the customer approved AND the money is settled."""
-    if p.get("won_at"):
-        return True
-    return _approved_in_portal(p) and _deposit_satisfied(p)
-
-
-def _is_lost(p: Dict[str, Any]) -> bool:
-    """crm-core.js isLost, and it really is only the status.
-
-    No `closed_lost_at` half, deliberately, because a wider rule here would be a WORSE migration
-    rather than a safer one: it would skip a row the Won tab was showing, and that row reappears on
-    the Active board on deploy — the exact thing this script exists to prevent. The board's rule is
-    the definition of what was on that tab, so anything but a character-for-character mirror is a
-    guess. An unsent bid closed before it was ever sent is shaped as the portal's own closed_lost
-    status by `_not_sent_rows`, not as a separate draft-side field, so this one check covers both.
-    """
-    return str(p.get("proposal_status") or "") == "closed_lost"
+# crm-core.js isWon / isLost, ported ONCE, in sent_proposal_people.py (a parity test runs it against the
+# JavaScript). _is_lost really is only the status, deliberately: no `closed_lost_at` half, because a
+# wider rule here would be a WORSE migration rather than a safer one. It would skip a row the Won tab
+# was showing, and that row reappears on the Active board on deploy, the exact thing this script
+# exists to prevent. An unsent bid closed before it was ever sent is shaped as the portal's own
+# closed_lost status by `_not_sent_rows`, not as a separate draft-side field, so this one check
+# covers both.
+_is_won = sent_proposal_people.is_won
+_is_lost = sent_proposal_people.is_lost
 
 
 def _name_looks_like_test(p: Dict[str, Any]) -> bool:

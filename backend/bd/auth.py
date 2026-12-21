@@ -185,7 +185,7 @@ def can(user) -> dict:
         # so the pages show a control only to a person the route will not refuse.
         # Adds a BD contact (POST /api/bd/contacts).
         "add_contact": a or role in ("salesperson", "assistant"),
-        # Edits a contact's details, confirms, archives, adds a note, flags "not the right person".
+        # Edits a contact's details, confirms, adds a note, flags "not the right person".
         "edit_contact": a or role in ("salesperson", "assistant"),
         # Clears a possible-duplicate flag (PATCH {duplicate_of: null}).
         "clear_duplicate": a or role == "assistant",
@@ -202,11 +202,10 @@ def can(user) -> dict:
         # Makes a whole company a maintenance account, or moves it back to BD, and undoes that move
         # (#810, Q5): the Contacts page's "..." menu item. Never the assistant.
         "move_company": a or role in ("salesperson", "manager"),
-        # Stars and unstars a person, their company's Starred contact (#861): the contact's owner and the
-        # admins. Accounts have no star since #1010; the key keeps its name until Primary contacts
-        # (#1015) rename it. The pages show the person star by this key and then BD.mayStarPerson (the
-        # person's owner), so it is there exactly when the route would star or unstar.
-        "star_account": a or role == "salesperson",
+        # Marks and unmarks a Primary contact (#1015, PUT / DELETE /api/bd/contacts/{id}/primary): the
+        # contact's owner and the admins. The pages show the primary star by this key and then
+        # BD.mayMarkPrimary (the person's owner), so it is a button exactly when the route would act.
+        "set_primary": a or role == "salesperson",
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
         # separate (#811, Q21, Q36): BD's Admin page's "Same account?" section (Contacts' until 2026-12-02).
         "merge_companies": a or role == "assistant",
@@ -219,6 +218,16 @@ def can(user) -> dict:
         # admins. The page shows the item by this key and then by the row's account_owner
         # (bd-shared.js BD.mayDeleteCompany), so it is there exactly when the route would delete.
         "delete_company": may_delete_company(user),
+        # Archives a whole company and restores it (#1017, POST /api/bd/contacts/accounts/{id}/archive):
+        # may_archive_company asked about an account of their own, so a salesperson and the admins (decided
+        # 15: the assistant, who could archive a person, cannot archive a company). The contact page shows
+        # Archive company by this key and then by the account's owner (bd-shared.js BD.mayArchiveCompany).
+        "archive_company": may_archive_company(user),
+        # Potential BD Contacts' buttons (#1026, spec #1022): correct a card's name, company and phone
+        # (POST /api/bd/review/candidates/edit), Add to BD (#1027), Not a BD contact and Move back
+        # (#1028); the project drawer's Add to BD comes with #1031. Every BD role reads the page; a
+        # manager sees no buttons.
+        "review_potential": a or role in ("salesperson", "assistant"),
     }
 
 
@@ -241,6 +250,13 @@ def may_delete_contact(user, owner_id=_THEIR_OWN) -> bool:
 def may_delete_company(user, owner_id=_THEIR_OWN) -> bool:
     """Who may delete a BD account and everyone at it (#904): may_delete_contact, asked with the
     account's owner (contacts_service.account_owner) instead of a person's."""
+    return may_delete_contact(user, owner_id)
+
+
+def may_archive_company(user, owner_id=_THEIR_OWN) -> bool:
+    """Who may archive or restore a BD account (#1017, decided 15): the account's owner
+    (contacts_service.account_owner, worked out from everyone there even while it is archived) or a BD
+    admin, as may_delete_company. An account nobody owns is the admins'."""
     return may_delete_contact(user, owner_id)
 
 

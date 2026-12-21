@@ -4,6 +4,10 @@ EXECUTED, not read: tests/js/bell-panel-harness.js lifts auth.js's real mountNot
 mounts it on a small DOM with a real markup tokenizer, serves it cards from a stub /api/bell, and
 clicks it. What is checked is what a person sees (groups, card lines, buttons, badge, tab title)
 and what the panel sends (seen up to the newest row shown, read and dismiss for one card).
+
+#971 adds the pinned Urgent group and the Urgent pop-up (one at a time, "N more urgent items", Open
+is read, Close is seen for that card, plain text). The real-browser half (the CSP, two tabs, a
+hidden tab, the keyboard, the clock) is test_e2e_bell_urgent.py.
 """
 import json
 import pathlib
@@ -43,8 +47,9 @@ def test_opening_marks_seen_up_to_the_newest_row_it_showed_and_clears_the_title(
 
 
 def test_cards_are_grouped_today_yesterday_earlier(ran):
+    """Below the pinned Urgent group (#971), which comes first whatever day its card is from."""
     opened = ran["opened"]
-    assert opened["groups"] == ["Today", "Yesterday", "Earlier"]
+    assert opened["groups"] == ["Urgent", "Today", "Yesterday", "Earlier"]
     assert [c["title"] for c in opened["cards"]] == [
         "Dana · Jayhawk", "Sysco", "Nearman Creek", "Test Warehouse Test"]
     assert [c["time"] for c in opened["cards"]] == ["9:40 AM", "8:05 AM", "Yesterday 4:12 PM",
@@ -116,6 +121,89 @@ def test_a_database_without_the_tables_says_the_bell_is_not_set_up(ran):
     assert view["cards"] == [] and view["badge"] is None
 
 
-def test_only_a_customers_new_message_pops_up(ran):
-    """The Proposal-opened card is unseen too, but a CRM step is not a toast (as before #969)."""
-    assert ran["toasts"] == ["Dana · Jayhawk"]
+def test_only_an_urgent_card_the_feed_names_pops_up(ran):
+    """The Proposal-opened card is unseen too, but it is Normal: only the Customer's question, the
+    feed's one pop-up candidate, pops up (#971)."""
+    pop = ran["popup"]["pop"]
+    assert pop["on"] is True and pop["title"] == "Dana · Jayhawk"
+    assert pop["kicker"] == "Urgent" and pop["body"] == "When can you start?"
+    assert pop["more"] == "" and pop["actsHidden"] is False
+
+
+def test_an_unread_urgent_card_is_pinned_and_the_bell_says_how_many(ran):
+    assert ran["opened"]["pinned"] == [True, False, False, False]
+    assert ran["closed"]["bellLabel"] == "Notifications, 1 urgent"
+
+
+# ── the Urgent pop-up (#971) ─────────────────────────────────────────────────
+def test_one_pop_up_at_a_time_says_how_many_more(ran):
+    first = ran["two"]["first"]
+    assert first["on"] is True and first["title"] == "Dana · Sysco", "the newest first"
+    assert first["more"] == "1 more urgent item"
+
+
+def test_it_sits_in_one_assertive_alert_live_region(ran):
+    first = ran["two"]["first"]
+    assert first["role"] == "alert" and first["live"] == "assertive" and first["regions"] == 1
+    assert first["styled"] == 0, "no inline style (CSP)"
+
+
+def test_close_marks_that_card_seen_and_shows_the_next(ran):
+    two = ran["two"]
+    assert two["closeSent"]["path"] == "/api/bell/seen"
+    assert two["closeSent"]["body"] == {"card": "project|proposal:p2"}
+    assert two["second"]["on"] is True and two["second"]["title"] == "Dana · Jayhawk"
+    assert two["second"]["more"] == ""
+    assert two["third"]["on"] is False and two["third"]["title"] == ""
+    assert two["third"]["actsHidden"] is True
+    assert two["navigated"] == [], "Close goes nowhere"
+
+
+def test_open_marks_it_read_and_goes_to_it(ran):
+    two = ran["two"]
+    assert two["openSent"]["path"] == "/api/bell/read"
+    assert two["openSent"]["body"] == {"card": "project|proposal:p2"}
+    assert two["openSent"]["keepalive"] is True, "the read outlives the page it leaves"
+    assert two["openNavigated"] == ["/portal.html?open=p2"]
+
+
+def test_a_pop_ups_words_are_plain_text(ran):
+    pop = ran["popMarkup"]["pop"]
+    assert pop["title"] == ran["popMarkup"]["PAY"] and pop["body"] == ran["popMarkup"]["PAY"]
+    assert set(pop["tags"]) == {"SPAN"}, "the markup was parsed"
+
+
+def test_opening_the_panel_puts_the_pop_up_away_for_good(ran):
+    """Opening the panel marks seen what it showed: the pop-up's Close, from the panel."""
+    assert ran["panelHidesPop"]["open"]["on"] is False
+    assert ran["panelHidesPop"]["afterClose"]["on"] is False
+
+
+# ── Mine / All team (#970) ───────────────────────────────────────────────────
+def test_the_panel_opens_on_mine(ran):
+    assert [(v["label"], v["pressed"]) for v in ran["mineFirst"]] == [
+        ("Mine", "true"), ("All team", "false")]
+
+
+def test_all_team_asks_for_the_team_view_and_marks_nothing_seen(ran):
+    team = ran["team"]
+    assert team["sent"] == ["GET /api/bell?view=team"], "no seen: All team is for looking"
+    assert [(v["label"], v["pressed"]) for v in team["views"]] == [
+        ("Mine", "false"), ("All team", "true")]
+    assert [c["title"] for c in team["cards"]] == ["Dana · Jayhawk", "Riverside Clinic"]
+
+
+def test_a_card_on_all_team_that_is_not_yours_has_nothing_to_act_on(ran):
+    cards = {c["title"]: c for c in ran["team"]["cards"]}
+    assert cards["Riverside Clinic"]["buttons"] == []
+    assert cards["Dana · Jayhawk"]["buttons"] == ["Mark read", "Dismiss"], "your own card keeps them"
+    assert ran["team"]["afterFollow"] == ["GET /api/bell?view=team"], (
+        "following somebody else's card marked something read")
+
+
+def test_closing_the_panel_goes_back_to_mine(ran):
+    """Mine is the shared check's answer (#971), already in hand: going back asks nothing."""
+    closed = ran["team"]["closed"]
+    assert [(v["label"], v["pressed"]) for v in closed["views"]] == [
+        ("Mine", "true"), ("All team", "false")]
+    assert closed["last"] == "GET /api/bell?view=team"

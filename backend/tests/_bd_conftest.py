@@ -60,6 +60,11 @@ to the whole run:
                              .user (the bd.users row). A role nobody holds gets "Test <Role>".
    THE TOOL'S GATE, NAV GATE AND AUDIT LOG RUN FOR REAL. Only the verify step is replaced, which is
    the one thing that would need Supabase; tests/test_bd_token_tampering.py runs the real one.
+
+6. THE BELL (#979). A BD change tells the proposal tool's bell after its commit (bd/notify.py ->
+   backend/bell_bd.py -> the notification store). In every BD test that store is an empty in-memory
+   fake (_bd_bell_in_memory), so no BD test can write to a real data store whatever backend/.env
+   says; tests/test_bd_bell_items.py puts its own fake in its place to read what was told.
 """
 from __future__ import annotations
 
@@ -120,6 +125,18 @@ else:
                               suppress_health_check=[HealthCheck.too_slow])
     settings.register_profile("suite-dev", deadline=None, max_examples=100)
     settings.load_profile("suite-ci" if running_in_ci() else "suite-dev")
+
+
+# -- the bell (6.) -----------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _bd_bell_in_memory(request, monkeypatch):
+    if not is_bd_test_file(request.node.fspath):
+        return
+    import notification_store
+    from conftest import FakeClient
+
+    fake = FakeClient()
+    monkeypatch.setattr(notification_store, "get_client", lambda: fake)
 
 
 # -- Postgres ---------------------------------------------------------------------------------

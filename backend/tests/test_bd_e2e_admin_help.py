@@ -33,7 +33,8 @@ NEW_NAME = "How their name shows across the BD CRM."
 NEW_COUNT = ("How the list is split between new companies (no live talk yet) and follow-ups. Up to 3 due "
              "maintenance follow-ups go on first; the rest is split this way.")
 FRIDAY_HEAD = ("Each salesperson gets a list of 10 companies to call every week. Set when it is made "
-               "and how it is split.")
+               "and how it is split. On This Week, Give me another adds one more company each time it is "
+               "pressed, the next by score, and never changes the 10.")
 LIST_SAVE = "Saves your changes to this list for everyone."
 WEEKLY_ON = ("On: the list is made for every salesperson at the day and time below. Off: no list unless "
              "you make one below.")
@@ -205,14 +206,15 @@ def test_the_dsbc_box_is_gone_and_dsbc_sales_can_be_removed(page_as, expect):
     expect(pg.locator("#ad-s-rules")).not_to_contain_text("website")
     lead = pg.locator('.ad-list[data-key="lead_sources"]')
     expect(lead.locator(".ad-chip-lock, .is-locked")).to_have_count(0)
-    expect(lead.locator(".ad-chip")).to_have_count(4)
-    expect(lead.locator(".ad-chip-x")).to_have_count(4)
+    expect(lead.locator(".ad-chip")).to_have_count(5)                 # "Proposal" joined the defaults (#1027)
+    expect(lead.locator(".ad-chip-x")).to_have_count(5)
     lead.get_by_role("button", name="Remove DSBC Sales").click()
-    expect(lead.locator(".ad-chip")).to_have_count(3)
+    expect(lead.locator(".ad-chip")).to_have_count(4)
     lead.locator("[data-save]").click()
     expect(pg.locator("#bd-toasts")).to_contain_text("Lead sources saved.")
     from _bd_browser import api
-    assert api(pg, "/api/bd/settings")["settings"]["lead_sources"] == ["Current Account", "Website Lead", "Other/Misc"]
+    assert api(pg, "/api/bd/settings")["settings"]["lead_sources"] == ["Current Account", "Website Lead", "Other/Misc",
+                                                                         "Proposal"]
 
 
 def test_a_tap_that_opens_a_dialog_leaves_no_words_over_it(env, expect):  # noqa: F811

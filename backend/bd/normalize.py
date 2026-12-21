@@ -93,6 +93,8 @@ FREE_MAIL_DOMAINS = frozenset({
     "comcast.net", "att.net", "sbcglobal.net", "swbell.net", "bellsouth.net", "verizon.net", "cox.net",
     "charter.net", "spectrum.net", "kc.rr.com", "everestkc.net", "embarqmail.com", "centurylink.net",
     "q.com", "windstream.net", "earthlink.net", "juno.com", "netzero.net", "frontier.com", "suddenlink.net",
+    "centurytel.net", "sunflower.com", "rr.com", "twc.com", "roadrunner.com", "prodigy.net", "tds.net",
+    "aim.com", "gmx.net", "pm.me",
 })
 
 

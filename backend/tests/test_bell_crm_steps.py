@@ -349,17 +349,14 @@ def test_the_bell_renderer_is_generic_so_a_step_needs_no_frontend_change():
         "the card renderer now branches on `kind`, so a CRM step may not render like everything else")
 
 
-def test_a_crm_step_does_not_fire_a_toast():
-    """Toasts are reserved for a CUSTOMER doing something — a message or a deposit. Every stage
-    change sliding in from the bottom-right would be a toast storm on a busy afternoon, and the ask
-    was the bell.
-
-    Asserted on the filter itself: it keys on `kind === "portal_message"`, and `crm_step` is not it.
-    If that ever widens, this is the test that says so and asks for the decision to be re-made."""
-    import pathlib
-    js = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "auth.js") \
-        .read_text(encoding="utf-8")
-    body = js[js.index("function maybeToast("):]
-    body = body[:body.index("function openP()")]
-    assert 'x.kind === "portal_message"' in body, "the toast filter has changed shape"
-    assert "crm_step" not in body, "CRM steps now toast — was that deliberate?"
+def test_which_crm_step_pops_up_is_its_level_now():
+    """Until #971 only a Customer's message toasted, and a source-text test pinned the page's
+    `kind === "portal_message"` filter, asking for the decision to be re-made if it ever widened.
+    Spec #967 re-made it: what pops up is an unread Urgent card the server names, whatever its
+    kind. So an approval (Urgent) pops up and "Opened the proposal" (Normal) never does. The page
+    holds no kind filter at all; it shows the feed's `popups` (test_bell_urgent.py, executed)."""
+    import notification_routing as routing
+    assert routing.level_of("proposal_approved") == routing.URGENT
+    for step in ("proposal_viewed", "proposal_sent", "proposal_lost", "deposit_invoice",
+                 "contacts_received", "deposit_received"):
+        assert routing.level_of(step) != routing.URGENT, "%s would now pop up" % step

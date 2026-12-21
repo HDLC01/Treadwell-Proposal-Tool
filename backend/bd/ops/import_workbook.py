@@ -58,8 +58,11 @@ what the import last wrote (the file changed). So re-importing the same file cha
 and an edit made in the app wins until the file itself changes that field. A next step / next
 step date is never brought back when a touch on or after that date has met it (as logging the
 touch cleared it). App-side notes, owner and co-owner are filled only when empty. A row without an email matches a contact at the same
-company with no email and the same name. A match that is archived is skipped (re-importing must
-not bring back a contact someone archived). A NEW person at a company that already has someone
+company with no email and the same name. A match at an Archived account is skipped (#1017: re-importing
+must not wake a company someone archived; the archive is the company's, companies.archived_at), and so is a
+NEW person whose company (found by its name, as Add contact finds it) is an Archived account (#1019: an
+import never grows a sleeping company). Both count as skipped, in the test run and Import now alike, and
+nothing is written for them. A NEW person at a company that already has someone
 is created with a duplicate FLAG (duplicate_of, "Same company name"), never blocked; the same
 email or phone elsewhere flags too, as POST /api/bd/contacts does.
 
@@ -85,7 +88,7 @@ import sys
 import zipfile
 from typing import Any
 
-from .. import appsettings, bizdate, events
+from .. import appsettings, bizdate, events, matching
 from .. import contacts_service as cs
 from .. import phone as phonemod
 from ..normalize import clean_name, email_key, lock_company_name, normalize_company
@@ -621,13 +624,18 @@ class _Importer:
 
         # (company_norm, email) or (company_norm, None, name) -> contact
         self.by_key: dict[tuple, dict] = {}
-        # company_norm -> [contact id] (not archived), oldest first
+        # company_norm -> [contact id] (not at an Archived account), oldest first
         self.live_by_company: dict[str, list[int]] = {}
         self.live_by_email: dict[str, list[int]] = {}
         self.live_by_phone: dict[str, list[int]] = {}
+        # An Unconfirmed email or phone (the Nightly search's, #1070) is empty for every match: the index and
+        # the contact match read it as blank, so a re-import of the row the person came from (no email) still
+        # finds them, and a guess nobody checked never makes a new row a "Same email" or "Same phone".
         rows = conn.execute(
-            "select c.*, co.normalized_name as company_norm from contacts c"
-            " join companies co on co.id = c.company_id order by c.id").fetchall()
+            "select c.*, co.normalized_name as company_norm, co.archived_at as company_archived_at,"
+            " " + matching.email_unconfirmed("c") + " as email_unconfirmed,"
+            " " + matching.phone_unconfirmed("c") + " as phone_unconfirmed"
+            " from contacts c join companies co on co.id = c.company_id order by c.id").fetchall()
         for c in rows:
             self._index(dict(c))
 
@@ -637,13 +645,27 @@ class _Importer:
         return (company_norm, email) if email else (company_norm, None, clean_name(name).lower())
 
     def _index(self, c):
-        self.by_key.setdefault(self._key(c["company_norm"], c["email_lower"], c["name"]), c)
-        if c.get("archived_at") is None:
+        # A row this run created has no *_unconfirmed key: its values are the file's, so they match.
+        email = None if c.get("email_unconfirmed") else c.get("email_lower")
+        e164 = None if c.get("phone_unconfirmed") else c.get("phone_e164")
+        self.by_key.setdefault(self._key(c["company_norm"], email, c["name"]), c)
+        if c.get("company_archived_at") is None:
             self.live_by_company.setdefault(c["company_norm"], []).append(c["id"])
-            if c.get("email_lower"):
-                self.live_by_email.setdefault(c["email_lower"], []).append(c["id"])
-            if c.get("phone_e164"):
-                self.live_by_phone.setdefault(c["phone_e164"], []).append(c["id"])
+            if email:
+                self.live_by_email.setdefault(email, []).append(c["id"])
+            if e164:
+                self.live_by_phone.setdefault(e164, []).append(c["id"])
+
+    def find(self, norm, email, name):
+        """The contact this row is: by (company, email), else by (company, name) for a row with no email. A
+        person whose Unconfirmed email the row now names is indexed by name (their email reads blank), so the
+        same company, name and address finds them too: never on the email alone (#1070)."""
+        hit = self.by_key.get(self._key(norm, email, name))
+        if hit is None and email:
+            alt = self.by_key.get(self._key(norm, None, name))
+            if alt is not None and alt.get("email_unconfirmed") and alt.get("email_lower") == email:
+                hit = alt
+        return hit
 
     def problem(self, r: Row, message: str):
         self.errors.append({"sheet": r.sheet, "row": r.row, "message": message})
@@ -719,10 +741,10 @@ class _Importer:
             if not norm:
                 self.problem(r, "No company name.")
                 continue
-            hit = self.by_key.get(self._key(norm, email_key(r.email), r.name))
+            hit = self.find(norm, email_key(r.email), r.name)
             if hit is None:
                 self.create(r, norm)
-            elif hit.get("archived_at") is not None:
+            elif hit.get("company_archived_at") is not None:
                 self.counts["skipped"] += 1
             elif self.update(r, hit):
                 self.counts["updated"] += 1
@@ -733,6 +755,11 @@ class _Importer:
     def create(self, r: Row, norm: str):
         s = self.settings
         co = self.company_for(r, norm)
+        if cs.archived_name(self.conn, co["id"]) is not None:
+            # An Archived account (#1019): skipped and counted, nothing written. company_for holds it FOR
+            # SHARE, so an archive or a restore cannot commit until this run does.
+            self.counts["skipped"] += 1
+            return
         owner_id, co_id, co_name = self.owner_of(r.owner)
         lead_source, _ = self.lead_source_of(r)
         if r.category == "maintenance":

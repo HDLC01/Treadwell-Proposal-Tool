@@ -22,11 +22,20 @@
  *     is said in TWAuth.bdFailure's words, and the page shows no data.
  *   - WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name: send (log a
  *     call, meeting or email; Change and Clear the step), edit_contact (Edit details, a note, confirm,
- *     archive, "Not the right person"), clear_duplicate, add_contact ("Add someone"), cadence (how
+ *     "Not the right person"), archive_company (Archive company and Restore, with the owner rule above), clear_duplicate, add_contact ("Add someone"), cadence (how
  *     often to follow up; a person with cadence and no edit_contact, the manager, gets only that
  *     sheet), manage_entries (delete any logged entry, or fix one somebody else logged) and
  *     delete_contact (Delete for good, with the owner rule below).
- *   - DELETE FOR GOOD (#853). Next to Archive, for the person who owns the contact and for the admins
+ *   - ARCHIVE COMPANY (#1017, GLOSSARY.md "Archived account"). There is no per-person archive: "Archive
+ *     company" at the foot of the side column puts the whole company to sleep, for the account's owner or a
+ *     BD admin (BD.mayArchiveCompany on can.archive_company and the contact's `account.owner`). It asks
+ *     first, naming the company and how many people are there ("Archive <Company>? <N> people. They leave
+ *     every list until you restore the company."), with an optional "Why?" (POST
+ *     /api/bd/contacts/accounts/{id}/archive). While it is archived every person there reads "<Company> is
+ *     archived", with who, when and why, and Restore for the same people; every gate that read the
+ *     person's archive (Log only "Add a note", no Record a Call, no Draft email, no Done) reads the
+ *     company's, through the contact's archived_at (the view's, the company's since migration 028).
+ *   - DELETE FOR GOOD (#853). Next to Archive company, for the person who owns the contact and for the admins
  *     (BD.mayDeleteContact, the route's own rule), archived or not. It asks first
  *     (BD.confirmDeleteContact, as the Contacts page's trash icon does); Cancel changes nothing.
  *     Once deleted the page goes back to Contacts (the company's account opened, when anyone is left
@@ -42,12 +51,13 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
- * STARRED CONTACT (#861). The person's own star sits LEFT of their name (BD.personStarHTML, the
- * contact's `starred`, #cd-pstar): a button for whom BD.mayStarPerson allows (a BD admin, or the
- * contact's owner: not the account's owner), a plain star for anyone else when it is on. Pressing it
- * makes them their company's one to reach first (PUT /api/bd/contacts/{id}/star; one per company, so it
- * moves from whoever had it, and the toast says so) or takes it off (DELETE), re-reads the page and
- * keeps focus on the star. PUT | DELETE /api/bd/contacts/{id}/star.
+ * PRIMARY CONTACT (#1015). The person's own primary star sits LEFT of their name (BD.primaryHTML, the
+ * contact's `primary`, #cd-pstar): a button for whom BD.mayMarkPrimary allows (a BD admin, or the
+ * contact's owner: not the account's owner), a plain filled star for anyone else when it is on. While
+ * they are primary the header says "Primary contact at <Company>" (#cd-primary). Pressing it marks them
+ * (PUT /api/bd/contacts/{id}/primary; an account may have several, so nobody else changes) or unmarks
+ * them (DELETE), re-reads the page and keeps focus on the star. Others at the company shows its Primary
+ * contacts in gold (ContactCompact.primary).
  *
  * The company in the header line has no star (#1010, 2026-12-15): only the person's own star above.
  *
@@ -78,6 +88,18 @@
  * the save sends that call's id back (or null), and the way back from Google is &draft=contact.
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
+ * CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7). While the email is an Unconfirmed email, both
+ * buttons stay on but read "Confirm the email first" and open the email's confirm box (BD.unconfirmed)
+ * by the button, never the sheet and never Connect Gmail; so does arriving with &draft= (the Contacts
+ * page's link, the way back from Google). After Confirmed the page reads the contact again and Draft
+ * email works as before. The envelope is hidden and Details' email is text until then (settled question
+ * 8); the server refuses a stale page's preview or save the same way, and the page then reads the
+ * contact again.
+ * AN ARCHIVED ACCOUNT (#1019). No email is written To anyone at a sleeping company: Draft email and Draft
+ * follow-up email are gone, and so is the envelope, and Details' email is text. A page drawn before the
+ * archive meets the server's 409 "Restore <Company> first." (fields.company): the sheet closes (any words
+ * typed are kept for after the restore) and the envelope opens no Gmail window; either way the refusal is a
+ * toast and the page reads the contact again, so the archived notice shows with focus on it.
  *
  * FIND EMAIL (#998, spec #947). In the header's action row, straight after Draft email (Hanz,
  * 2026-12-15), for a person with can.edit_contact on a contact that is not archived and is missing an
@@ -150,7 +172,8 @@
     shown: TIMELINE_STEP, stepEdit: false, suggest: false, composing: false, asking: null,
     // From /api/bd/me's can (bd/auth.py can()), never worked out from a role name.
     canSend: false,
-    canEdit: false,       // edit_contact: Edit details, a note, confirm, archive, "Not the right person"
+    canEdit: false,       // edit_contact: Edit details, a note, confirm, "Not the right person"
+    account: null,        // GET's `account` (#1017): its id, name, owner, people count and archive
     canClearDup: false, canAdd: false, canFreq: false,
     cadenceOnly: false,   // cadence and not edit_contact (the manager): only the cadence sheet
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
@@ -178,6 +201,10 @@
   function first() { return BD.firstName(S.c && S.c.name) || "them"; }
   function setting(key) { return BD.setting(S.settings, key); }
   function archived() { return !!(S.c && S.c.archived_at); }
+  /** The person's company, from GET's `account` (falls back to the contact's company ref). */
+  function companyName() { return (S.account && S.account.name) || (S.c && S.c.company && S.c.company.name) || "this company"; }
+  /** May the signed-in person archive or restore this company? The route's own rule (#1017). */
+  function mayArchive() { return !!S.account && BD.mayArchiveCompany(S.can, S.me && S.me.user, S.account.owner); }
   /** The Email links: a Gmail new-email window to the address alone, in a new tab, signed in as the
    *  person using the CRM (BD.gmailComposeHref). A stored "?bcc=" or "&body=" never reaches it. With
    *  the person's Gmail connected, a plain click opens a blank draft in their own Gmail instead
@@ -224,6 +251,7 @@
     ]).then(function (r) {
       var d = r[0];
       S.c = d.contact;
+      S.account = d.account || null;
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
@@ -269,6 +297,26 @@
         if (li) li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
       });
     });
+  }
+
+  /** The address changed under the page (#1068: a draft or the envelope was refused for it, e.g. the
+   *  Nightly search filled the email after the page was drawn): the contact is read again through
+   *  refresh(), so nothing being typed is thrown away, and the header (its Draft email and envelope) is
+   *  drawn again even when refresh() left the rest of the page waiting. The header has no text boxes. */
+  function addressChanged() {
+    return refresh().then(function () {
+      var head = root.querySelector(".cd-head");
+      if (S.stale && head) head.outerHTML = headHtml(S.c);
+    });
+  }
+
+  /** The envelope's (or the Details email's) blank draft was refused for the address
+   *  (BD.gmail.composeClick closed its tab and said why): nothing was sent, so no "Did you send
+   *  something?", and the page catches up, with focus on the header's Draft email (now "Confirm the
+   *  email first", or off with its reason). */
+  function envelopeRefused() {
+    if (S.asking === "email") { S.asking = null; redrawAsk(); }
+    addressChanged().then(function () { focusOn('.cd-head [data-act="gmail-draft"]', "#cd-title"); }, fail);
   }
 
   /** After a cancel: when refresh() left the page waiting and nothing else is being typed, read the
@@ -336,19 +384,19 @@
     return parts.join(" · ") || "No title or company yet";
   }
 
-  /** May the signed-in person star or unstar this contact (#861)? The route's own rule
-   *  (BD.mayStarPerson: a BD admin, or the contact's owner). */
-  function mayStarPerson() {
-    return !!S.c && BD.mayStarPerson(S.can, S.me && S.me.user, S.c.owner);
+  /** May the signed-in person mark or unmark this contact as a Primary contact (#1015)? The route's own
+   *  rule (BD.mayMarkPrimary: a BD admin, or the contact's owner). */
+  function mayMarkPrimary() {
+    return !!S.c && BD.mayMarkPrimary(S.can, S.me && S.me.user, S.c.owner);
   }
 
-  function starPerson(btn) {
+  function togglePrimary(btn) {
     var c = S.c;
     if (!c) return;
-    var on = !c.starred;
+    var on = !c.primary;
     setBusy(btn, true);
-    BD.setPersonStar(c.id, on).then(function (r) {
-      var words = BD.personStarWords(c.name, c.company && c.company.name, !!r.starred, r.moved_from);
+    BD.setPrimary(c.id, on).then(function (r) {
+      var words = BD.primaryWords(c.name, c.company && c.company.name, !!r.primary);
       var said = function () { focusOn("#cd-pstar", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
       return reload().then(said, said);
     }, function (e) {
@@ -402,7 +450,9 @@
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
     actions += findButtonHtml();
-    if (c.email && mailHref(c.email)) {
+    // An Unconfirmed email has no envelope until somebody confirms it (#1064 settled question 8), and an
+    // Archived account none until it is restored (#1019).
+    if (c.email && !c.unconfirmed_email && !c.archived_at && mailHref(c.email)) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + ' aria-label="Email ' + esc(c.name) + ' in Gmail">' + ico("mail", 20) + "</a>";
     }
     var sms = BD.telHref(c).replace(/^tel:/, "");
@@ -413,9 +463,11 @@
     actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
-      '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
+      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary() && !archived(), c.company && c.company.name, "cd-pstar") +
       '<h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
+      (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
+        esc("Primary contact" + (c.company && c.company.name ? " at " + c.company.name : "")) + "</span></p>" : "") +
       '<p class="cd-sub">' + subHtml(c) + "</p>" +
       '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
@@ -599,8 +651,10 @@
   function noticesHtml(c) {
     var out = "";
     if (c.archived_at) {
-      out += '<div class="panel-info cd-notice">' + ico("archive", 18) + '<span class="cd-notice-text">Archived on ' + esc(BD.fmtBizDate(c.archived_at)) + ".</span>" +
-        (S.canEdit ? '<button type="button" class="btn" data-act="restore">' + ico("undo", 18) + "Restore</button>" : "") + "</div>";
+      out += '<div class="panel-info cd-notice cd-archived" id="cd-archived">' + ico("archive", 18) +
+        '<span class="cd-notice-text">' + esc(BD.archivedWords(companyName(), S.account || c)) + "</span>" +
+        (mayArchive() ? '<button type="button" class="btn" data-act="restore">' + ico("undo", 18) + "Restore " +
+          '<span class="sr-only">' + esc(companyName()) + "</span></button>" : "") + "</div>";
     }
     if (c.duplicate_of) {
       var d = c.duplicate_of;
@@ -618,7 +672,11 @@
     var href = BD.telHref(c);
     if (!S.canSend || archived() || !href) return "";
     var num = BD.fmtPhone(c.phone || c.phone_e164);
-    return '<a class="btn btn-primary cd-call' + (cls || "") + '" data-act="call" href="' + esc(href) + '">' + ico("phone", 18) + "Call " + esc(num) + "</a>";
+    // An Unconfirmed phone (#1067, settled question 20): the warning icon inside, "not confirmed" in the
+    // spoken label; it still calls.
+    var unc = !!c.unconfirmed_phone;
+    return '<a class="btn btn-primary cd-call' + (cls || "") + '" data-act="call" href="' + esc(href) + '"' + BD.unconfirmed.callAttr("Call " + num, unc) + ">" +
+      ico("phone", 18) + "Call " + esc(num) + BD.unconfirmed.callHTML(unc) + "</a>";
   }
 
   /** The date line: a calendar pill, then why ("Marcus asked for this date") or how far off. */
@@ -878,14 +936,21 @@
   }
 
   var EVENT = {
-    created: ["Added", "user-plus"], added_from_quote: ["Added from a quote", "user-plus"],
+    created: ["Added", "user-plus"], added_from_quote: ["Added from a proposal", "user-plus"],
     confirmed: ["Confirmed", "check-circle"], unconfirmed: ["Needs confirming", "help-circle"],
     duplicate_cleared: ["Not a duplicate", "copy"], owner_changed: ["Owner changed", "user"],
     frequency_changed: ["Cadence changed", "clock"], merged: ["Merged", "layers"],
     archived: ["Archived", "archive"], restored: ["Restored", "undo"],
+    contact_made_primary: ["Made a primary contact", "star"], contact_primary_removed: ["No longer a primary contact", "star"],
     email_drafted: ["Email drafted", "mail"],
     // A found detail someone used (Find email, #999, decision 15).
     email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
+    // Unconfirmed values (#1066, spec #1064 settled question 18): the Nightly search's fill (no person),
+    // and a person's Confirmed and Wrong, remove. Never "Confirmed" / "Needs confirming" (the contact's).
+    email_search_filled: ["Email found by search, not confirmed", "search"],
+    phone_search_filled: ["Phone found by search, not confirmed", "search"],
+    email_checked: ["Email confirmed", "check-circle"], phone_checked: ["Phone confirmed", "check-circle"],
+    email_wrong: ["Email removed", "x"], phone_wrong: ["Phone removed", "x"],
   };
 
   function interactionItem(i, n) {
@@ -957,8 +1022,24 @@
     return "";
   }
 
+  /** An Unconfirmed email (#1068, spec #1064 decision 7): Draft email and Draft follow-up email stay on,
+   *  read this and open the email's confirm box instead of the sheet. Gmail not set up, no email or no
+   *  summary on the call still turn them off first (confirming would not make a draft possible). */
+  var CONFIRM_FIRST = "Confirm the email first";
+  function confirmFirst() { return !!(S.c && S.c.email && S.c.unconfirmed_email); }
+
+  /** The button's words, icon and spoken label while the email waits to be confirmed. */
+  function confirmFirstInner(size) { return ico("warning", size) + "<span>" + esc(CONFIRM_FIRST) + "</span>"; }
+  function confirmFirstAttrs(words) {
+    return ' aria-haspopup="dialog" aria-expanded="false" aria-label="' + esc(CONFIRM_FIRST + ": " + words) + '"';
+  }
+
   function draftButtonHtml(i, words) {
     var why = callHasWords(i) ? draftBlock() : NO_SUMMARY_WHY, wid = "cd-gd-why-" + esc(i.id);
+    if (!why && confirmFirst()) {
+      return '<button type="button" class="btn-link cd-tl-act cd-tl-draft is-confirm-first" data-act="gmail-draft" data-entry="' +
+        esc(i.id) + '"' + confirmFirstAttrs("Draft follow-up email: " + words) + ">" + confirmFirstInner(16) + "</button>";
+    }
     return '<button type="button" class="btn-link cd-tl-act cd-tl-draft" data-act="gmail-draft" data-entry="' + esc(i.id) +
       '" aria-label="' + esc("Draft follow-up email: " + words) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
       ico("mail", 16) + "Draft follow-up email</button>" +
@@ -976,6 +1057,10 @@
    *  opens the person's own mail app, and the two must not be mistaken for each other. */
   function headDraftHtml() {
     var why = draftBlock(), wid = "cd-gd-why-" + HEAD;
+    if (!why && confirmFirst()) {
+      return '<button type="button" class="btn btn-warn cd-draft is-confirm-first" data-act="gmail-draft" data-entry="' + HEAD + '"' +
+        confirmFirstAttrs("Draft email to " + S.c.name) + ">" + confirmFirstInner(18) + "</button>";
+    }
     return '<button type="button" class="btn cd-draft" data-act="gmail-draft" data-entry="' + HEAD + '" aria-label="' +
       esc("Draft email to " + S.c.name) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
       ico("sparkles", 18) + "<span>Draft email</span></button>";
@@ -1004,6 +1089,9 @@
   function syncHeadDraft() {
     if (!S.c || !draftButton(HEAD)) return;
     var cur = $("cd-gd-why-" + HEAD);
+    // The reason's words are enough: a Gmail status change never changes "Confirm the email first" alone
+    // (only a reason from draftBlock() can come or go), and a changed address redraws the header itself
+    // (addressChanged, settledValue).
     if ((cur ? cur.textContent : "") === headDraftWhy()) return;
     var head = root.querySelector(".cd-head");
     if (head) head.outerHTML = headHtml(S.c);
@@ -1041,16 +1129,32 @@
     var by = e.by && e.by.name;
     var text = e.detail ? e.detail + (by ? " by " + by : "") + "." : (by ? by + " " + (BD.VERB[e.action] || "changed this contact") + "." : "");
     if (FOUND_EVENT[e.action]) text = (e.detail || "") + (by ? ", used by " + by : "") + ".";
+    if (SETTLED_EVENT[e.action]) text = settledWords(e, by);
     return '<li class="tl-item cd-tl-item is-event" data-row="' + n + '">' +
       '<span class="cd-tl-ico" aria-hidden="true">' + ico(m[1], 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span></span>" +
       '<span class="cd-tl-when">' + esc(dayWord(it.at)) + "</span></div>" +
-      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (FOUND_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
+      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (PAGE_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
   }
 
   /** Where a used found detail came from (#999): a link to its page (new tab, http or https only), and
    *  "A guess" when it was not written there. */
   var FOUND_EVENT = { email_found: true, phone_found: true };
+  // The Unconfirmed value lines (#1066): each names the value and, but for the search's own, who.
+  var SETTLED_EVENT = { email_search_filled: "email", phone_search_filled: "phone", email_checked: "email",
+                        phone_checked: "phone", email_wrong: "email", phone_wrong: "phone" };
+  // Every line about a found detail shows its page (events.CARRIES_A_PAGE).
+  var PAGE_EVENT = { email_found: true, phone_found: true, email_search_filled: true, phone_search_filled: true,
+                     email_checked: true, phone_checked: true, email_wrong: true, phone_wrong: true };
+  /** "dana@x.example.com." / "Avery Quill confirmed the email dana@x.example.com." /
+   *  "Avery Quill removed the phone 913-555-0142: wrong." */
+  function settledWords(e, by) {
+    var field = SETTLED_EVENT[e.action], value = e.detail || "";
+    if (/_search_filled$/.test(e.action)) return value ? value + "." : "";
+    var who = by || "Somebody";
+    if (/_checked$/.test(e.action)) return who + " confirmed the " + field + (value ? " " + value : "") + ".";
+    return who + " removed the " + field + (value ? " " + value : "") + ": wrong.";
+  }
   function foundSourceHtml(e) {
     var src = webHref(e.source_url);
     var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "";
@@ -1168,8 +1272,22 @@
   /** The button: connect first when Gmail is known not to be connected, else the email sheet. */
   function startDraft(id) {
     var g = S.gmail;
+    if (confirmFirst()) { openConfirmFirst(id); return; }
     if (g && g.available && !g.connected) { askConnect(id, g.message); return; }
     openDraft(id);
+  }
+
+  /** "Confirm the email first": the email's confirm box (BD.unconfirmed), by the button that asked for the
+   *  draft `id` (else the header's). Confirmed puts the focus back on that button, which then reads Draft
+   *  email; after Wrong, remove it is off, so the focus goes to the name or History. Never the sheet. */
+  function openConfirmFirst(id) {
+    var btn = draftButton(id) || draftButton(HEAD);
+    if (!btn || !confirmFirst() || draftBlock()) return;
+    var at = btn.getAttribute("data-entry");
+    var back = function () { focusOn(draftButton(at), draftHome(at)); };
+    var o = uncOpts("email");
+    o.done = function (r, act) { settledValue("email", act, back, r); };
+    BD.unconfirmed.open(btn, o);
   }
 
   /** "Connect your Gmail once": Google asks the person, then sends them back to this call's email. */
@@ -1245,7 +1363,9 @@
     if ($("cd-gd-sheet")) return;
     var head = isHead(id);
     var it = head ? null : interactionOf(id);
-    if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock()) return;
+    // confirmFirst(): a second guard; startDraft and resumeDraft already send an Unconfirmed email to the
+    // confirm box, so this only stops a future caller from opening the sheet To it.
+    if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock() || confirmFirst()) return;
     var c = S.c, g = S.gmail;
     var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
       : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
@@ -1330,8 +1450,13 @@
       showWords(sheet, { subject: e.subject || "", body: e.body || "" }, "");
     }, function (e) {
       if (!st.open) return;
+      if (e && e.fields && e.fields.company) { companyRefused(sheet, e); return; }
       var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
-      showWords(sheet, { subject: subj.value, body: text.value }, errText(e), true);
+      // The address is the problem (none, wrong, or "Confirm the email first", #1068): the page was out of
+      // date, so it reads the contact again, and asking Claude again would not help.
+      var stale = !!(e && e.fields && e.fields.to);
+      showWords(sheet, { subject: subj.value, body: text.value }, errText(e), !stale);
+      if (stale) addressChanged().then(null, fail);
     });
   }
 
@@ -1363,6 +1488,16 @@
       if (tries++ < 30) requestAnimationFrame(go);
     };
     go();
+  }
+
+  /** The company was archived since the page was drawn (#1019: the server's 409 "Restore <Company> first.",
+   *  fields.company). Nothing can be written To anyone there, so the sheet closes (onClose keeps any words
+   *  typed for after a restore), the refusal is a toast, and the page reads the contact again: the archived
+   *  notice shows, with focus on it. */
+  function companyRefused(sheet, e) {
+    BD.sheet.close(sheet, "close");
+    BD.toast(errText(e), { kind: "error" });
+    addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
   }
 
   /** The sheet's one problem line (with an optional button after it), or none. */
@@ -1422,6 +1557,7 @@
         // Closed while saving: the save failed with nobody watching, so say so and keep the words.
         stash(st, subject, body);
         if (f.gmail) recheck();
+        if (f.company) addressChanged().then(null, fail);    // archived since (#1019)
         BD.toast(errText(e) + " Your email is kept: press " + (isHead(st.id) ? "Draft email" : "Draft follow-up email") + " again.", { kind: "error" });
         return;
       }
@@ -1432,6 +1568,8 @@
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
         return;
       }
+      if (f.company) { companyRefused(sheet, e); return; }   // archived since (#1019); onClose keeps the words
+      if (f.to) addressChanged().then(null, fail);   // the address changed under the page (#1068)
       if (f.subject || f.body) {
         fieldProblem(sheet, "subject", f.subject);
         fieldProblem(sheet, "body", f.body);
@@ -1488,10 +1626,12 @@
       return;
     }
     if (code !== "connected") return;
-    if (isHead(id)) { if (headDraftShown() && !draftBlock()) openDraft(HEAD, true); return; }
+    // An Unconfirmed email (#1068): the confirm box, by the button the draft would have come from.
+    var next = function (key) { if (confirmFirst()) openConfirmFirst(key); else openDraft(key, true); };
+    if (isHead(id)) { if (headDraftShown() && !draftBlock()) next(HEAD); return; }
     if (!/^\d+$/.test(id)) return;
     var it = interactionOf(Number(id));
-    if (it && mayDraft(it) && !draftBlock()) openDraft(Number(id), true);
+    if (it && mayDraft(it) && !draftBlock()) next(Number(id));
   }
 
   function redrawComposer(focusSel) {
@@ -1555,6 +1695,12 @@
   function cadenceWord(c) { return (overrideActive(c) ? c.cadence_override : c.cadence) || globalCadence(); }
   function capital(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1) : ""; }
   var MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text.";
+  /** True when the account's restore day (c.cadence_from, #1018) sets the next follow-up date: it is the
+   *  restore day + 120 days, so the last-follow-up rule above would not explain it. */
+  function restoreSetsDue(c) {
+    return !!(c.cadence_from && c.maintenance_due_date &&
+      BDCore.addDays(c.cadence_from, BDCore.MAINTENANCE_TOUCH_DAYS) === c.maintenance_due_date);
+  }
 
   function cadenceHtml(c) {
     var line, sub = "", pill = "";
@@ -1566,8 +1712,10 @@
         if (!c.last_followup_at) sub = "No follow-up logged yet. " + sub;
       } else if (c.start_week && c.maintenance_due_date === c.start_week && c.start_week > BD.bizWeekStart(S.today)) {
         line = "First follow-up: week of " + monDay(c.start_week) + ".";      // the account's Start week (#866)
-      } else if (c.maintenance_due_date) line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
-      else line = "No follow-up logged yet.";
+      } else if (c.maintenance_due_date) {
+        line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
+        if (restoreSetsDue(c)) sub = "Restored " + monDay(c.cadence_from) + ". The next follow-up comes due 120 days after the restore.";
+      } else line = "No follow-up logged yet.";
     } else if (overrideActive(c)) {
       var back = globalCadence();
       line = "Follow up " + cadenceWord(c) + " until " + monDay(c.cadence_override_until) + ", then back to " + (back || "the BD cadence") + ".";
@@ -1596,6 +1744,12 @@
     var num = BD.fmtPhone(phone);
     var phoneVal = phone && href
       ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>" : plain(phone);
+    // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
+    if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
+    // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8);
+    // so is anyone's at an Archived account, until it is restored (#1019).
+    var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
+      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
@@ -1603,7 +1757,7 @@
       : (c.confirmed ? "Yes" : "No");
     // Two lists, so the box of what Find email found sits right under Email, before the rest.
     var reach = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
-      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full");
+      pair("Email", emailVal, "cd-kv-full");
     var rows = '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
@@ -1632,10 +1786,11 @@
     else if (S.others === "failed") body = '<p class="cd-empty-line">Could not load them.</p>';
     else if (!S.others.length) {
       body = '<p class="cd-empty-line">No one else here yet.</p>' +
-        (S.canAdd && c.company ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
+        // Never into an Archived account (#1017): its people stay off every list until it is restored.
+        (S.canAdd && c.company && !archived() ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
     } else {
       body = '<ul class="cd-others">' + S.others.map(function (o) {
-        return '<li class="cd-other">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +
+        return '<li class="cd-other' + BD.primaryClass(o) + '">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +
           esc(o.name) + "</a>" + (o.title ? '<span class="who-sub">' + esc(o.title) + "</span>" : "") + "</span></li>";
       }).join("") + "</ul>";
     }
@@ -1644,11 +1799,12 @@
   }
 
   function archiveHtml() {
-    if (!S.canEdit || archived()) return "";
-    return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive " + esc(first()) + "</button>";
+    if (!mayArchive() || archived()) return "";
+    return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive company" +
+      '<span class="sr-only"> ' + esc(companyName()) + "</span></button>";
   }
 
-  /** Archive and Delete for good (#853, BD.mayDeleteContact), side by side at the foot of the side
+  /** Archive company (#1017) and Delete for good (#853, BD.mayDeleteContact), side by side at the foot of the side
    *  column. */
   function leaveHtml() {
     var del = BD.mayDeleteContact(S.can, S.me && S.me.user, S.c)
@@ -1747,23 +1903,26 @@
     return say ? '<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">' + say + "</p>" : "";
   }
 
-  /** An http or https link as it may be put in an href, or "" (then it is shown as text only). */
-  function webHref(u) {
-    var h = String(u == null ? "" : u).trim();
-    if (!/^https?:\/\/[^\s\/?#]+/i.test(h) || /[\s\u0000-\u001f\u007f]/.test(h)) return "";
-    return h;
-  }
+  // An http or https link as it may be put in an href, or "" (then it is shown as text only): BD's shared
+  // check (BD.webHref, moved there for the Unconfirmed values' page link, #1066), and its host.
+  var webHref = BD.webHref, hostOf = BD.hostOf;
   /** A link's words: the address without its scheme, cut to a line. */
   function linkWords(u) {
     var t = String(u || "").replace(/^https?:\/\//i, "").replace(/\/$/, "");
     return t.length > 60 ? t.slice(0, 59) + "…" : t;
   }
-  function hostOf(u) { return String(u || "").replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]; }
 
   function findMark(d) {
     if (d.found) return '<span class="pill pill-ok cd-find-mark">Found on a page</span>';
     return '<span class="pill pill-neutral cd-find-mark">' + (d.kind === "email" ? "A guess, not found" : "A guess") + "</span>";
   }
+  /** The Found detail the Nightly search put into Details, while it is still there (#1066, settled
+   *  question 24): a caution pill, and Confirmed / Wrong, remove instead of Use / Not them. One it filled
+   *  that somebody has since typed over is an ordinary shown one. */
+  function findFilledHtml(d) {
+    return d.unconfirmed ? '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed</span>' : "";
+  }
+  function findShownStatus(d) { return d.status === "shown" || (d.status === "filled" && !d.unconfirmed); }
 
   function findValueHtml(d) {
     if (d.kind === "phone") return '<span class="cd-find-val">' + esc(BD.fmtPhone(d.value)) + "</span>";
@@ -1778,8 +1937,15 @@
   var USE_WORDS = { email: "Use this email", phone: "Use this phone" };
   /** Use this email / Use this phone on a shown email or phone, Not them on any shown one. */
   function findActsHtml(d) {
-    if (d.status !== "shown" || !mayTake()) return "";
     var shown = d.kind === "phone" ? BD.fmtPhone(d.value) : d.value;
+    if (d.unconfirmed) {
+      if (!mayConfirmValue()) return "";
+      return '<div class="cd-find-acts"><button type="button" class="btn btn-sm" data-act="find-confirm" data-detail="' + esc(d.id) +
+        '" aria-label="' + esc("Confirmed: " + shown) + '">Confirmed</button>' +
+        '<button type="button" class="btn btn-sm btn-tertiary" data-act="find-remove" data-detail="' + esc(d.id) +
+        '" aria-label="' + esc("Wrong, remove: " + shown) + '">Wrong, remove</button></div>';
+    }
+    if (!findShownStatus(d) || !mayTake()) return "";
     var use = USE_WORDS[d.kind]
       ? '<button type="button" class="btn btn-sm" data-act="find-use" data-detail="' + esc(d.id) + '" aria-label="' +
         esc(USE_WORDS[d.kind] + ": " + shown) + '">' + esc(USE_WORDS[d.kind]) + "</button>" : "";
@@ -1791,7 +1957,7 @@
   function findItemHtml(d) {
     var src = webHref(d.source_url);
     return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
-      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) +
+      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + findFilledHtml(d) +
       (d.status === "used" ? '<span class="pill pill-ok cd-find-used">Used</span>' : "") + "</div>" +
       (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
@@ -1994,7 +2160,7 @@
         var again = $("cd-details-fold");
         if (again && open) again.open = true;
         focusOn(d.kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-find", "#cd-det-h");
-        if (dup) BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
+        if (dup) BD.toast("Saved. " + BD.dupWords(dup), { kind: "info", ms: 8000 });
         else BD.toast(d.kind === "email" ? "Email saved to Details." : "Phone saved to Details.", { kind: "ok" });
       });
     }, function (e) {
@@ -2026,6 +2192,59 @@
       BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
       pollFind();         // a look this answer made stale was dropped; keep looking while the search is open
     }, function (e) { S.findPress++; setBusy(btn, false); fail(e); });
+  }
+
+  // ── Unconfirmed email and phone (#1066, spec #1064) ────────────────────────────────────────
+  /** Confirmed and Wrong, remove: anyone who can edit the contact (never a BD manager), not archived. */
+  function mayConfirmValue() { return !!S.canEdit && !archived(); }
+
+  /** BD.unconfirmed's options for the contact's email or phone. */
+  function uncOpts(kind) {
+    var c = S.c || {};
+    return { kind: kind, mark: c["unconfirmed_" + kind], name: c.name, canAct: mayConfirmValue(), contactId: c.id,
+             value: kind === "phone" ? BD.fmtPhone(c.phone || c.phone_e164) : c.email,
+             done: function (r, act) { settledValue(kind, act, null, r); },
+             stale: function (e) { BD.unconfirmed.close(false); fail(e); reload(); } };
+  }
+
+  /** The warning sign in Details: its confirm box. */
+  function openUnconfirmed(sign) {
+    var kind = sign.getAttribute("data-unc");
+    if (!S.c || !S.c["unconfirmed_" + kind]) return;
+    BD.unconfirmed.open(sign, uncOpts(kind));
+  }
+
+  /** After Confirmed or Wrong, remove: the contact, its Found details and History read again (the line
+   *  names who), Details kept open on a phone, the focus on the field. `r` is the server's answer: a
+   *  Possible duplicate Confirmed found is named in the toast, and the page shows its notice (#1070). */
+  function settledValue(kind, act, back, r) {
+    var fold = $("cd-details-fold"), open = !!(fold && fold.open);
+    return reload().then(function () {
+      var again = $("cd-details-fold");
+      if (again && open) again.open = true;
+      if (back) back();
+      else if (act === "confirm") focusOn(kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-det-h");
+      else focusOn('#cd-details [data-act="edit"]', "#cd-det-h");
+      BD.unconfirmed.settled(kind, act, r);
+    });
+  }
+
+  /** Confirmed / Wrong, remove on the Find email box's filled detail (settled question 24). */
+  function settleFound(btn, act) {
+    var d = foundDetail(btn.getAttribute("data-detail"));
+    if (!d) return;
+    setBusy(btn, true);
+    S.findPress++;
+    Api.post(act === "confirm" ? Api.path("contacts", S.id, "found-details", d.id, "confirm-value")
+      : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function (r) {
+      S.findPress++;
+      return settledValue(d.kind, act, null, r);
+    }, function (e) {
+      S.findPress++;
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload();
+    });
   }
 
   // ── the whole page ─────────────────────────────────────────────────────────────────────────
@@ -2175,18 +2394,20 @@
   }
 
   function archive() {
-    var c = S.c;
-    BD.dialog({ title: "Archive " + c.name + "?", text: "They leave every list. Their history is kept.", yes: "Archive", no: "Cancel", danger: true,
-      field: { label: "Why? (optional)", placeholder: "For example: left the company", maxlength: 200 } })
+    var a = S.account;
+    if (!a) return;
+    var w = BD.archiveConfirm(a.name, a.people);
+    BD.dialog({ title: w.title, text: w.text, yes: "Archive company", no: "Cancel", danger: true,
+      field: { label: "Why? (optional)", placeholder: "For example: call us next year", maxlength: 200 } })
       .then(function (yes) {
         if (!yes) return null;
         var body = { archived: true };
         var reason = typeof yes === "string" ? yes.trim() : "";
         if (reason) body.reason = reason;
-        return Api.post(Api.path("contacts", S.id, "archive"), body).then(function () {
+        return BD.archiveCompany(a.id, body).then(function () {
           return reload().then(function () {
             focusOn('[data-act="restore"]', "#cd-title");
-            BD.toast("Archived. " + first() + " is off every list.", {
+            BD.toast("Archived. " + a.name + " is off every list.", {
               kind: "ok", ms: 8000, action: { label: "Undo", onClick: function () { restore(null); } },
             });
           });
@@ -2212,11 +2433,13 @@
   }
 
   function restore(btn) {
+    var a = S.account;
+    if (!a) return;
     setBusy(btn, true);
-    Api.post(Api.path("contacts", S.id, "archive"), { archived: false }).then(function () {
+    BD.archiveCompany(a.id, { archived: false }).then(function () {
       return reload().then(function () {
         focusOn('[data-act="archive"]', "#cd-title");
-        BD.toast("Restored. " + first() + " can come back on a weekly list.", { kind: "ok" });
+        BD.toast("Restored. " + a.name + " can come back on a weekly list.", { kind: "ok" });
       });
     }, function (e) { setBusy(btn, false); fail(e); });
   }
@@ -2549,7 +2772,7 @@
       return reload().then(function () {
         focusOn('[data-act="' + (back || "edit") + '"]', '[data-act="edit"]', '[data-act="cadence"]');
         if (dup) {
-          BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
+          BD.toast("Saved. " + BD.dupWords(dup), { kind: "info", ms: 8000 });
         } else BD.toast("Saved.", { kind: "ok" });
       });
     }, function (e) {
@@ -2587,6 +2810,9 @@
     var t = e.target;
     if (!t.closest) return;
     if (t.closest(".menu")) return;
+    // An Unconfirmed value's warning sign (#1066): its confirm box.
+    var sign = t.closest("button.unc-sign");
+    if (sign && root.contains(sign)) { openUnconfirmed(sign); return; }
     var btn = t.closest("[data-act]");
     if (!btn || !root.contains(btn)) return;
     var act = btn.getAttribute("data-act");
@@ -2601,11 +2827,11 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
-      case "star-person": starPerson(btn); break;
+      case "primary-person": togglePrimary(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
-      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id); S.asking = "email"; redrawAsk(); break;
-      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id); break;
+      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id, envelopeRefused); S.asking = "email"; redrawAsk(); break;
+      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id, envelopeRefused); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
@@ -2652,6 +2878,8 @@
       case "find-see": seeFound(); break;
       case "find-use": useFound(btn, false); break;
       case "find-not-them": notThem(btn); break;
+      case "find-confirm": settleFound(btn, "confirm"); break;
+      case "find-remove": settleFound(btn, "remove"); break;
       case "retry": location.reload(); break;
       default: break;
     }
@@ -2664,6 +2892,9 @@
 
   function wire() {
     root.addEventListener("click", onClick);
+    // Words that belong to one value (an Unconfirmed email's "Found on <page>", #1066) show on hover,
+    // keyboard focus and tap.
+    BD.tips.wire();
     document.addEventListener("bd:recording", syncRecordButton);
     // A transcript started, failed or found its audio gone (#885): the call's line in History follows.
     document.addEventListener("bd:transcript", onTranscriptState);

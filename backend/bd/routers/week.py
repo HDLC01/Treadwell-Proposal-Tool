@@ -35,6 +35,35 @@ week" do, on any open row of the asker's week, maintenance included. Done record
 the Done answer, the WeekRow and the contact page's open_task carry `done_by_name` (null for a row a
 logged call closed before #1011: nobody can say who finished it).
 
+CARRY-OVER (#1012, spec #1009; GLOSSARY.md "Carried-over row"). The Friday batch carries every open
+row to the top of next week's list (bd/weekly.py build_batch): the old row's tasks become `carried`
+and next week holds copies (tasks.carried_from_task_id, migration 024; Task and WeekRow
+`carried_from_week`). The task buttons on a carried row, all under the owner's list lock
+(weekly.lock_lists, taken before the row's tasks are read and locked):
+    done      between the build and Monday: deletes the row's copies on next week's list and marks it
+              done (done_by) as any Done; 409 "This row moved to next week." when a copy was already
+              done or taken off. From the row's next Monday on: 409 "This row moved to this week."
+              and nothing changes.
+    reopen    409, "This row moved to next week." before Monday, "This row moved to this week." after.
+              Undo on a done or snoozed row of a week whose next Friday batch is built, before that
+              Monday, carries the row at once (weekly.carry_forward: a copy at the top of next week's
+              batch, unless its company is already on that list) and answers status "carried". A
+              row with nobody who qualifies cannot carry and may not open on the old week: 409
+              CANNOT_CARRY, nothing changes.
+    snooze    409 with the same words as reopen.
+    ten-more  Give me another (#1016): one company a press, into the week's one Give me another
+              batch. Pressed between the build and Monday, its row carries to next week's batch at
+              once, and it leaves out every company on next week's list in any state.
+Each of done, reopen and snooze reads the task again once the lock is held (_lock_list): a forced
+re-run may have moved a copy to its new batch meanwhile.
+
+ARCHIVED ACCOUNTS (#1017, GLOSSARY.md "Archived account"). Archiving a company takes off every open row of
+its people on this week's list and later ones (snoozed, closed_by_archive: bd/routers/account_archive.py);
+the WeekRow says `taken_off: "archived"` so the page reads "Archived", not "Not this week", and the row
+stays in the total, not done. Done, "Not this week" and Undo on a row whose company is archived answer 409
+"Restore <Company> first." and change nothing (checked once the row is locked, before its state): without
+it an archived company's row could be marked Done and counted. Restore reopens what the archive took off.
+
 THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
 row of the 10; a maintenance row on any other list is section "due", outside the 10. Since
@@ -50,7 +79,7 @@ at a maintenance account) is an ordinary BD row, and the page draws it by its ca
 
 `done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
 my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
-but no longer counted); a "Give Me 10 More" batch never moves them, and only Done and Undo move
+but no longer counted); a Give me another batch never moves them, and only Done and Undo move
 `done_count`. `due_count` is the number of OPEN maintenance rows, in the 10 or not, one per company
 ("Due now: N"). Done on a maintenance row logs nothing, so a person still due stays due (the view's
 maintenance_due) and comes up again in a later Weekly 10. Every date is Central (bd_today(), bd_now()).
@@ -67,16 +96,23 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query
 
-from .. import appsettings, bizdate, company_facts, db, errors, paging, serialize, web, weekly
+from .. import appsettings, bizdate, company_facts, db, errors, paging, priority, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
-from ..contacts_service import account_owner_refs
+from ..contacts_service import RESTORE_FIRST, account_owner_refs, archived_company_of
 from ..events import log_event
 
 router = web.make_router()
 
 MAX_REASON = 500
 MAX_NOTE = 2000
+# Last week's carried row (#1012, spec #1009 decided 9): from Monday its copy is this week's row; before
+# Monday (after the Friday batch) it is next week's.
+MOVED_THIS_WEEK = "This row moved to this week."
+MOVED_NEXT_WEEK = "This row moved to next week."
+# Undo after the Friday batch on a row that cannot carry (#1012, decided 5 and 9): it may not open on the
+# old week, and it does not qualify for next week's list.
+CANNOT_CARRY = "This row can't move to next week. Nobody there is on your list now."
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -109,16 +145,14 @@ def friday_counts(conn, owner_id, week_start) -> dict:
 
 
 # ── company rows (#828) ──────────────────────────────────────────────────────────────────────
-def _row_key(kind, batch_id, company_id) -> tuple:
-    """THE ROW: which row a task is on. The maintenance group for a maintenance task, else its batch;
-    then its company (its person's company now). week_rows and friday_counts group by it, _row_tasks
-    finds the same tasks in SQL."""
-    return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
+# THE ROW: which row a task is on (company_facts.row_key, shared with the bell's morning list,
+# bd/calls_due.py). week_rows and friday_counts group by it, _row_tasks finds the same tasks in SQL.
+_row_key = company_facts.row_key
 
 
 def _section(row, live, batch_kinds) -> str:
     """ten (the live Friday 10, its maintenance rows included, #859) | due (a maintenance row on any
-    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday).
+    other list: "Due now", outside the 10) | more (Give me another) | replaced (an old Friday).
     A maintenance row groups its company's tasks of every batch of the week, so it is in the 10 when
     ANY of them is on the live batch: after a forced re-run its first task is on the replaced batch
     (#859 review), and friday_counts still counts the row."""
@@ -131,8 +165,9 @@ def _section(row, live, batch_kinds) -> str:
 
 
 def load_row_people(conn, owner_id, company_ids, contact_ids) -> list:
-    """contacts_summary rows of everyone a row may show: the owner's people at these companies who
-    are not archived, and the people the rows' tasks are for (whoever owns them now), by name."""
+    """contacts_summary rows of everyone a row may show: the owner's people at these companies (not at an
+    Archived account: the view's archived_at is the company's, #1017), and the people the rows' tasks are
+    for (whoever owns them now), by name."""
     return conn.execute(
         serialize.CONTACT_SELECT + " where (cs.company_id = any(%s) and cs.owner_id = %s and cs.archived_at is null)"
         " or cs.id = any(%s) order by lower(cs.name) collate \"C\", cs.id",
@@ -149,13 +184,21 @@ def row_tab(due: bool) -> str:
 def row_people(people, owner_id, company_id, tab, task_contact_ids) -> list:
     """The people a row shows (`people` from load_row_people): the row's task people first, in task
     order (the first is the person to call first), then the owner's other people at the company on
-    the row's tab (`tab`, row_tab), by name. (week_rows then moves anyone marked not the right person
-    on the row to the end.)"""
+    the row's tab (`tab`, row_tab), by name. (week_rows then puts them in the order the row leads with
+    them, weekly.lead_first.)"""
     by_id = {p["id"]: p for p in people}
     first = [by_id[c] for c in dict.fromkeys(task_contact_ids) if c in by_id]
     seen = {p["id"] for p in first}
     return first + [p for p in people if p["company_id"] == company_id and p["owner_id"] == owner_id
                     and p["category"] == tab and p["archived_at"] is None and p["id"] not in seen]
+
+
+def person_score(person, company) -> Any:
+    """A row person's priority score now (#1015): priority.score on their contacts_summary row with the
+    company's facts laid over it (company_facts.score_facts, as the Friday build scores them; a due
+    maintenance person keeps their own), as of the row's own day (the view's as_of)."""
+    facts = company_facts.score_facts(company, weekly.task_kind(person))
+    return priority.score(person, facts, person["as_of"])["score"]
 
 
 def week_rows(conn, owner_id, tasks, batches) -> list:
@@ -180,12 +223,15 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         for t in row:
             task_of.setdefault(t["contact"]["id"], t["id"])
         tab = row_tab(place == "due")
-        persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row))
+        persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row),
+                                             person_score(p, facts.get(company_id)))
                    for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
-        # The company's Starred contact leads the row (#861), now, whoever the task is for; anyone marked
-        # not the right person on this row goes last: the row's first person, whom its Call and Next up's
-        # Call dial, is someone who may still be the right one (weekly.lead_first, BDCore.leadFirst).
-        persons = weekly.lead_first(persons, next((x["id"] for x in persons if x["starred"]), None))
+        # The row's people in the order it leads with them, now, whoever the first task is for (#1015):
+        # the Primary contacts by score, then everyone else by score (on a Due now row, the people the row
+        # is for, holding its task or due now, before the owner's other maintenance people there); anyone
+        # marked not the right person on this row last. The first is whom the row's Call and Next up's
+        # Call dial (weekly.lead_first, BDCore.leadFirst).
+        persons = weekly.lead_first(persons, due=place == "due")
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,
@@ -194,25 +240,30 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
 
 
 def owner_pace(conn, owner_id) -> dict:
-    """The Pace object over every contact the owner owns (bd and maintenance, not archived),
-    as of bd_today(), with the owner's own start date (users.pace_start, #941: the stored date when it
-    is in today's year, else January 1), which moves only the goal and the due figure.
-    contacts_summary's effective_frequency is BDCore.freqOf; the touches are every one this year,
-    January 1 through today (Hanz, 2026-12-14: the start never drops a touch), by the same rule as the
-    view's touches_this_year (counts_as_touch, a Central date)."""
-    row = conn.execute(
-        "select coalesce(sum(cs.effective_frequency), 0)::bigint as target, bd_today() as today,"
-        " (select u.pace_start from users u where u.id = %s) as pace_start"
-        " from contacts_summary cs where cs.owner_id = %s and cs.archived_at is null",
-        (owner_id, owner_id)).fetchone()
+    """The Pace object of `owner_id` as of bd_today() (#1013, spec #1009 P1 to P3, P8): the companies they
+    marked Done on their lists (task_batches.owner_id: Friday and Give me another rows, whoever owns the
+    person now, archived or not) from their own start date (users.pace_start, #941: the stored date when it
+    is in today's year, else January 1) to today, one per company per week, against ten companies a week.
+    Touches never count. The SQL finds the rows (week, company) with a task done in that range and hands
+    pace.pace every task of them, which applies the row rule (company_facts.row_status) and takes each
+    row's done date as its latest done task's. Their "Done before the CRM" (users.done_before_crm, #1014)
+    is added while their stored pace_start is in today's year (pace.done_before_crm)."""
+    row = conn.execute("select bd_today() as today, u.pace_start, u.done_before_crm from (select 1) one"
+                       " left join users u on u.id = %s", (owner_id,)).fetchone()
     begin = pacemod.effective_start(row["pace_start"], row["today"])
-    first, after = bizdate.range_utc(_dt.date(row["today"].year, 1, 1), row["today"])
-    completed = conn.execute(
-        "select count(*)::bigint as n from interactions i join contacts c on c.id = i.contact_id"
-        " where c.owner_id = %s and c.archived_at is null and i.counts_as_touch"
-        " and i.occurred_at >= %s and i.occurred_at < %s",
-        (owner_id, first, after)).fetchone()["n"]
-    return pacemod.pace_from_totals(row["target"], completed, row["today"], begin)
+    tasks: list = []
+    if begin <= row["today"]:
+        first, after = bizdate.range_utc(begin, row["today"])
+        tasks = conn.execute(
+            "with hit as (select distinct b.week_start, c.company_id from tasks t"
+            "   join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
+            "   where b.owner_id = %(owner)s and t.status = 'done' and t.done_at >= %(first)s and t.done_at < %(after)s)"
+            " select t.kind, t.batch_id, t.status, t.done_at, b.week_start, c.company_id from tasks t"
+            " join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
+            " join hit h on h.week_start = b.week_start and h.company_id = c.company_id"
+            " where b.owner_id = %(owner)s order by t.id",
+            {"owner": owner_id, "first": first, "after": after}).fetchall()
+    return pacemod.pace(tasks, row["today"], row["pace_start"], row["done_before_crm"])
 
 
 def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
@@ -245,8 +296,8 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
             "select count(*) filter (where i.counts_as_touch) as touches,"
             " count(*) filter (where i.kind in ('meeting', 'hosted')"
             "   or (i.kind = 'call' and i.outcome = 'meeting_set')) as meetings"
-            " from interactions i join contacts c on c.id = i.contact_id"
-            " where c.owner_id = %s and c.archived_at is null"
+            " from interactions i join contacts c on c.id = i.contact_id join companies co on co.id = c.company_id"
+            " where c.owner_id = %s and co.archived_at is null"
             " and i.occurred_at >= %s and i.occurred_at < %s",
             (owner["id"], start, end)).fetchone()
 
@@ -320,6 +371,47 @@ def _ids(row) -> list:
     return [t["id"] for t in row]
 
 
+def _not_archived(conn, task) -> None:
+    """409 "Restore <Company> first." when the task's company is an Archived account (#1017)."""
+    asleep = archived_company_of(conn, task["contact_id"])
+    if asleep is not None:
+        raise errors.conflict(RESTORE_FIRST % asleep[1])
+
+
+def _lock_list(conn, task):
+    """The builds' lock of the task's list (weekly.lock_lists), taken before any task is locked: Done
+    and Undo on a carried row change next week's batch too, and a build must not be making it. Returns
+    the task read again once the lock is held: a forced re-run that committed meanwhile may have moved
+    it to its new batch (_row_tasks reads the row by batch)."""
+    weekly.lock_lists(conn, [], bizdate.today_central(), task_ids=[task["id"]])
+    return _load_task(conn, task["id"])
+
+
+def _moved_words(task) -> str:
+    """Why a carried row cannot be changed: its copy is this week's row from Monday, else next week's."""
+    monday = bizdate.add_days(task["week_start"], 7)
+    return MOVED_THIS_WEEK if bizdate.today_central() >= monday else MOVED_NEXT_WEEK
+
+
+def _done_carried(conn, task, tasks) -> None:
+    """Done on last week's carried row between the Friday batch and Monday (#1012, decided 9): it counts
+    for last week, and its copy comes off next week's batch, which is not refilled. 409 from Monday, or
+    when the copy was already marked Done or taken off there (the company would count twice); then
+    nothing changes."""
+    words = _moved_words(task)
+    if words == MOVED_THIS_WEEK:
+        raise errors.conflict(words)
+    # Only a copy on a live list: one a forced re-run left behind in the batch it replaced is not on
+    # next week's list.
+    copies = conn.execute(
+        "select t.id, t.status from tasks t join task_batches b on b.id = t.batch_id"
+        " where t.carried_from_task_id = any(%s) and b.replaced_at is null order by t.id for update of t",
+        (_ids(tasks),)).fetchall()
+    if any(c["status"] != "open" for c in copies):
+        raise errors.conflict(words)
+    conn.execute("delete from tasks where id = any(%s)", ([c["id"] for c in copies],))
+
+
 def _body_text(body, key: str, limit: int, what: str):
     """An optional text field of an optional JSON object body: stripped, "" -> None."""
     value = paging.json_object(body).get(key)
@@ -350,9 +442,12 @@ def get_week(owner: str | None = Query(None), week_start: str | None = Query(Non
 
 # ── POST /api/bd/week/ten-more ───────────────────────────────────────────────────────────────
 @router.post("/api/bd/week/ten-more")
-def ten_more(body: Any = Body(None), me: dict = Depends(require_role("salesperson"))):
-    """"Give Me 10 More" (api.js tenMore): a ten_more batch of this week with the next 10 by score,
-    leaving out anyone on this week's lists in any state; answers with the whole week."""
+def give_another(body: Any = Body(None), me: dict = Depends(require_role("salesperson"))):
+    """Give me another (#1016): ONE more company on this week's one Give me another batch (weekly.another),
+    the next by score, leaving out anyone on this week's lists in any state; answers with the whole week
+    and the id of the task it added (`task_id`), so the page names that company even when another press
+    added a row it has not drawn yet.
+    The path keeps the old button's name (Give Me 10 More), as task_batches.kind keeps 'ten_more'."""
     # api.js reads body.owner, and a body that is not an object has none.
     asked = body.get("owner") if isinstance(body, dict) else None
     if asked is None and me.get("role") == "salesperson":
@@ -363,10 +458,10 @@ def ten_more(body: Any = Body(None), me: dict = Depends(require_role("salesperso
             raise errors.forbidden("You can ask for more only on your own list.")
         today = bizdate.today_central()          # read once: the build and the answer share a week
         try:
-            weekly.ten_more(conn, who, today)
+            added = weekly.another(conn, who, today)
         except weekly.NothingLeft:
             raise errors.conflict("Everyone on your list is already covered this week.") from None
-        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today))}
+        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today)), "task_id": added["task_ids"][0]}
 
 
 # ── the task buttons ─────────────────────────────────────────────────────────────────────────
@@ -375,9 +470,14 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
-        if _row_status(tasks) == "done":
+        _not_archived(conn, task)
+        status = _row_status(tasks)
+        if status == "done":
             raise errors.conflict("That task is already done.")
+        if status == "carried":
+            _done_carried(conn, task, tasks)
         # Who pressed it, on every task of the row (#1011): the salesperson on their own week, or a BD
         # admin acting on it.
         conn.execute(
@@ -398,8 +498,13 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         reason = _body_text(body, "reason", MAX_REASON, "reason")
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
-        if _row_status(tasks) != "open":
+        _not_archived(conn, task)
+        status = _row_status(tasks)
+        if status == "carried":
+            raise errors.conflict(_moved_words(task))
+        if status != "open":
             raise errors.conflict("Only an open task can be skipped.")
         # Back on the next week's Monday: the company is simply scored again on Friday.
         until = bizdate.add_days(task["week_start"], 7)
@@ -419,12 +524,33 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
-        if _row_status(tasks) == "open":
+        _not_archived(conn, task)
+        status = _row_status(tasks)
+        if status == "open":
             raise errors.conflict("That task is already open.")
-        conn.execute(
-            "update tasks set status = 'open', done_at = null, done_by = null, snoozed_until = null,"
-            " snooze_reason = null, closed_by_archive = false where id = any(%s)", (_ids(tasks),))
+        if status == "carried":
+            raise errors.conflict(_moved_words(task))
+        # Once next week's Friday batch is built (and before Monday) the row does not open on this week:
+        # it goes straight to the top of next week's list, carried (#1012, decided 9). A task of the row
+        # whose person no longer qualifies stays off, with nothing left of what closed it. A row with
+        # nobody who qualifies cannot carry and may not open on the old week: 409, nothing changes.
+        monday = bizdate.add_days(task["week_start"], 7)
+        built = (bizdate.today_central() < monday
+                 and weekly.live_friday(conn, task["owner_id"], monday) is not None)
+        carried = weekly.carry_forward(conn, task["owner_id"], task["week_start"], _ids(tasks)) if built else []
+        if built and not carried:
+            raise errors.conflict(CANNOT_CARRY)
+        if carried:
+            conn.execute(
+                "update tasks set status = 'snoozed', snoozed_until = %s, done_at = null, done_by = null,"
+                " snooze_reason = null, closed_by_archive = false where id = any(%s) and not (id = any(%s))",
+                (monday, _ids(tasks), carried))
+        else:
+            conn.execute(
+                "update tasks set status = 'open', done_at = null, done_by = null, snoozed_until = null,"
+                " snooze_reason = null, closed_by_archive = false where id = any(%s)", (_ids(tasks),))
         row = conn.execute("select id, status from tasks where id = %s", (task["id"],)).fetchone()
         return {"ok": True, "task": {"id": row["id"], "status": row["status"], "done_at": None,
                                      "snoozed_until": None, "done_by_name": None}}

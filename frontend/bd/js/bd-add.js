@@ -597,6 +597,12 @@
     }, function (err) {
       setBusy(btn, false);
       if (err && err.fields) {
+        // "Restore <Company> first." (#1019): the company is an Archived account, so its green check and the
+        // "already works at" question are moot; only the refusal stays. A restore and Add again brings them back.
+        if (err.status === 409 && err.fields.company) {
+          $("add-company-check").hidden = true;
+          $("add-dupe").hidden = true;
+        }
         var mapped = {};
         Object.keys(err.fields).forEach(function (k) { mapped[FIELD_OF[k] || "name"] = err.fields[k]; });
         showErrors(mapped);

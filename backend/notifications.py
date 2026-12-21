@@ -32,7 +32,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Collection, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import basisboard_client
@@ -217,7 +217,7 @@ def _diff_pipeline(prev: Dict[str, Any], projects: List[Dict[str, Any]],
             frm = old.get("stage_name")
             changes.append({
                 "id": f"pl:stage:{pid}:{now_iso}", "kind": "pipeline_stage", "icon": "arrow-right",
-                "ref": pid,
+                "ref": pid, "stage": p.get("stage_name") or "a new stage",
                 "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/crm.html",
                 "title": name,
                 "body": (f"Moved to {p.get('stage_name') or 'a new stage'}"
@@ -232,12 +232,19 @@ def _prune_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return kept[-100:]                 # hard cap regardless
 
 
-def _refresh_pipeline(state: Dict[str, Any]) -> None:
+def _refresh_pipeline(state: Dict[str, Any], baseline: bool = False,
+                      found: Optional[Dict[str, Any]] = None) -> None:
     """Fetch Basisboard (cached 60 s in the client), diff vs the stored snapshot,
     append any changes, and update the snapshot. Throttled + best-effort; mutates
     `state` in place. On the FIRST run (no prior snapshot) it just records the
     baseline and emits nothing (so we don't flood the bell with 'new bid' for the
-    entire existing pipeline)."""
+    entire existing pipeline).
+
+    `baseline` (#973) makes this run a first run whatever the stored snapshot says: the bell's
+    worker's first Basisboard read, when that snapshot may be days old. A copy the client serves
+    because Basisboard would not answer (`stale`) is not a read: it is neither diffed nor kept, so
+    the next real read is diffed against the last real one. `found["pipeline"]` is given the
+    opportunities this run read."""
     if not basisboard_client.is_configured():
         return
     synced_at = state.get("pipeline_synced_at")
@@ -248,11 +255,13 @@ def _refresh_pipeline(state: Dict[str, Any]) -> None:
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     data = basisboard_client.get_pipeline()
-    if not data.get("ok"):
+    if not data.get("ok") or data.get("stale"):
         return
     projects = data.get("projects") or []
+    if found is not None:
+        found["pipeline"] = projects
     now_iso = _now_iso()
-    prev = state.get("pipeline_snapshot")
+    prev = None if baseline else state.get("pipeline_snapshot")
     if prev:                           # only diff when we already have a baseline
         new_changes = _diff_pipeline(prev, projects, now_iso)
         if new_changes:
@@ -287,19 +296,23 @@ def _lead_events(messages: List[Dict[str, Any]], now_iso: str) -> List[Dict[str,
         company = ((m.get("company") or {}).get("name") or "").strip()
         out.append({
             "id": f"lead:new:{m.get('id')}", "kind": "lead_new", "icon": "inbox", "ref": m.get("id"),
-            "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/leads.html",
+            "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso,
+            # The Lead itself (#973): the Leads page opens the one named in `open`.
+            "link": "/leads.html?open=" + quote(str(m.get("id") or ""), safe=""),
             "title": str(proj.get("name") or m.get("subject") or "New lead"),
             "body": "New lead" + (f" · {company}" if company else ""),
         })
     return out
 
 
-def _refresh_leads(state: Dict[str, Any]) -> None:
+def _refresh_leads(state: Dict[str, Any], baseline: bool = False,
+                   found: Optional[Dict[str, Any]] = None) -> None:
     """Diff the lead inbox against the stored snapshot and record what's new.
     Throttled + best-effort; mutates `state` in place.
 
     The FIRST run only records the baseline — the inbox holds a couple of weeks
-    of invites, and announcing all of them at once is a flood, not news."""
+    of invites, and announcing all of them at once is a flood, not news. `baseline` and `found`
+    (`found["inbox"]`, the inbox this run read) as in _refresh_pipeline."""
     if not basisboard_client.is_configured():
         return
     synced_at = state.get("leads_synced_at")
@@ -310,12 +323,14 @@ def _refresh_leads(state: Dict[str, Any]) -> None:
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     data = basisboard_client.get_inbox()
-    if not data.get("ok"):
+    if not data.get("ok") or data.get("stale"):
         return
     messages = data.get("messages") or []
+    if found is not None:
+        found["inbox"] = data
     ids = _lead_ids(messages)
     now_iso = _now_iso()
-    prev = state.get("leads_snapshot")
+    prev = None if baseline else state.get("leads_snapshot")
     # `is not None`, not truthiness: an empty inbox on the first run is still a
     # baseline, and treating it as "no baseline" would flood on the next sweep.
     if prev is not None:
@@ -361,23 +376,26 @@ def add_lead_estimate(draft_id: str, title: str, body: str = "") -> None:
 
 
 # ── customer portal messages ───────────────────────────────────────────
-def _refresh_portal_messages(state: Dict[str, Any]) -> None:
+def _refresh_portal_messages(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal's admin API for the newest customer messages (chat +
     inbound-email replies) and cache them in `state`. Throttled + best-effort:
     an unconfigured portal or any HTTP/parse error keeps the previous cache and
     never raises (the bell just shows no new messages). Mutates `state` in place.
 
     The staff tool never touches the portal_* tables directly — it calls the
-    SERVICE_TOKEN-gated admin endpoint, same as main.py's _portal() proxy."""
+    SERVICE_TOKEN-gated admin endpoint, same as main.py's _portal() proxy.
+
+    Answers whether the portal answered: True, False, or None when it was not asked (no portal,
+    or asked under a minute ago)."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("portal_msgs_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _PORTAL_MSG_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -387,12 +405,13 @@ def _refresh_portal_messages(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("portal messages fetch failed: %s", exc)
-        return
+        log.warning("portal messages fetch failed: %s", type(exc).__name__)
+        return False
     if not data.get("ok"):
-        return
+        return False
     state["portal_messages"] = data.get("messages") or []
     state["portal_msgs_synced_at"] = _now_iso()
+    return True
 
 
 # ── follow-up tasks waiting on a human ─────────────────────────────────
@@ -409,18 +428,19 @@ def _refresh_portal_messages(state: Dict[str, Any]) -> None:
 _FOLLOWUP_TASKS_TTL_S = 55
 
 
-def _refresh_followup_tasks(state: Dict[str, Any]) -> None:
+def _refresh_followup_tasks(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal for pending follow-up tasks and cache them in `state`. Throttled and
-    best-effort like _refresh_portal_messages: unconfigured or failing keeps the previous cache."""
+    best-effort like _refresh_portal_messages: unconfigured or failing keeps the previous cache.
+    Answers whether the portal answered, as _refresh_portal_messages does."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("followup_tasks_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _FOLLOWUP_TASKS_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -430,12 +450,13 @@ def _refresh_followup_tasks(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("portal follow-up tasks fetch failed: %s", exc)
-        return
+        log.warning("portal follow-up tasks fetch failed: %s", type(exc).__name__)
+        return False
     if not data.get("ok"):
-        return
+        return False
     state["followup_tasks"] = data.get("tasks") or []
     state["followup_tasks_synced_at"] = _now_iso()
+    return True
 
 
 def _is_future(stamp: str) -> bool:
@@ -531,6 +552,7 @@ def _portal_message_notifications(state: Dict[str, Any]) -> List[Dict[str, Any]]
         icon, empty_body = _PORTAL_MSG_TYPES.get(r.get("msg_type") or "", _PORTAL_MSG_DEFAULT)
         out.append({
             "id": f"pmsg:{rid}", "kind": "portal_message", "icon": icon, "proposal_id": pid,
+            "msg_type": r.get("msg_type") or "",
             "severity": "high", "sort": _TIER_MESSAGE, "ts": r.get("created_at") or _EPOCH,
             "title": f"{who} · {proj}",
             "body": r.get("body") or empty_body,
@@ -637,23 +659,25 @@ def _diff_crm(prev: Dict[str, Any], rows: List[Dict[str, Any]],
     return out
 
 
-def _refresh_crm(state: Dict[str, Any]) -> None:
+def _refresh_crm(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal's pipeline, diff the statuses, append the changes. Best-effort and throttled,
     exactly like the other three refreshers: an unconfigured portal or any error keeps the previous
     snapshot and never raises.
 
     FIRST RUN RECORDS A BASELINE AND EMITS NOTHING. Otherwise every proposal in the database would
     arrive as a fresh 'Proposal sent' the moment this deploys — sixty notifications about things
-    that happened weeks ago, which is worse than the silence it replaces."""
+    that happened weeks ago, which is worse than the silence it replaces.
+
+    Answers whether the portal answered, as _refresh_portal_messages does."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("crm_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _CRM_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -663,14 +687,14 @@ def _refresh_crm(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("crm pipeline fetch failed: %s", exc)
-        return
+        log.warning("crm pipeline fetch failed: %s", type(exc).__name__)
+        return False
     rows = data.get("proposals") or []
     if not rows:
         # An empty list is far more likely to be a portal that answered oddly than every proposal
         # having been deleted. Replacing the snapshot with {} would make the NEXT poll announce the
-        # whole database as newly sent.
-        return
+        # whole database as newly sent. It did answer, though.
+        return True
     now_iso = _now_iso()
     prev = state.get("crm_snapshot")
     if prev:
@@ -681,6 +705,7 @@ def _refresh_crm(state: Dict[str, Any]) -> None:
             state["crm_events"] = _prune_events(events)
     state["crm_snapshot"] = _crm_snapshot(rows)
     state["crm_synced_at"] = now_iso
+    return True
 
 
 def _draft_event_notifications() -> List[Dict[str, Any]]:
@@ -859,33 +884,54 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
     return [items[i] for i in chosen]
 
 
-def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Dict[str, Any]], str]:
+def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
+                  from_audit_log: bool = True,
+                  basisboard: bool = True,
+                  health: Optional[Dict[str, Any]] = None,
+                  baseline: Collection[str] = (),
+                  found: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
     feed orders and caps these; the bell (#969) records each one in the notification store.
-    `projects` is the drafts list when the caller already holds it."""
+    `projects` is the drafts list when the caller already holds it.
+
+    `from_audit_log` False leaves out the items read back from the last 100 audit events (closed
+    Lost before sending, reopened, filed to Dropbox): the bell records those the moment they happen
+    (#970, bell.on_tool_event), so only the old feed still reads them back.
+
+    `basisboard` False refreshes neither Basisboard nor the Lead inbox; what they already found is
+    still listed. Since #973 only the bell's worker passes True, on its office-hours clock;
+    `baseline` names the sources that read is a first read for ("pipeline", "inbox": nothing
+    announced), and `found` is given what it read (`pipeline`: the opportunities, `inbox`: the inbox
+    answer).
+
+    `health`, when given, is told whether the portal answered this run (#972: the bell's "Can't
+    reach the portal since ..." line): health["portal"] is False when any portal read failed, True
+    when one answered and none failed, and left unset when the portal was not asked."""
     with _LOCK:
         state = _load_state()
-        try:
-            _refresh_pipeline(state)
-        except Exception as exc:       # noqa: BLE001 - never let the pipeline break the bell
-            log.warning("pipeline refresh failed: %s", exc)
-        try:
-            _refresh_leads(state)
-        except Exception as exc:       # noqa: BLE001 - never let the lead inbox break the bell
-            log.warning("lead refresh failed: %s", exc)
-        try:
-            _refresh_portal_messages(state)
-        except Exception as exc:       # noqa: BLE001 - never let the portal break the bell
-            log.warning("portal messages refresh failed: %s", exc)
-        try:
-            _refresh_crm(state)
-        except Exception as exc:       # noqa: BLE001 - never let the CRM diff break the bell
-            log.warning("crm refresh failed: %s", exc)
-        try:
-            _refresh_followup_tasks(state)
-        except Exception as exc:       # noqa: BLE001 - never let the follow-up tasks break the bell
-            log.warning("follow-up tasks refresh failed: %s", exc)
+        if basisboard:
+            try:
+                _refresh_pipeline(state, baseline="pipeline" in baseline, found=found)
+            except Exception as exc:   # noqa: BLE001 - never let the pipeline break the bell
+                log.warning("pipeline refresh failed: %s", exc)
+            try:
+                _refresh_leads(state, baseline="inbox" in baseline, found=found)
+            except Exception as exc:   # noqa: BLE001 - never let the lead inbox break the bell
+                log.warning("lead refresh failed: %s", exc)
+        answers = []
+        for refresh, what in ((_refresh_portal_messages, "portal messages"),
+                              (_refresh_crm, "crm"), (_refresh_followup_tasks, "follow-up tasks")):
+            try:
+                answers.append(refresh(state))
+            except Exception as exc:   # noqa: BLE001 - never let the portal break the bell
+                log.warning("%s refresh failed: %s", what, type(exc).__name__)
+                answers.append(False)
+        if health is not None:
+            if False in answers:
+                health["portal"] = False
+            elif True in answers:
+                health["portal"] = True
         _save_state(state)
         last_seen = state.get("last_seen_at") or _EPOCH
 
@@ -899,7 +945,8 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List
     items = _deadline_notifications(projects, _biz_today())
     items.extend(_retier(state.get("pipeline_events"), _TIER_ACTIVITY))
     items.extend(_retier(state.get("lead_events"), _TIER_ACTIVITY))
-    items.extend(_dropbox_notifications())
+    if from_audit_log:
+        items.extend(_dropbox_notifications())
     items.extend(_portal_message_notifications(state))
     # Our own pipeline's steps, from both sides: a proposal the customer has (diffed off the portal)
     # and a bid closed before it was ever sent (our events log).
@@ -909,7 +956,8 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List
     # third party's, and Basisboard alone can produce dozens of rows in a sweep, which is what buried
     # an approval last time. Within a tier the order is newest-first.
     items.extend(_retier(state.get("crm_events"), _TIER_CRM_STEP))
-    items.extend(_draft_event_notifications())
+    if from_audit_log:
+        items.extend(_draft_event_notifications())
     # Follow-ups waiting on somebody here (remind mode): our own pipeline asking for a human.
     items.extend(_followup_task_notifications(state))
     return items, last_seen
@@ -918,8 +966,9 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List
 def get_notifications() -> Dict[str, Any]:
     """The OLD feed (kept answering for tabs opened before #969 shipped): every item, sorted by
     section then newest-first and capped. `unread` counts items newer than the global last-seen
-    marker."""
-    items, last_seen = collect_items()
+    marker. It never reads Basisboard or the Lead inbox (#973): it lists what the bell's worker
+    found, so a tab left open from before the deploy spends none of the daily quota."""
+    items, last_seen = collect_items(basisboard=False)
 
     # ORDER: everything that HAPPENED, newest first, then the deadlines by urgency.
     #

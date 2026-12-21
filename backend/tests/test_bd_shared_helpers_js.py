@@ -120,63 +120,102 @@ def test_weeks_left():
     assert call(("weeksLeft", [TODAY]), ("weeksLeft", ["2026-12-31"]), ("weeksLeft", ["2027-01-01"])) == [8, 1, 52]
 
 
-def test_pace_words_on_the_mocks_week_pace():
-    # docs/api-contract.md, WeekView.pace: 61 done, 75.9 due by today, 90 a year.
-    p = one("paceWords", {"completed": 61, "required_to_date": 75.9, "target_total": 90}, TODAY)
-    assert p["pct"] == 68 and p["delta"] == -15 and p["dueToday"] == 76 and p["state"] == "behind"
-    assert p["short"] == "15 behind"
-    assert p["sentence"] == "15 behind. About 2 extra calls a week catches up."
-    assert p["caption"] == "61 of 90 this year · 8 weeks left"
+def test_pace_words_for_rj_on_dec_15():
+    """#1013: RJ read Tue Dec 15, counted from Dec 7: 11 companies done of 35, 12.8 due by today. 11 is 14%
+    under Today's pace: red, Behind."""
+    p = one("paceWords", {"completed": 11, "required_to_date": 12.8, "target_total": 35, "start": "2026-12-07",
+                          "state": "behind"}, "2026-12-15")
+    assert (p["pct"], p["target"], p["done"], p["dueToday"], p["delta"]) == (31, 35, 11, 12.8, -2)
+    assert p["dueTodayText"] == "12.8"
+    assert (p["state"], p["word"], p["short"], p["pill"]) == ("behind", "Behind", "Behind", "danger")
+    assert p["lead"] == "2 companies short of Today's pace."
+    assert p["sentence"] == "2 companies short of Today's pace. About 1 extra company a week catches up."
+    assert p["caption"] == "11 of 35 companies done since Dec 7 · 2 weeks left"
 
 
-def test_pace_words_ahead_on_and_the_half_up_rule():
-    ahead, on, half, empty = call(
-        ("paceWords", [{"completed": 84, "required_to_date": 76, "target_total": 90}, TODAY]),
-        ("paceWords", [{"completed": 76, "required_to_date": 76.2, "target_total": 90}, TODAY]),
-        ("paceWords", [{"completed": 61, "required_to_date": 75.5, "target_total": 90}, TODAY]),
+@pytest.mark.parametrize("done, state, word, pill, sentence", [
+    (13, "ahead", "Ahead", "ok", "Right on Today's pace."),                       # 13 of 12.8: 0.2 over
+    (15, "ahead", "Ahead", "ok", "2 companies more than Today's pace. Nice work."),
+    (14, "ahead", "Ahead", "ok", "1 company more than Today's pace. Nice work."),
+    (12, "close", "Close", "warn", "1 company short of Today's pace."),           # 6% under
+    (11, "behind", "Behind", "danger",
+     "2 companies short of Today's pace. About 1 extra company a week catches up."),
+])
+def test_pace_words_for_each_state(done, state, word, pill, sentence):
+    p = one("paceWords", {"completed": done, "required_to_date": 12.8, "target_total": 35, "start": "2026-12-07",
+                          "state": state}, "2026-12-15")
+    assert (p["state"], p["word"], p["pill"], p["sentence"]) == (state, word, pill, sentence)
+
+
+def test_todays_pace_shows_in_tenths_so_the_marker_and_the_words_agree():
+    """Review of #1013: 4.3 due and 4 done is Close and "1 company short". A marker rounded to "4" would
+    read as on pace; it says 4.3. A whole number has no ".0"."""
+    close, whole, none = call(
+        ("paceWords", [{"completed": 4, "required_to_date": 4.3, "target_total": 85, "state": "close"}, "2026-11-04"]),
+        ("paceWords", [{"completed": 10, "required_to_date": 10, "target_total": 44, "state": "ahead"}, "2026-12-07"]),
+        ("paceWords", [{"completed": 0, "required_to_date": 0, "target_total": 17, "state": "ahead"}, "2026-12-10"]))
+    assert (close["dueToday"], close["dueTodayText"], close["delta"]) == (4.3, "4.3", -1)
+    assert close["lead"] == "1 company short of Today's pace."
+    assert (whole["dueTodayText"], whole["delta"], whole["lead"]) == ("10", 0, "Right on Today's pace.")
+    assert none["dueTodayText"] == "0"
+
+
+def test_pace_words_work_the_state_out_when_the_answer_has_none():
+    """Analytics' interactions_vs_target has no state: the words use the same rule (at Today's pace is
+    Ahead, exactly 10% under is Behind, less than 10% under is Close)."""
+    at, ten, close, nothing = call(
+        ("paceWords", [{"completed": 10, "required_to_date": 10, "target_total": 44}, "2026-12-07"]),
+        ("paceWords", [{"completed": 9, "required_to_date": 10, "target_total": 44}, "2026-12-07"]),
+        ("paceWords", [{"completed": 12, "required_to_date": 12.8, "target_total": 35}, "2026-12-15"]),
         ("paceWords", [{"completed": 0, "required_to_date": 0, "target_total": 0}, TODAY]))
-    assert (ahead["state"], ahead["short"], ahead["sentence"]) == ("ahead", "8 ahead", "8 ahead. Nice work.")
-    assert (on["state"], on["short"], on["sentence"]) == ("on", "On pace", "Right on pace.")
-    assert half["delta"] == -14, "the contract rounds half up: -14.5 -> -14"
-    assert empty["pct"] == 0 and empty["state"] == "on"
+    assert (at["state"], ten["state"], close["state"]) == ("ahead", "behind", "close")
+    assert nothing["state"] == "ahead" and nothing["pct"] == 0 and nothing["sentence"] == "Right on Today's pace."
 
 
-def test_pace_words_from_a_start_date_use_the_goal_from_it_and_say_this_year():
-    # #941: 1,492 a year, counts from Dec 7; on Dec 10 the goal is 102 and 16.4 is due. The count is every
-    # touch this year (Hanz, 2026-12-14), so the caption says "this year", never "since Dec 7".
-    p = one("paceWords", {"completed": 3, "required_to_date": 16.4, "target_total": 102, "annual_target": 1492,
-                          "start": "2026-12-07"}, "2026-12-10")
-    assert (p["pct"], p["target"], p["done"], p["dueToday"], p["delta"], p["state"]) == (3, 102, 3, 16, -13, "behind")
-    assert p["caption"] == "3 of 102 this year · 3 weeks left"
-    assert p["sentence"] == "13 behind. About 5 extra calls a week catches up."
-
-
-def test_pace_words_for_rj_who_keeps_the_touches_from_before_his_start():
-    # RJ on prod, read Mon Dec 14, 2026: start Dec 7, 71 touches before it and 7 after: 78 of 102, 45 ahead.
-    p = one("paceWords", {"completed": 78, "required_to_date": 32.7, "target_total": 102, "annual_target": 1492,
-                          "start": "2026-12-07"}, "2026-12-14")
-    assert (p["pct"], p["done"], p["dueToday"], p["delta"], p["state"], p["short"]) == (76, 78, 33, 45, "ahead", "45 ahead")
-    assert p["caption"] == "78 of 102 this year · 2 weeks left"
-
-
-def test_pace_words_say_this_year_when_the_start_is_january_first_or_missing():
-    jan = one("paceWords", {"completed": 61, "required_to_date": 75.9, "target_total": 90, "annual_target": 90,
-                            "start": "2026-01-01"}, TODAY)
-    none = one("paceWords", {"completed": 61, "required_to_date": 75.9, "target_total": 90}, TODAY)
-    assert jan["caption"] == none["caption"] == "61 of 90 this year · 8 weeks left"
+def test_pace_words_say_this_year_from_january_first_or_without_a_start():
+    jan = one("paceWords", {"completed": 1, "required_to_date": 438.8, "target_total": 520, "start": "2026-01-01",
+                            "state": "behind"}, TODAY)
+    none = one("paceWords", {"completed": 1, "required_to_date": 438.8, "target_total": 520}, TODAY)
+    assert jan["caption"] == none["caption"] == "1 of 520 companies done this year · 8 weeks left"
+    assert jan["sentence"] == "438 companies short of Today's pace. About 55 extra companies a week catches up."
 
 
 def test_pace_words_for_a_start_in_the_future_and_in_the_new_year():
-    soon = one("paceWords", {"completed": 0, "required_to_date": 0, "target_total": 49, "annual_target": 1492,
-                             "start": "2026-12-20"}, "2026-12-10")
-    assert soon["state"] == "on" and soon["short"] == "On pace" and soon["dueToday"] == 0
-    assert soon["caption"] == "0 of 49 this year · 3 weeks left"
-    early = one("paceWords", {"completed": 5, "required_to_date": 0, "target_total": 49, "annual_target": 1492,
-                              "start": "2026-12-20"}, "2026-12-10")      # the year's touches still count
-    assert (early["state"], early["short"], early["caption"]) == ("ahead", "5 ahead", "5 of 49 this year · 3 weeks left")
-    jan = one("paceWords", {"completed": 2, "required_to_date": 4.1, "target_total": 1492, "annual_target": 1492,
-                            "start": "2027-01-01"}, "2027-01-01")
-    assert jan["caption"] == "2 of 1492 this year · 52 weeks left"
+    soon = one("paceWords", {"completed": 0, "required_to_date": 0, "target_total": 17, "start": "2026-12-20",
+                             "state": "ahead"}, "2026-12-10")
+    assert (soon["state"], soon["word"], soon["dueToday"]) == ("ahead", "Ahead", 0)
+    assert soon["caption"] == "0 of 17 companies done from Dec 20 · 3 weeks left"
+    jan = one("paceWords", {"completed": 1, "required_to_date": 1.4, "target_total": 520, "start": "2027-01-01",
+                            "state": "behind"}, "2027-01-01")
+    assert jan["caption"] == "1 of 520 companies done this year · 52 weeks left"
+    one_of = one("paceWords", {"completed": 1, "required_to_date": 0, "target_total": 1, "start": "2026-12-31"},
+                 "2026-12-31")
+    assert one_of["caption"] == "1 of 1 company done since Dec 31 · 1 week left"
+
+
+def test_the_caption_says_what_was_done_before_the_crm_when_it_counts():
+    """#1014 (P7): the pace already adds the number (`completed` holds it); the caption says so. At 0, or
+    once the year has moved on (the server sends 0), it says nothing about it."""
+    rj, zero, gone, bad = call(
+        ("paceWords", [{"completed": 31, "done_before_crm": 20, "required_to_date": 32.8, "target_total": 55,
+                        "start": "2026-11-23", "state": "close"}, "2026-12-15"]),
+        ("paceWords", [{"completed": 11, "done_before_crm": 0, "required_to_date": 32.8, "target_total": 55,
+                        "start": "2026-11-23", "state": "behind"}, "2026-12-15"]),
+        ("paceWords", [{"completed": 0, "done_before_crm": 0, "required_to_date": 1.4, "target_total": 520,
+                        "start": "2027-01-01", "state": "behind"}, "2027-01-01"]),
+        ("paceWords", [{"completed": 1, "done_before_crm": "<b>", "required_to_date": 1, "target_total": 35,
+                        "start": "2026-12-07"}, "2026-12-15"]))
+    assert rj["caption"] == "31 of 55 companies done since Nov 23 · includes 20 done before the CRM · 2 weeks left"
+    assert (rj["done"], rj["word"]) == (31, "Close")
+    assert zero["caption"] == "11 of 55 companies done since Nov 23 · 2 weeks left"
+    assert gone["caption"] == "0 of 520 companies done this year · 52 weeks left"
+    assert "before the CRM" not in bad["caption"]
+    one_co = one("paceWords", {"completed": 1, "done_before_crm": 1, "required_to_date": 0, "target_total": 17,
+                               "start": "2026-12-20"}, "2026-12-10")
+    assert one_co["caption"] == "1 of 17 companies done from Dec 20 · includes 1 done before the CRM · 3 weeks left"
+    half = one("paceWords", {"completed": 3, "done_before_crm": 2.5, "required_to_date": 1, "target_total": 35,
+                            "start": "2026-12-07"}, "2026-12-15")   # never a part company
+    assert "before the CRM" not in half["caption"]
 
 
 def test_a_pace_date_in_words():
@@ -184,9 +223,10 @@ def test_a_pace_date_in_words():
                 ("fmtBizDate", ["", "monthday"])) == ["Dec 7", "Mar 8", "—"]
 
 
-def test_one_extra_call_is_singular():
-    p = one("paceWords", {"completed": 70, "required_to_date": 72, "target_total": 90}, TODAY)
-    assert p["sentence"] == "2 behind. About 1 extra call a week catches up."
+def test_the_values_are_numbers_from_any_answer():
+    p = one("paceWords", {"completed": "11", "required_to_date": "12.8", "target_total": "35", "state": "<b>"},
+            "2026-12-15")
+    assert (p["done"], p["target"], p["state"]) == (11, 35, "behind"), "an unknown state is worked out again"
 
 
 @pytest.mark.parametrize("iso,want", [
@@ -458,59 +498,75 @@ def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_own
     assert got == [want for *_, want in cases]
 
 
-def test_no_account_star_helper_is_left():
-    """Accounts have no star since #1010: BD.starHTML / setStar / mayStar / starWords are gone; only the
-    person star's helpers stay (until #1015)."""
+def test_no_star_helper_is_left():
+    """Accounts have no star since #1010, and the person star became the Primary contact (#1015): BD.starHTML
+    / setStar / mayStar / starWords and the person star's helpers are gone; the primary helpers stay."""
     src = pathlib.Path(SHARED_JS).read_text(encoding="utf-8")
-    for name in ("starHTML", "setStar", "mayStar", "starWords"):
+    for name in ("starHTML", "setStar", "mayStar", "starWords",
+                 "personStarHTML", "setPersonStar", "mayStarPerson", "personStarWords"):
         assert "function %s(" % name not in src and "    %s: %s," % (name, name) not in src, name
-    for name in ("personStarHTML", "setPersonStar", "mayStarPerson", "personStarWords"):
+    for name in ("primaryHTML", "primaryClass", "setPrimary", "mayMarkPrimary", "primaryWords"):
         assert "    %s: %s," % (name, name) in src, name
+    assert "star_account" not in src and "/star" not in src
 
 
-# ── the person star (#861, GLOSSARY.md "Starred contact") ────────────────────────────────────────
-def test_may_star_a_person_is_the_flag_then_an_admin_or_the_contacts_owner():
-    """BD.mayStarPerson, the person star on This Week, Contacts and the contact page: can.star_account
-    (the person star's door), then can.admin on anyone, else the contact's owner only, the
-    rule PUT / DELETE /api/bd/contacts/{id}/star apply. Owning the ACCOUNT is not enough."""
+# ── Primary contacts (#1015, GLOSSARY.md "Primary contact") ─────────────────────────────────────
+def test_may_mark_a_primary_contact_is_the_flag_then_an_admin_or_the_contacts_owner():
+    """BD.mayMarkPrimary, the primary star on This Week, Contacts and the contact page: can.set_primary
+    (the door), then can.admin on anyone, else the contact's owner only, the rule PUT / DELETE
+    /api/bd/contacts/{id}/primary apply. Owning the ACCOUNT is not enough."""
     me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
-    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
+    seller, admin, other = {"set_primary": True}, {"set_primary": True, "admin": True}, {"set_primary": False}
     cases = [
         (seller, me, avery, True), (seller, me, blair, False), (seller, me, None, False),
         (seller, None, avery, False), (seller, {"id": "1"}, avery, False), (seller, {}, avery, False),
         (admin, me, blair, True), (admin, me, None, True),
         (other, me, avery, False), ({"admin": True}, me, avery, False), (None, me, avery, False),
+        ({"star_account": True}, me, avery, False),
     ]
-    got = call(*[("mayStarPerson", [can, who, owner]) for can, who, owner, _ in cases])
+    got = call(*[("mayMarkPrimary", [can, who, owner]) for can, who, owner, _ in cases])
     assert got == [want for *_, want in cases]
 
 
-def test_the_person_star_is_a_toggle_for_who_may_press_it_else_a_plain_star_when_on_else_nothing():
-    nora = {"id": 31, "name": "Nora Lindqvist", "starred": False}
-    off, on, plain, none = call(("personStarHTML", [nora, True, "Kaw Valley Cold Storage", "wk-ps-1"]),
-                                ("personStarHTML", [dict(nora, starred=True), True, "Kaw Valley Cold Storage", ""]),
-                                ("personStarHTML", [dict(nora, starred=True), False, "Kaw Valley Cold Storage"]),
-                                ("personStarHTML", [nora, False, "Kaw Valley Cold Storage"]))
+def test_the_primary_star_is_a_toggle_for_who_may_press_it_else_a_plain_star_when_on_else_nothing():
+    nora = {"id": 31, "name": "Nora Lindqvist", "primary": False}
+    off, on, plain, none = call(("primaryHTML", [nora, True, "Kaw Valley Cold Storage", "wk-ps-1"]),
+                                ("primaryHTML", [dict(nora, primary=True), True, "Kaw Valley Cold Storage", ""]),
+                                ("primaryHTML", [dict(nora, primary=True), False, "Kaw Valley Cold Storage"]),
+                                ("primaryHTML", [nora, False, "Kaw Valley Cold Storage"]))
     assert off.startswith('<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar" id="wk-ps-1"')
-    for want in ('data-act="star-person"', 'data-contact-star="31"', 'aria-pressed="false"',
-                 'aria-label="Star Nora Lindqvist"', 'title="Star: the one to reach first at Kaw Valley Cold Storage"'):
+    for want in ('data-act="primary-person"', 'data-contact-primary="31"', 'aria-pressed="false"',
+                 'aria-label="Primary contact: Nora Lindqvist"', 'title="Make a primary contact at Kaw Valley Cold Storage"'):
         assert want in off, want
     assert 'class="btn btn-icon btn-sm bd-star bd-pstar is-on"' in on and 'aria-pressed="true"' in on and " id=" not in on
-    assert 'title="Starred: the one to reach first at Kaw Valley Cold Storage. Click to take the star off."' in on
-    assert plain.startswith('<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"')
+    assert 'title="Primary contact at Kaw Valley Cold Storage. Click to take it off."' in on
+    assert plain.startswith('<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Primary contact"')
     assert "<button" not in plain and none == ""
+    esc = call(("primaryHTML", [{"id": "<x>", "name": "<b>Al</b>", "primary": True}, True, "<i>Co</i>", "a\"b"]))[0]
+    assert "<b>" not in esc and "<i>" not in esc and "<x>" not in esc and 'id="a\"b"' not in esc
 
 
-def test_the_person_star_says_who_leads_the_row_and_whom_the_star_moved_from():
-    got = call(("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", True, None]),
-               ("personStarWords", ["Hal Brecken", "Kaw Valley Cold Storage", True, {"id": 31, "name": "Nora Lindqvist"}]),
-               ("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", False, None]))
+def test_a_primary_contacts_line_is_marked_gold():
+    assert call(("primaryClass", [{"primary": True}]), ("primaryClass", [{"primary": False}]),
+                ("primaryClass", [None]), ("primaryClass", [{}])) == [" is-primary", "", "", ""]
+
+
+def test_the_primary_words_say_what_changed():
+    got = call(("primaryWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", True]),
+               ("primaryWords", ["Nora Lindqvist", "", True]),
+               ("primaryWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", False]))
     assert got == [
-        "Nora Lindqvist is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them.",
-        "Hal Brecken is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them."
-        " The star moved from Nora Lindqvist.",
-        "Nora Lindqvist is no longer starred.",
+        "Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.",
+        "Nora Lindqvist is now a primary contact.",
+        "Nora Lindqvist is no longer a primary contact.",
     ]
+
+
+def test_the_history_has_words_for_a_primary_contact():
+    src = pathlib.Path(SHARED_JS).read_text(encoding="utf-8")
+    assert 'contact_made_primary: "made this a primary contact"' in src
+    assert 'contact_primary_removed: "took this off the primary contacts"' in src
+    assert "contact_starred" not in src
 
 
 @pytest.mark.parametrize("raw,want", [

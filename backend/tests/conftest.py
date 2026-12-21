@@ -298,6 +298,10 @@ class FakeTable:
     def limit(self, n):
         return self
 
+    def range(self, start, end):
+        # PostgREST's rows start..end (inclusive), applied to a select in the store's order.
+        self._range = (int(start), int(end)); return self
+
     def or_(self, expr):
         self.captures.append(expr); return self
 
@@ -352,6 +356,9 @@ class FakeTable:
             self.store[self.name] = [r for r in rows if r not in matched]
             return FakeResult(data=matched)  # supabase-py returns the deleted rows
         sel = self._match(rows)
+        rng = getattr(self, "_range", None)
+        if rng is not None:
+            sel = sel[rng[0]:rng[1] + 1]
         return FakeResult(data=sel, count=len(sel))
 
 

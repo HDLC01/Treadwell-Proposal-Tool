@@ -197,6 +197,8 @@ def test_the_next_friday_list_takes_the_moved_companys_due_follow_ups_within_the
     logged(bd_db, lark, "2026-03-01")
     logged(bd_db, bramble, "2026-06-30")
     move(bd_as_user(AVERY), t["company"], "maintenance")
+    # This week's open rows finished, so nothing carries (#1012) and the lists are picked whole.
+    bd_db.execute("update bd.tasks set status = 'done', done_at = bd_now() where status = 'open'")
     lists = {}
     for owner in (AVERY, BLAIR):
         r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": owner})
@@ -262,10 +264,11 @@ def test_after_the_friday_run_the_calls_come_off_next_weeks_list_and_nothing_is_
     assert bd_db.execute("select count(*) as n from bd.tasks where contact_id = %s", (due,)).fetchone()["n"] == 0
 
 
-def test_archived_people_move_too_but_are_not_counted(bd_seeded, bd_as_user, bd_db):
+def test_a_persons_own_archived_at_no_longer_leaves_them_out_of_a_move(bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's; a person's old archived_at column counts for nothing."""
     bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 28")
     body = move(bd_as_user(BLAIR), 16, "maintenance")
-    assert body["move"]["people"] == 2
+    assert body["move"]["people"] == 3
     cats = {r["id"]: r["category"] for r in bd_db.execute(
         "select id, category from bd.contacts where company_id = 16").fetchall()}
     assert cats == {27: "maintenance", 28: "maintenance", 29: "maintenance"}

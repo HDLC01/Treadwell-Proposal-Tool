@@ -205,10 +205,10 @@ def test_a_manager_has_no_delete_anywhere(page_as, expect):
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
 def test_deleting_an_account_names_everyone_cancel_sends_nothing_and_delete_takes_its_row_off(env, page_as, expect,
                                                                                             viewport):
-    """Prairie Ridge Builders LLC: Dana, Sue and Ola Brandt (archived, so on no list, but at the account)."""
+    """Prairie Ridge Builders LLC: Dana, Sue and Ola Brandt (on no list, but at the account)."""
     url = env[1]
     sue = add_person(url, "Sue Marlow", 1, "913-555-0141")
-    ola = add_person(url, "Ola Brandt", 1, "913-555-0143", archived=True)
+    ola = add_person(url, "Ola Brandt", 1, "913-555-0143")
     p, pg = page_as("/bd/", AVERY, viewport)
 
     def ask():

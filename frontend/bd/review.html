@@ -12,23 +12,39 @@
   <link rel="stylesheet" href="/bd/bd.css" />
 </head>
 <body class="bd-app">
-  <!-- Potential BD Contacts (#809): BD's review.html moved in as it is today, restyled like the tool.
-       Its route (GET /api/bd/review/candidates) is not built yet: the page shows the server's own
-       "not built yet" sentence. Building it is #816. bd-review.js fills #rv-body. -->
+  <!-- Potential BD Contacts (#809 moved the page in; #1024 builds its list, spec #1022): one card per
+       person the tool sent a proposal to in the last 90 days who is not in BD yet. One load,
+       GET /api/bd/review/candidates; the tabs, the search and the Direct / GC filter work on that one
+       answer in the browser, so nothing typed here ever goes in a request. bd-review.js fills it. -->
   <main class="page rv-page" id="main">
     <header class="page-head">
       <p class="eyebrow">BD CRM</p>
       <h1 class="page-title" id="rv-title" tabindex="-1">Potential BD Contacts</h1>
-      <p class="page-sub">People from recent direct quotes who are not on the list yet.</p>
+      <p class="page-sub">People we sent a proposal to in the last 90 days who are not in BD yet</p>
     </header>
 
     <div class="tabs rv-views" role="group" aria-label="Show" id="rv-views">
-      <button type="button" data-view="new" aria-pressed="true">To review <span class="count" data-count="new">0</span></button>
+      <button type="button" data-view="to_review" aria-pressed="true">To review <span class="count" data-count="to_review">0</span></button>
       <button type="button" data-view="added" aria-pressed="false">Added <span class="count" data-count="added">0</span></button>
-      <button type="button" data-view="ignored" aria-pressed="false">Not added <span class="count" data-count="ignored">0</span></button>
+      <button type="button" data-view="not_a_bd_contact" aria-pressed="false">Not added <span class="count" data-count="not_a_bd_contact">0</span></button>
     </div>
 
-    <section class="rv-list" id="rv-body" aria-label="People from recent quotes" aria-busy="true">
+    <div class="rv-tools" id="rv-tools" role="search" hidden>
+      <div class="input-wrap rv-search">
+        <label class="sr-only" for="rv-q">Search by name, company or email</label>
+        <span class="input-lead" id="rv-q-ico"></span>
+        <input class="input" id="rv-q" type="search" autocomplete="off" placeholder="Search name, company or email" />
+      </div>
+      <div class="seg rv-pipes" id="rv-pipes" role="group" aria-label="Pipeline">
+        <button type="button" data-pipe="all" aria-pressed="true">All</button>
+        <button type="button" data-pipe="direct" aria-pressed="false">Direct</button>
+        <button type="button" data-pipe="gc" aria-pressed="false">GC</button>
+      </div>
+    </div>
+
+    <div id="rv-note" role="status"></div>
+
+    <section class="rv-list" id="rv-body" aria-label="People to review" aria-busy="true">
       <div class="skeleton skeleton-card"></div>
       <div class="skeleton skeleton-card"></div>
     </section>

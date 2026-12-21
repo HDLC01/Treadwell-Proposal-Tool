@@ -229,8 +229,7 @@ def test_the_summary_exposes_the_hold_too():
 def test_the_fast_projection_names_the_hold_fields():
     """The other read path, and the one that serves every real page load. A field on only one of
     them is a bug that reproduces about once a month, on the day PostgREST refuses the projection."""
-    import inspect
-    src = inspect.getsource(drafts._build_summaries)
+    src = drafts._SUMMARY_COLS                   # the projection _build_summaries selects
     for path in ("on_hold_reason:data->on_hold->>reason",
                  "on_hold_until:data->on_hold->>until",
                  "on_hold_note:data->on_hold->>note",
@@ -240,14 +239,14 @@ def test_the_fast_projection_names_the_hold_fields():
 
 def test_every_field_the_fast_projection_selects_is_also_mapped_onto_the_row():
     """TWO LISTS, ONE FUNCTION, and the gap between them is silent. _build_summaries selects named
-    JSON paths and then copies them into the dict it returns, and a field that is selected and not
-    copied is fetched from Postgres and dropped on the floor — no error, no log, just a drawer that
-    shows nothing. Derived from the source rather than listed here, so the next field added to that
-    projection is covered the day it lands."""
+    JSON paths (_SUMMARY_COLS) and then copies them into the dict it returns (_projected_summary),
+    and a field that is selected and not copied is fetched from Postgres and dropped on the floor —
+    no error, no log, just a drawer that shows nothing. Derived from the projection rather than
+    listed here, so the next field added to it is covered the day it lands."""
     import inspect
     import re
-    src = inspect.getsource(drafts._build_summaries)
-    aliases = set(re.findall(r'"([a-z_]+):data->', src))
+    src = inspect.getsource(drafts._projected_summary)
+    aliases = set(re.findall(r'(?:^|,)([a-z_]+):data->', drafts._SUMMARY_COLS))
     assert aliases, "the projection has stopped selecting named JSON paths, or the regex has rotted"
     # `r.get("name")` rather than `"name": r.get(` — four of these are wrapped on the way through
     # (`bool(...)`, `_tribool(...)`, `_polish_beta(...)`), and the question is whether the value is

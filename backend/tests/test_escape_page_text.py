@@ -123,8 +123,8 @@ REFUSED = ["js", "jsMixedCase", "jsLeadingSpace", "data", "protocolRelative", "b
 @pytest.mark.parametrize("name", FOLLOWED)
 def test_a_notification_link_on_our_own_site_is_followed(ran, name):
     """Every link notifications.py sends is a path from the root, plus the "Filed to Dropbox" item's
-    folder share link on www.dropbox.com. The bell's <a> points at it and clicking the toast goes
-    there, exactly as before."""
+    folder share link on www.dropbox.com. The bell's <a> points at it and the Urgent pop-up's Open
+    (#971; the toast before it) goes there, exactly as before."""
     got = ran["links"][name]
     assert got["toasted"] is True
     assert got["href"] == got["link"]
@@ -134,8 +134,8 @@ def test_a_notification_link_on_our_own_site_is_followed(ran, name):
 @pytest.mark.parametrize("name", REFUSED)
 def test_any_other_notification_link_goes_nowhere(ran, name):
     """A `javascript:` link in the bell ran in the page on click, and the toast handed ANY string to
-    `location.href`. Now the <a> points at "#" and the toast click does nothing. The toast is still
-    shown and still clicked -- `toasted` is checked so this cannot pass by never reaching the click.
+    `location.href`. Now the <a> points at "#" and the pop-up's Open (#971) navigates nowhere. The
+    pop-up is still shown and still clicked -- `toasted` is checked so this cannot pass by never reaching the click.
 
     The tab case is the one a read of the string misses: the URL parser strips it, and "/\\t/host"
     becomes "//host", another site. The link is resolved before it is judged.

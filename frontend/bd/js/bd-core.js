@@ -14,10 +14,12 @@
  *
  * The rules (BD's build plan, docs/bd/api-contract.md):
  *   touch      only a live call (answered / meeting_set), a meeting, or a hosted event
- *   pace       annual = sum of frequencies; each person has their own start date (the stored date in
- *              today's year, else January 1, #941); goal = annual x days(start..Dec 31) / days_in_year;
- *              required = annual x days(start..today) / days_in_year; completed = every touch this
- *              year (January 1 through today), whatever the start (Hanz, 2026-12-14)
+ *   pace       companies marked Done (#1013): the owner's done rows with a done date from the person's
+ *              start (the stored date in today's year, else January 1, #941) to today, one per company
+ *              per week; touches never count. Plus the person's "Done before the CRM" number (#1014)
+ *              while their stored start is a real date in today's year (paceBeforeCrm), else nothing.
+ *              goal = floor(520 x days(start..Dec 31) / days_in_year);
+ *              required = 520 x days(start..today) / days_in_year (tenths); state ahead / close / behind
  *   frequency  frequency_per_year, or 4 (bd) / 3 (maintenance) when it is missing, 0 or bad.
  *              A BD contact's frequency is DERIVED, never typed: its active cadence override (until
  *              date on or after today) else the global bd_cadence setting, as weekly 52 / monthly 12 /
@@ -25,27 +27,33 @@
  *   follow-up  last_followup_at = the latest call, voicemail, meeting, hosted event, email or text
  *              (any outcome, never a note) dated on or before today. A maintenance contact is
  *              due once that + 120 days has come, or when it was never followed up; never before
- *              its account's Start week (start_week, #866), from which week the same rule holds.
+ *              its account's Start week (start_week, #866), from which week the same rule holds; and
+ *              for a restored account (cadence_from, #1018) never before the restore day + 120 days.
  *   cadence    never -> complete (touches this year >= frequency; maintenance: >= 3) -> behind
- *              (due before today) -> on_track; due = last live + 365/frequency days
- *              (maintenance: + 120 days)
+ *              (due before today) -> on_track; due = cadenceStart + 365/frequency days
+ *              (maintenance: + 120 days). cadenceStart is the last live talk's day, or the account's
+ *              restore day (cadence_from, #1018) when that is later; tries count only from it on.
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
  *   weekly     at most 10 rows (#859): up to MAX_MAINTENANCE (3) due maintenance contacts first,
  *              then BD for the room left, split
  *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
  *              new takes the odd slot), short side filled from the other. An unconfirmed contact
- *              keeps its kind; it only gets +8 and a "Not confirmed" chip.
+ *              keeps its kind; it only gets +8 and a "Not confirmed" chip. Rows carried over from last
+ *              week (#1012) come first and take their places: pickWeekly's `carried` and
+ *              `carriedMaintenance` leave max(0, 10 - carried) to pick, carried maintenance first.
  *   ties       equal scores go in a random order that is the same all week (Hanz, 2026-12-02):
  *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
  *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
  *              comes first.
- *   lead       a company's row leads with its Starred contact (#861, leadFirst), ahead of whoever scores
- *              best; anyone marked not the right person on the row goes last. It moves a person, never
- *              a company: the build picks and places the company by its best person as before.
+ *   lead       a company's row leads with its best-scoring Primary contact (#1015, leadFirst): its
+ *              people go primaries by score, then the rest by score (on a Due now row, the people it is
+ *              for before the owner's other maintenance people there), anyone marked not the right
+ *              person on the row last. It moves a person, never a company: the build picks and places the
+ *              company by its best person as before.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
- *              at most 3 a week, the rest wait for a later week in the same order. Give Me 10 More
+ *              at most 3 a week, the rest wait for a later week in the same order. Give me another
  *              never adds one. A not-due one is excluded.
  */
 (function () {
@@ -54,6 +62,7 @@
   var MS_DAY = 86400000;
   var MAINTENANCE_TOUCH_DAYS = 120;
   var MAINTENANCE_TOUCHES = 3;
+  var GOAL_PER_YEAR = 520;             // the pace's goal: ten companies a week (#1013, P8); pace.GOAL_PER_YEAR
   var MAX_MAINTENANCE = 3;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
   // Two of scoreContact's exclusion reasons (the 3-day rest and the due clock);
   // priority.TRIED_RECENTLY / NOT_DUE_YET.
@@ -162,7 +171,7 @@
   // ── frequency ───────────────────────────────────────────────────────────────────────────
 
   /** Live talks a year this contact needs. A missing, 0, negative or non-number frequency (a bad
-   *  import row) falls back to the category default, so pace, cadence and score agree. */
+   *  import row) falls back to the category default, so cadence and score agree. */
   function freqOf(c) {
     var f = Number(c && c.frequency_per_year);
     if (f > 0) return f;
@@ -222,16 +231,17 @@
     return best;
   }
 
-  /** A maintenance contact's follow-up date, the day it is (or was) due: the later of its account's
-   *  Start week (c.start_week, a Monday, #866) and the day of the last follow-up + 120 days. Null for
-   *  BD, and for a maintenance contact never followed up whose account has no start week. The
-   *  server's copy is contacts_summary.maintenance_due_date (migration 011). */
+  /** A maintenance contact's follow-up date, the day it is (or was) due: the latest of its account's
+   *  Start week (c.start_week, a Monday, #866), the day of the last follow-up + 120 days and its
+   *  account's restore day (c.cadence_from, #1018) + 120 days. Null for BD, and for a maintenance
+   *  contact never followed up whose account has no start week and was never restored. The server's
+   *  copy is contacts_summary.maintenance_due_date (migrations 011, 029). */
   function maintenanceDueDate(c, lastFollowup) {
     if (!c || c.category !== "maintenance") return null;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
     var after = lastFollowup ? addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) : null;
-    if (!after) return start;
-    return start && start > after ? start : after;
+    var fresh = c.cadence_from ? addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) : null;
+    return [start, after, fresh].reduce(function (best, d) { return d && (!best || d > best) ? d : best; }, null);
   }
 
   /** Maintenance, its account's start week has come, and never followed up or the last follow-up
@@ -243,6 +253,8 @@
     if (!c || c.category !== "maintenance") return false;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
     if (start && start > (listWeek || mondayOf(todayISO))) return false;
+    // A restored account (#1018) is due 120 days after the restore day at the earliest.
+    if (c.cadence_from && addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) > todayISO) return false;
     return !lastFollowup || addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) <= todayISO;
   }
 
@@ -259,44 +271,101 @@
     return year + "-01-01";
   }
 
-  /** The pace over `contacts` (every contact the owner owns, bd and maintenance), with the person's
-   *  start date (`startISO`, see paceStart; none is January 1). Every touch dated January 1 of today's
-   *  year up to and including today is counted, whatever the start: the start never drops a touch
-   *  (Hanz, 2026-12-14). The goal (target_total) is the whole yearly target (annual_target) from
-   *  January 1, else a whole number of touches: the share of the year from the start. required_to_date
-   *  is 0 before the start and never above the goal. */
-  function pace(contacts, interactions, todayISO, startISO) {
+  /** How many of a person's "Done before the CRM" (`n`, #1014, spec #1009 P7) the pace adds as of
+   *  `todayISO`: all of them while their stored "pace counts from" date is a real date in today's year,
+   *  else 0 (no date, or one from another year: RJ's 20 count for 2026 and stop on Jan 1, 2027). A value
+   *  that is not a whole number of 0 or more adds 0. backend/bd/pace.py done_before_crm agrees. */
+  function paceBeforeCrm(stored, todayISO, n) {
+    var year = +String(todayISO).slice(0, 4);
+    var s = stored == null ? "" : String(stored);
+    if (!(/^\d{4}-\d{2}-\d{2}$/.test(s) && +s.slice(0, 4) === year && isoOfDay(dayNum(s)) === s)) return 0;
+    return typeof n === "number" && isFinite(n) && Math.floor(n) === n && n >= 0 ? n : 0;
+  }
+
+  /** The goal from `begin` (an effective start, "YYYY-MM-DD") to Dec 31 of its year: ten companies a
+   *  week, 520 x days(start..Dec 31) / days_in_year, rounded DOWN (P8: 55 from Nov 23, 2026, which is
+   *  55.6; 520 from January 1). backend/bd/pace.py pace_goal agrees. */
+  function paceGoal(begin) {
+    var year = +String(begin).slice(0, 4);
+    var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;
+    return Math.floor(GOAL_PER_YEAR * daysLeft / daysInYear(year));
+  }
+
+  /** "ahead" at or above Today's pace, "close" when less than 10% under it, else "behind" (P3).
+   *  Today's pace comes in whole tenths (128 for 12.8), so the comparison is exact integers. */
+  function paceState(completed, requiredTenths) {
+    if (10 * completed >= requiredTenths) return "ahead";
+    if (100 * completed > 9 * requiredTenths) return "close";
+    return "behind";
+  }
+
+  /** The status of a row of tasks (backend/bd/company_facts.py row_status): a BD row is done once any
+   *  task is done, else open while any is open, else carried, else snoozed; a "Due now" row (`due`) is
+   *  open while any is open, else done, else carried, else snoozed. */
+  function rowStatus(statuses, due) {
+    var found = {};
+    (statuses || []).forEach(function (s) { found[s] = true; });
+    var order = due ? ["open", "done", "carried"] : ["done", "open", "carried"];
+    for (var k = 0; k < order.length; k++) if (found[order[k]]) return order[k];
+    return "snoozed";
+  }
+
+  /** The pace (#1013) over `tasks`: the tasks on the owner's lists, each {kind, batch_id, status,
+   *  done_at, week_start, company_id}, with the person's start date (`startISO`, see paceStart; none is
+   *  January 1). It counts the ROWS marked Done with a done date from the start to today, one per
+   *  company per week. A task's row is its company on its batch; a maintenance task's is its company in
+   *  its week, on any batch. A row is done by rowStatus, and its done date is the latest Central done_at
+   *  of its done tasks. Touches never count. The goal is paceGoal; required_to_date ("Today's pace") is
+   *  520 x days(start..today) / days_in_year in tenths, 0 before the start and never above the goal.
+   *  `beforeCrm` is the person's "Done before the CRM" number, added as paceBeforeCrm says (#1014). */
+  function pace(tasks, todayISO, startISO, beforeCrm) {
     var year = +String(todayISO).slice(0, 4);
     var begin = paceStart(startISO, todayISO);
-    var ids = {};
-    var target = 0;
-    (contacts || []).forEach(function (c) {
-      ids[c.id] = true;
-      target += freqOf(c);
+    var extra = paceBeforeCrm(startISO, todayISO, beforeCrm);
+    var rows = {};
+    var order = [];
+    (tasks || []).forEach(function (t) {
+      var week = String(t.week_start || "").slice(0, 10);
+      var key = t.kind === "maintenance" ? "due|" + week + "|" + t.company_id : "batch|" + t.batch_id + "|" + t.company_id;
+      if (!rows[key]) { rows[key] = []; order.push(key); }
+      rows[key].push(t);
     });
+    var counted = {};
     var completed = 0;
-    (interactions || []).forEach(function (i) {
-      if (!isTouch(i) || !ids[i.contact_id]) return;
-      var d = bizDateOf(i.occurred_at);
-      if (d && d >= year + "-01-01" && d <= todayISO) completed += 1;    // the year's touches, any start
+    order.forEach(function (key) {
+      var row = rows[key];
+      var status = rowStatus(row.map(function (t) { return t.status; }), key.indexOf("due|") === 0);
+      if (status !== "done") return;
+      var last = "";
+      row.forEach(function (t) {
+        var d = t.status === "done" ? bizDateOf(t.done_at) : "";
+        if (d && d > last) last = d;
+      });
+      if (!last || last < begin || last > todayISO) return;
+      var one = String(row[0].week_start || "").slice(0, 10) + "|" + row[0].company_id;
+      if (!counted[one]) { counted[one] = true; completed += 1; }
     });
-    var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;                       // start..Dec 31
+    completed += extra;
+    var goal = paceGoal(begin);
     var daysSoFar = begin <= todayISO ? dayNum(todayISO) - dayNum(begin) + 1 : 0;     // start..today
-    var goal = begin === year + "-01-01" ? target : Math.round(target * daysLeft / daysInYear(year));
-    var required = Math.min(Math.round(10 * target * daysSoFar / daysInYear(year)) / 10, goal);
+    var tenths = Math.min(Math.round(10 * GOAL_PER_YEAR * daysSoFar / daysInYear(year)), 10 * goal);
+    var required = tenths / 10;
     var pct = goal > 0 ? Math.round(100 * completed / goal) : 0;
-    var delta = Math.round(completed - required);
+    // Rounded DOWN, so it never contradicts the state: 4 done of 4.3 due is -1 ("1 behind"), not 0.
+    var delta = Math.floor((10 * completed - tenths) / 10);
     if (delta === 0) delta = 0;                      // no "-0"
     return {
       year: year,
       as_of: todayISO,
       start: begin,
-      annual_target: target,
+      annual_target: GOAL_PER_YEAR,
       required_to_date: required,
       completed: completed,
+      done_before_crm: extra,
       target_total: goal,
       pct: pct,
       delta: delta,
+      state: paceState(completed, tenths),
       label: paceLabel(year, pct, delta),
     };
   }
@@ -304,7 +373,7 @@
   function paceLabel(year, pct, delta) {
     var head = year + " BD Pace: " + pct + "% — ";
     if (delta === 0) return head + "right on pace";
-    return head + plural(Math.abs(delta), "interaction") + (delta > 0 ? " ahead of pace" : " behind pace");
+    return head + plural(Math.abs(delta), "company", "companies") + (delta > 0 ? " ahead of pace" : " behind pace");
   }
 
   /** "Did I do my 10?" Snoozed tasks still count in the total: a slot is never refilled. */
@@ -322,10 +391,20 @@
     return Math.floor(365 / freqOf(contact));
   }
 
-  /** last live + the interval, or null when never reached. */
+  /** The Central day the cadence clock runs from (#1018): the day of the last live talk, or the
+   *  account's restore day (cadence_from) when that is later; "" when never reached ("Never
+   *  contacted" still applies). The server's copy is contacts_summary's clock_start (migration 029). */
+  function cadenceStart(contact) {
+    var live = bizDateOf(contact && contact.last_live_at);
+    if (!live) return "";
+    var fresh = bizDateOf(contact.cadence_from);
+    return fresh && fresh > live ? fresh : live;
+  }
+
+  /** cadenceStart + the interval, or null when never reached. */
   function nextDueDate(contact) {
-    var last = bizDateOf(contact.last_live_at);
-    return last ? addDays(last, cadenceIntervalDays(contact)) : null;
+    var start = cadenceStart(contact);
+    return start ? addDays(start, cadenceIntervalDays(contact)) : null;
   }
 
   /** "never" | "complete" | "behind" | "on_track", checked in that order (api-contract.md).
@@ -343,9 +422,11 @@
    *  (cadence, cadence_source), the DERIVED frequency_per_year of a BD contact, and the follow-up
    *  clock (start_week, last_followup_at, maintenance_due_date, maintenance_due). `listWeek` is the
    *  Monday of the week whose list is being built (default todayISO's; see isMaintenanceDue).
-   *  Returns a NEW object; the input is not touched. */
+   *  A restored account's restore day (contact.cadence_from, #1018) is passed through; tries count
+   *  only from it on. Returns a NEW object; the input is not touched. */
   function deriveContact(contact, interactions, todayISO, bdCadence, listWeek) {
     var year = String(todayISO).slice(0, 4);
+    var fresh = bizDateOf(contact.cadence_from);
     var mine = (interactions || []).filter(function (i) {
       return i.contact_id === contact.id && bizDateOf(i.occurred_at) <= todayISO;
     }).sort(function (a, b) { return a.occurred_at < b.occurred_at ? -1 : (a.occurred_at > b.occurred_at ? 1 : 0); });
@@ -355,7 +436,7 @@
       if (isTouch(i)) {
         lastLive = i.occurred_at; since = 0;
         if (bizDateOf(i.occurred_at).slice(0, 4) === year) touches += 1;
-      } else if (isAttempt(i)) {
+      } else if (isAttempt(i) && !(fresh && bizDateOf(i.occurred_at) < fresh)) {
         since += 1;
       }
     });
@@ -369,6 +450,7 @@
     out.cadence_source = cad.source;
     out.frequency_per_year = effectiveFrequency(contact, bdCadence, todayISO);
     out.start_week = contact.start_week || null;
+    out.cadence_from = contact.cadence_from || null;
     out.last_followup_at = followup;
     out.maintenance_due_date = maintenanceDueDate(contact, followup);
     out.maintenance_due = isMaintenanceDue(contact, followup, todayISO, listWeek);
@@ -479,11 +561,14 @@
       // a live talk that never happened.
       add(40, triesAll > 0 ? "Never reached after " + plural(triesAll, "try", "tries") : "Never contacted");
     } else {
-      var since = daysBetween(c.last_live_at, todayISO);
+      // From the restore day when that is later (#1018): a restored company is not overdue at once.
+      var start = cadenceStart(c);
+      var restored = !!start && start !== bizDateOf(c.last_live_at);
+      var since = daysBetween(restored ? start : c.last_live_at, todayISO);
       var interval = c.category === "maintenance" ? MAINTENANCE_TOUCH_DAYS : 365 / freqOf(c);
       var cadence = Math.min(40, Math.round(30 * since / interval));
       var need = "needs " + touchesNeeded(c) + " a year";
-      if (cadence > 0) add(cadence, "Last live talk " + agoText(since) + "; " + need);
+      if (cadence > 0) add(cadence, (restored ? "Restored " : "Last live talk ") + agoText(since) + "; " + need);
     }
 
     // A date on or before the last live talk was met by that talk: it never adds points again.
@@ -657,15 +742,24 @@
    *  week) and anyone tried in the last 3 days are left out. `interactions` may be null to trust
    *  the contacts' derived fields. The picks keep the ranking's order (rankContacts: best first,
    *  equal scores by the tie key of weekStart and ownerId): the first takeNew "new" and the first
-   *  takeFollow "followup" of it.
+   *  takeFollow "followup" of it. `carried` rows (#1012: last week's open rows, on top of the batch)
+   *  take places in the week, so it picks only max(0, cap - carried), and `carriedMaintenance` of them
+   *  use maintenance places (at most MAX_MAINTENANCE - carriedMaintenance more); both default to 0.
+   *  weekly.pick_weekly is the same.
    *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
-  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
+  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId,
+                      carried, carriedMaintenance) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
-    var cap = Math.max(wantNew + wantFollow, 0);
+    // Counts only: anything else (a caller from before #1012 passing an old trailing list of starred
+    // company ids, #1010) counts as 0.
+    var nCarried = typeof carried === "number" ? carried : 0;
+    var nCarriedM = typeof carriedMaintenance === "number" ? carriedMaintenance : 0;
+    var room = Math.max(Math.max(wantNew + wantFollow, 0) - nCarried, 0);
+    var mRoom = Math.max(Math.min(MAX_MAINTENANCE - nCarriedM, room), 0);
     var rest = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
-    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, Math.min(MAX_MAINTENANCE, cap));
-    var split = bdSplit(cap - pinned.length, wantNew, wantFollow);
+    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, mRoom);
+    var split = bdSplit(room - pinned.length, wantNew, wantFollow);
     wantNew = split[0];
     wantFollow = split[1];
     var news = rest.filter(function (r) { return r.kind === "new"; });
@@ -684,7 +778,8 @@
     return pinned.concat(picked).map(toTask);
   }
 
-  /** "Give Me 10 More": the next n BD picks of the same ranking (the same week's tie order). It never
+  /** The next n BD picks of the same ranking (the same week's tie order; n defaults to 10). Give me
+   *  another (#1016) takes one, the next company, each press (weekly.another on the server). It never
    *  adds a maintenance follow-up (#859): those come only through the week's build, at most
    *  MAX_MAINTENANCE a week. */
   function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {
@@ -693,20 +788,34 @@
       .slice(0, n == null ? 10 : n).map(toTask);
   }
 
-  /** Who a company's row leads with (#861): `people` (objects with an `id`) with the one whose id is
-   *  `leadId` (the company's Starred contact) first and everyone else after in their own order; then
-   *  anyone marked not the right person on the row (`not_right_person`) last, starred or not, so the
-   *  row's Call never dials someone this week found is not the one. No lead, or one not among them:
-   *  the order as it is (bar that rule). A new array; weekly.lead_first is the same. */
-  function leadFirst(people, leadId) {
-    var out = (people || []).slice();
-    var at = -1;
-    if (leadId != null) {
-      for (var i = 0; i < out.length; i++) { if (out[i].id === leadId) { at = i; break; } }
-    }
-    if (at > 0) out = [out[at]].concat(out.slice(0, at), out.slice(at + 1));
-    return out.filter(function (p) { return !p.not_right_person; })
-      .concat(out.filter(function (p) { return !!p.not_right_person; }));
+  /** A This Week row's `people` (WeekRow.people: `id`, `primary`, `score`, `not_right_person`,
+   *  `task_id`, `maintenance_due`) in the order the row leads with them (#1015): Primary contacts
+   *  first, best score first, then everyone else by score; anyone marked not the right person on the
+   *  row last, primary or not, so the row's Call never dials someone this week found is not the one.
+   *  On a "Due now" maintenance row (`due`), after the primaries come the people the row is for
+   *  (holding its task or due now), then the owner's other maintenance people there. Equal scores: the
+   *  lower id first. A new array; weekly.lead_first is the same. */
+  function leadFirst(people, due) {
+    var num = function (v) { var n = Number(v); return n === n ? n : 0; };
+    var idKey = function (p) { return typeof p.id === "number" ? [0, p.id] : [1, String(p.id)]; };
+    var theirs = function (p) { return (p.task_id !== null && p.task_id !== undefined) || !!p.maintenance_due; };
+    return (people || []).map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
+      var x = a.p, y = b.p;
+      var d = (!!x.not_right_person ? 1 : 0) - (!!y.not_right_person ? 1 : 0);
+      if (d) return d;
+      d = (x.primary ? 0 : 1) - (y.primary ? 0 : 1);
+      if (d) return d;
+      if (due) {
+        d = (theirs(x) ? 0 : 1) - (theirs(y) ? 0 : 1);
+        if (d) return d;
+      }
+      var sx = num(x.score), sy = num(y.score);
+      if (sx !== sy) return sy > sx ? 1 : -1;
+      var kx = idKey(x), ky = idKey(y);
+      if (kx[0] !== ky[0]) return kx[0] - ky[0];
+      if (kx[1] !== ky[1]) return kx[1] < ky[1] ? -1 : 1;
+      return a.i - b.i;
+    }).map(function (e) { return e.p; });
   }
 
   function toTask(r) {
@@ -734,7 +843,11 @@
     isAttempt: isAttempt,
     pace: pace,
     paceStart: paceStart,
+    paceBeforeCrm: paceBeforeCrm,
+    paceGoal: paceGoal,
+    paceState: paceState,
     paceLabel: paceLabel,
+    rowStatus: rowStatus,
     weeklyProgress: weeklyProgress,
     freqOf: freqOf,
     cadenceOf: cadenceOf,
@@ -744,6 +857,7 @@
     isMaintenanceDue: isMaintenanceDue,
     touchesNeeded: touchesNeeded,
     cadenceIntervalDays: cadenceIntervalDays,
+    cadenceStart: cadenceStart,
     nextDueDate: nextDueDate,
     cadenceStatus: cadenceStatus,
     deriveContact: deriveContact,

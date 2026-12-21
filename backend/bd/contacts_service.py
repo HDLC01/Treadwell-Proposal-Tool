@@ -15,6 +15,10 @@ checks, and making a contact (#808).
     cs.people_at(conn, ids, lock=False) -> [{id, name}] of everyone at those accounts (#904)
     cs.delete_check(family, people) -> the check an account's delete must carry: who the dialog named (#904)
     cs.erase_company(conn, family, people) -> their unused Call clicks (#904, an account deleted for good)
+    cs.account_block(conn, company_id) -> the contact page's `account`: owner, people, its archive (#1017)
+    cs.archived_company_of(conn, contact_id) -> (company id, name) when that person's company is archived
+    cs.archived_name(conn, company_id) -> the company's name when it is an Archived account, else None
+    cs.restore_first(name, field=None) -> the 409 "Restore <Company> first." (#1019's sleep-mode guards)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -27,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import math
 from decimal import ROUND_HALF_UP, Decimal
-from . import appsettings, bizdate, errors, paging, serialize
+from . import appsettings, bizdate, errors, matching, paging, serialize
 from .events import log_event
 from .normalize import clean_name, lock_company_name, normalize_company
 from .phone import to_e164
@@ -35,6 +39,9 @@ from .phone import to_e164
 CONTACT_NOT_FOUND = "That contact does not exist."
 COMPANY_NOT_FOUND = "That company does not exist."
 ALREADY_MERGED = "This account is already merged into another."
+# What anything that would wake or change an Archived account answers (#1017, GLOSSARY.md "Archived
+# account"): the task buttons on its rows now, and the sleep-mode guards (#1019).
+RESTORE_FIRST = "Restore %s first."
 FIX = "Some fields need fixing."
 
 CATEGORIES = ("bd", "maintenance")
@@ -60,7 +67,8 @@ _CREATED_EVENT = {
     "manual": ("created", "Added by hand"),
     "workbook": ("created", "Added by hand"),
     "import": ("created", "Imported from a file"),
-    "proposal_tool": ("added_from_quote", "Added from a quote"),
+    # Potential BD Contacts' Add to BD (#1027) names the proposal: "Added from a proposal: <project>".
+    "proposal_tool": ("added_from_quote", "Added from a proposal"),
 }
 
 
@@ -145,7 +153,8 @@ def user_exists(conn, user_id) -> dict | None:
 # ── duplicates and companies ──────────────────────────────────────────────────────────────────
 def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) -> list:
     """api.js findDuplicates: every active contact at the same normalized company, else with the
-    same email, else the same phone, in id order. Each match carries its first reason.
+    same email, else the same phone, in id order. Each match carries its first reason. An Unconfirmed
+    email or phone is empty here (bd/matching.py, #1070): a guess nobody checked never names a duplicate.
 
     "The same company" is every account the name stands for: those with that normalized name, and
     the account each merged-away one was merged into, or, when no account has the name, the
@@ -158,16 +167,16 @@ def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) 
     if key:
         tests.append(("co.id = any(%s)", _accounts_named(conn, key), "Same company name"))
     if mail:
-        tests.append(("c.email_lower = %s", mail, "Same email"))
+        tests.append(("(c.email_lower = %s and not " + matching.email_unconfirmed("c") + ")", mail, "Same email"))
     if tel:
-        tests.append(("c.phone_e164 = %s", tel, "Same phone"))
+        tests.append(("(c.phone_e164 = %s and not " + matching.phone_unconfirmed("c") + ")", tel, "Same phone"))
     if not tests:
         return []
     case_sql = "case " + " ".join("when " + cond + " then %s::text" for cond, _v, _r in tests) + " end"
     params = []
     for _cond, value, reason in tests:
         params += [value, reason]
-    where = ["c.archived_at is null"]
+    where = ["co.archived_at is null"]       # nobody at an Archived account (#1017) is a duplicate
     params_where = []
     if except_id is not None:
         where.append("c.id <> %s")
@@ -198,7 +207,7 @@ def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) 
 # merge stands, so Add contact and the import do not make a new duplicate of it (verifier, #811).
 # An account that really has the name always wins over that trail.
 _COMPANY_COLUMNS = "id, name, city, industry, normalized_name, merged_into"
-_MAX_HOPS = 100
+MAX_MERGE_HOPS = 100          # how far a chain of merges is followed (bd/potential_company.py too)
 MERGED_EVENT = "company_merged"
 UNDONE_EVENT = "company_merge_undone"
 
@@ -210,23 +219,31 @@ def _company_row(conn, company_id, lock=True):
 
 def _survivor(conn, row, lock=True):
     hops = 0
-    while row is not None and row["merged_into"] is not None and hops < _MAX_HOPS:
+    while row is not None and row["merged_into"] is not None and hops < MAX_MERGE_HOPS:
         row = _company_row(conn, row["merged_into"], lock)
         hops += 1
     return row
 
 
-def _renamed_into(conn, normalized_name: str):
-    """The survivor's id of the newest merge, not undone, that renamed its survivor away from this
-    normalized name; None when there is none."""
+def merge_renames(conn) -> list:
+    """Every merge that still stands (not undone) and renamed its survivor, newest first:
+    [(name_before, survivor id)]. The one reading of the rename trail: Add contact follows it here
+    and Potential BD Contacts' "already in BD" note follows it in bd/potential_company.py, so the two
+    never disagree on where an old name leads."""
     rows = conn.execute(
         "select e.data->>'into' as into_id, e.data->>'name_before' as name_before from events e"
         " where e.kind = %s and e.data->>'name_before' is distinct from e.data->>'name_after'"
         " and not exists (select 1 from events x where x.kind = %s and (x.data->>'merge_id')::bigint = e.id)"
         " order by e.id desc", (MERGED_EVENT, UNDONE_EVENT)).fetchall()
-    for r in rows:
-        if normalize_company(r["name_before"]) == normalized_name and str(r["into_id"] or "").isdigit():
-            return int(r["into_id"])
+    return [(r["name_before"], int(r["into_id"])) for r in rows if str(r["into_id"] or "").isdigit()]
+
+
+def _renamed_into(conn, normalized_name: str):
+    """The survivor's id of the newest merge, not undone, that renamed its survivor away from this
+    normalized name; None when there is none."""
+    for name_before, into in merge_renames(conn):
+        if normalize_company(name_before) == normalized_name:
+            return into
     return None
 
 
@@ -243,12 +260,12 @@ def _accounts_named(conn, normalized_name: str) -> list:
 
 def lock_companies(conn, ids) -> dict:
     """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
-    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at,
-    starred_contact_id}. 404 when one does not exist. A company move and a merge, Undo or Keep separate
-    (#810, #811) take it first, and so does a person's star (#861)."""
+    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, archived_at}. 404 when
+    one does not exist. A company move and a merge, Undo or Keep separate (#810, #811) take it first, and so does
+    marking a Primary contact (#1015)."""
     want = sorted(set(ids))
-    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at,"
-                        " starred_contact_id from companies where id = any(%s) order by id for update",
+    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, archived_at"
+                        " from companies where id = any(%s) order by id for update",
                         (want,)).fetchall()
     if len(rows) != len(want):
         raise errors.not_found(COMPANY_NOT_FOUND)
@@ -368,10 +385,19 @@ def validate_new(body: dict) -> dict:
     return fields
 
 
-def create_contact(conn, actor, body: dict, source: str = "manual"):
+def create_contact(conn, actor, body: dict, source: str = "manual", detail: str | None = None,
+                   account_industry: bool = True):
     """Insert a contact the way POST /api/bd/contacts does (validation, the duplicate hint, the
     company found or created, settings defaults, the "created" event). Returns
-    (Contact, possible_duplicates). `source` is set by the caller, never by the request."""
+    (Contact, possible_duplicates). `source` is set by the caller, never by the request.
+
+    A company that is an Archived account (found by id or by name, or the survivor a merged-away one leads
+    to) is 409 "Restore <Company> first." with fields.company, and nothing is written (#1019): nobody joins
+    a sleeping company. Every caller inherits it: Add contact, and Potential BD Contacts' Add to BD.
+
+    `detail` replaces the history line's words for `source` (Add to BD, #1027: "Added from a
+    proposal: <project>"). `account_industry=False` leaves the industry blank unless the body sends
+    one, instead of copying the account's (Add to BD: spec #1022 decision 15)."""
     fields = validate_new(body)
     if fields:
         raise errors.bad_request(FIX, fields)
@@ -383,6 +409,9 @@ def create_contact(conn, actor, body: dict, source: str = "manual"):
         dup_company = company_by_id(conn, spec.get("id"))["name"]
     dups = find_duplicates(conn, dup_company, body.get("email"), body.get("phone"), None)
     co = resolve_company(conn, spec, body)
+    asleep = archived_name(conn, co["id"])
+    if asleep is not None:
+        raise restore_first(asleep, "company")
 
     owner_id = as_int(body.get("owner_id")) if body.get("owner_id") is not None else _default_owner(conn, actor)
     if body.get("owner_id") is not None and not user_exists(conn, owner_id):
@@ -411,15 +440,16 @@ def create_contact(conn, actor, body: dict, source: str = "manual"):
         " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
         " %s, %s, %s) returning id",
         (co["id"], body["name"].strip(), body.get("title") or None, email, body.get("phone") or None,
-         body.get("city") or co.get("city") or None, body.get("industry") or co.get("industry") or None,
+         body.get("city") or co.get("city") or None,
+         body.get("industry") or (co.get("industry") if account_industry else None) or None,
          body.get("lead_source") or "Other/Misc", body.get("stage") or None, cat,
          body.get("account_type") or None, owner_id, co_owner_id, freq, body.get("confirmed") is True,
          as_int(body.get("importance")) or 1, body.get("next_step") or None,
          body.get("next_step_date") or None, body.get("promised_date") or None,
          body.get("last_quote_date") or None, dup_id, dup_reason, source,
          tags(body.get("tags")), body.get("notes") or "")).fetchone()
-    kind, detail = _CREATED_EVENT[source]
-    log_event(conn, kind, actor=actor, contact_id=row["id"], detail=detail,
+    kind, words = _CREATED_EVENT[source]
+    log_event(conn, kind, actor=actor, contact_id=row["id"], detail=detail or words,
               data={"source": source, "company_id": co["id"]})
     return serialize.fetch_contact(conn, row["id"]), dups
 
@@ -437,7 +467,7 @@ def erase_contact(conn, contact_id: int) -> list:
     line). Children first: the unknown calls attached to their calls (those hold the call's words), their
     missed-call drafts, suggestions, tasks (on any week's list), timeline events, call intents and calls
     (a call's summary bookkeeping goes with it, ON DELETE CASCADE), Find email's found details and runs
-    (#998), then the contact. Anyone flagged as
+    (#998), the Potential BD Contacts row Add to BD made them from (#1027), then the contact. Anyone flagged as
     their possible duplicate loses the flag. The company stays, even with nobody left: its counts and
     dates are worked out from the people at it whenever they are read, so nothing is stored to
     recompute. An upload's integration event stays with its call link nulled by the schema: it holds no
@@ -468,6 +498,10 @@ def erase_contact(conn, contact_id: int) -> list:
     conn.execute("delete from interactions where contact_id = %(contact_id)s", params)
     conn.execute("delete from found_details where contact_id = %(contact_id)s", params)
     conn.execute("delete from find_runs where contact_id = %(contact_id)s", params)
+    # Potential BD Contacts' row for the person Add to BD made them from (#1027): their email, what was
+    # typed, who added them and a snapshot with their name and projects. It goes, so their card is
+    # untouched again (spec #1022 decision 14), rather than kept by ON DELETE SET NULL.
+    conn.execute("delete from potential_contacts where contact_id = %(contact_id)s", params)
     conn.execute("update contacts set duplicate_of = null, duplicate_reason = null"
                  " where duplicate_of = %(contact_id)s", params)
     conn.execute("delete from contacts where id = %(contact_id)s", params)
@@ -557,17 +591,19 @@ def pick_owner(people: list, talks: dict, sellers: set) -> tuple:
 
 def account_owners(conn, ids: list, category: str) -> dict:
     """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
-    on the `category` tab (not archived, by name, then id) and who owns the account (pick_owner)."""
+    on the `category` tab (by name, then id) and who owns the account (pick_owner). An Archived account
+    (#1017) is worked out from everyone there all the same, so its owner can restore it: an archive is the
+    company's, never one person's, so nobody there is left out for it."""
     people: dict = {i: [] for i in ids}
     talks: dict = {i: {} for i in ids}
     if ids:
         for p in conn.execute(
-                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
+                serialize.CONTACT_SELECT + " where cs.company_id = any(%s)"
                 " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
             people[p["company_id"]].append(p)
         for t in conn.execute(
                 "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
-                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
+                " join contacts c on c.id = i.contact_id where c.company_id = any(%s)"
                 " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
                 " group by c.company_id, i.user_id", (ids,)).fetchall():
             talks[t["company_id"]][t["user_id"]] = t["at"]
@@ -583,7 +619,8 @@ def account_owners(conn, ids: list, category: str) -> dict:
 
 def account_owner_refs(conn, ids) -> dict:
     """{company id: the account's owner as a UserRef, or None}. The owner its BD tab row names, or its
-    Maintenance tab row's when nobody there (not archived) is on the BD tab (pick_owner). Account
+    Maintenance tab row's when nobody there is on the BD tab (pick_owner); an Archived account's the same
+    way, from everyone there (#1017). Account
     delete (#904), the Start week (#866), This Week's rows and the contact page all read it here, so the
     page offers an account's actions exactly to whom the routes let act."""
     ids = sorted(set(ids))
@@ -595,3 +632,41 @@ def account_owner_refs(conn, ids) -> dict:
 def account_owner(conn, company_id) -> dict | None:
     """The account's owner as a UserRef, or None (account_owner_refs)."""
     return account_owner_refs(conn, [company_id])[company_id]
+
+
+# ── an account's archive (#1017) ────────────────────────────────────────────────────────────────
+def account_block(conn, company_id) -> dict:
+    """The contact page's `account` (#1017): {"id", "name", "owner" (account_owner), "people" (everyone
+    at it: the confirm's "<N> people"), "archived_at", "archived_by" (UserRef or null), "archive_reason"}."""
+    row = conn.execute(
+        "select co.id, co.name, co.archived_at, co.archived_by, u.name as archived_by_name, co.archive_reason,"
+        " (select count(*) from contacts c where c.company_id = co.id)::integer as people"
+        " from companies co left join users u on u.id = co.archived_by where co.id = %s", (company_id,)).fetchone()
+    return {"id": row["id"], "name": row["name"], "owner": account_owner(conn, row["id"]), "people": row["people"],
+            "archived_at": serialize.ts(row["archived_at"]),
+            "archived_by": serialize.user_ref(row["archived_by"], row["archived_by_name"])
+            if row["archived_by"] is not None else None,
+            "archive_reason": row["archive_reason"]}
+
+
+def archived_company_of(conn, contact_id):
+    """(company id, name) when this person's company is an Archived account, else None."""
+    row = conn.execute("select co.id, co.name from contacts c join companies co on co.id = c.company_id"
+                       " where c.id = %s and co.archived_at is not null", (contact_id,)).fetchone()
+    return (row["id"], row["name"]) if row else None
+
+
+def archived_name(conn, company_id):
+    """The company's name when it is an Archived account, else None. The callers hold the company FOR SHARE
+    or FOR UPDATE already (resolve_company, lock_companies), so an archive cannot commit in between."""
+    row = conn.execute("select name from companies where id = %s and archived_at is not null",
+                       (company_id,)).fetchone()
+    return row["name"] if row else None
+
+
+def restore_first(name, field=None) -> errors.ApiError:
+    """The 409 of a sleep-mode guard (#1019): "Restore <Company> first.", with `field` (when given) naming
+    the control it belongs under, so a page shows it there and reads the contact again instead of
+    offering to try once more."""
+    message = RESTORE_FIRST % name
+    return errors.ApiError(409, message, fields={field: message} if field else None)

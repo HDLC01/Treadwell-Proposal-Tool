@@ -106,7 +106,6 @@ ROUTE_ROLES = {
     ("GET", "/api/bd/contacts/{id}"): ANY,
     ("PATCH", "/api/bd/contacts/{id}"): _open("salesperson", "assistant", "manager"),    # manager: cadence only
     ("POST", "/api/bd/contacts/{id}/confirm"): _open("salesperson", "assistant"),
-    ("POST", "/api/bd/contacts/{id}/archive"): _open("salesperson", "assistant"),
     ("DELETE", "/api/bd/contacts/{id}"): _open("salesperson"),                           # the owner only (#853)
     ("POST", "/api/bd/contacts/{id}/merge"): _open("assistant"),                         # not built yet
     # BD accounts: the Contacts page's tabs, search and company moves (#810)
@@ -117,8 +116,9 @@ ROUTE_ROLES = {
     ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
     ("GET", "/api/bd/contacts/accounts/{id}/people"): _open("salesperson"),         # whom its delete takes (#904)
     ("DELETE", "/api/bd/contacts/accounts/{id}"): _open("salesperson"),              # the account's owner only (#904)
-    ("PUT", "/api/bd/contacts/{id}/star"): _open("salesperson"),                     # the contact's owner only (#861)
-    ("DELETE", "/api/bd/contacts/{id}/star"): _open("salesperson"),                  # the contact's owner only (#861)
+    ("POST", "/api/bd/contacts/accounts/{id}/archive"): _open("salesperson"),        # the account's owner only (#1017)
+    ("PUT", "/api/bd/contacts/{id}/primary"): _open("salesperson"),                  # the contact's owner only (#1015)
+    ("DELETE", "/api/bd/contacts/{id}/primary"): _open("salesperson"),               # the contact's owner only (#1015)
     # Likely duplicate BD accounts: the list, Merge, Undo, Keep separate (#811)
     ("GET", "/api/bd/contacts/accounts/duplicates"): _open("assistant"),
     ("POST", "/api/bd/contacts/accounts/{id}/merge"): _open("assistant"),
@@ -162,6 +162,9 @@ ROUTE_ROLES = {
     # Use this email / phone and Not them (#999): the edit-contact rule, as Find is.
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/use"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/not-them"): _open("salesperson", "assistant"),
+    # Confirmed and Wrong, remove on an Unconfirmed email or phone (#1066): the edit-contact rule, as Use is.
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/confirm-value"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/remove-value"): _open("salesperson", "assistant"),
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
@@ -169,10 +172,13 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/draft-followup"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/send-followup"): _open("salesperson"),
-    # Potential BD Contacts (not built yet)
-    ("GET", "/api/bd/review/candidates"): _open("salesperson", "assistant", "manager"),
-    ("POST", "/api/bd/review/candidates/{id}/add"): _open("salesperson", "assistant"),
-    ("POST", "/api/bd/review/candidates/{id}/ignore"): _open("salesperson", "assistant"),
+    # Potential BD Contacts (#1024): every BD role reads the list; Edit (#1026), Add to BD (#1027), Not a
+    # BD contact and Move back (#1028) for salesperson and assistant (and admins)
+    ("GET", "/api/bd/review/candidates"): ANY,
+    ("POST", "/api/bd/review/candidates/edit"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/add"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/set-aside"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/move-back"): _open("salesperson", "assistant"),
     # Analytics (not built yet)
     ("GET", "/api/bd/analytics"): _open("manager"),
     ("GET", "/api/bd/analytics/export.csv"): _open("manager"),

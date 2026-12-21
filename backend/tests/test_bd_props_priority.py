@@ -18,6 +18,9 @@ contact, found by hypothesis over a generator shaped like the real field vocabul
   * monotone: more importance never lowers the score (+10 for 2, +20 for 3 or more); an older
     last live talk never lowers it; a higher frequency never lowers the cadence; more tries since
     the last live talk add 5 each and stop adding after 3.
+  * the restore day (cadence_from, #1018): the cadence counts from the later of the last live talk and
+    the restore day, worded "Restored <ago>" when the restore is the later; a restore never raises the
+    score, a later restore never raises it either, and a never-reached contact is untouched by it.
   * the factors are additive: each factor's points do not depend on the other factors.
   * the reasons come most points first, ties in the rule order.
   * the helpers: Central-day arithmetic (days_between, biz_date_of), js_round, ago_text,
@@ -65,7 +68,7 @@ def sd(d):
 # from today (negative = past; None = none). build() turns it into (contact, facts, today).
 BASE = {"today": dt.date(2026, 11, 4), "live_ago": None, "category": "bd", "freq": 4, "attempts": 0, "importance": None,
         "confirmed": True, "promised": None, "next_step": None, "quote_ago": None, "attempt_ago": None,
-        "archived": False, "open_task": None, "quote_as_fact": False,
+        "archived": False, "open_task": None, "quote_as_fact": False, "restored_ago": None,
         "maint_due": True}       # only read for a maintenance contact: not due = left off the list
 
 
@@ -93,6 +96,8 @@ def build(s):
         c["next_step_date"] = iso(t, s["next_step"])
     if s["archived"]:
         c["archived_at"] = iso(t, -5)
+    if s["restored_ago"] is not None:
+        c["cadence_from"] = iso(t, -s["restored_ago"])
     if s["maint_due"] is not None:
         c["maintenance_due"] = s["maint_due"]
     facts = {}
@@ -134,6 +139,9 @@ def scenarios(draw):
         archived=draw(st.booleans()),
         open_task=draw(st.sampled_from([None, False, True])),
         quote_as_fact=draw(st.booleans()),
+        # the restore day: none, near the last live talk (either side of it), or anywhere
+        restored_ago=draw(st.one_of(st.none(), st.none(), st.integers(-3, 400),
+                                    st.integers(-1, 1).map(lambda k: None if live_ago is None else live_ago + k))),
         maint_due=draw(st.sampled_from([True, True, False, None])))       # None = the field is missing
 
 
@@ -251,14 +259,17 @@ def test_every_reason_appears_exactly_when_its_condition_holds(s):
     else:
         assert quote == []
 
-    cadence = [x for x in reasons if x.startswith("Last live talk")]
+    cadence = [x for x in reasons if x.startswith(("Last live talk", "Restored"))]
     interval, need = _interval_and_need(s)
-    if live is None or live <= 0:
+    restored = live is not None and s["restored_ago"] is not None and s["restored_ago"] < live
+    since = s["restored_ago"] if restored else live
+    if live is None or since <= 0:
         assert cadence == []
     else:
-        raw = 30 * live / interval
+        raw = 30 * since / interval
         if raw >= 1:                                         # rounds to at least 1 whatever the rounding
             assert len(cadence) == 1 and cadence[0].endswith("; needs %d a year" % need)
+            assert cadence[0].startswith("Restored " if restored else "Last live talk ")
         elif raw < 0.4:
             assert cadence == []
 
@@ -414,6 +425,34 @@ def test_the_cadence_is_zero_proportional_capped_and_monotone(freq, maint, a, b,
     assert cad(-2)["score"] == 0                               # a live talk dated in the future
 
 
+@FAST
+@given(scenarios(), st.integers(-3, 400))
+def test_a_restore_never_raises_the_score_and_a_later_one_never_does_either(s, r):
+    plain = run({**s, "restored_ago": None})
+    restored = run({**s, "restored_ago": r})
+    assert restored["score"] <= plain["score"]
+    assert (restored["excluded"], restored["exclude_reason"]) == (plain["excluded"], plain["exclude_reason"])
+    if s["restored_ago"] is not None:
+        later, earlier = sorted((r, s["restored_ago"]))            # days ago: smaller is later
+        assert run({**s, "restored_ago": later})["score"] <= run({**s, "restored_ago": earlier})["score"]
+    if s["live_ago"] is None:
+        assert restored == plain                                    # "Never contacted" still applies
+    if s["live_ago"] is not None and r >= s["live_ago"]:
+        assert restored == plain                                    # a restore before the last talk: nothing
+
+
+@given(st.integers(0, 1500), st.integers(-3, 1500), st.sampled_from([1, 4, 12]), st.booleans())
+def test_the_cadence_counts_from_the_later_of_the_last_talk_and_the_restore(live, rest, freq, maint):
+    cat = "maintenance" if maint else "bd"
+    got = run(spec(freq=freq, category=cat, live_ago=live, restored_ago=rest))
+    want = run(spec(freq=freq, category=cat, live_ago=min(live, rest)))
+    assert got["score"] == want["score"]
+    if rest < live and got["reasons"]:
+        assert got["reasons"][0] == want["reasons"][0].replace("Last live talk", "Restored", 1)
+    else:
+        assert got["reasons"] == want["reasons"]
+
+
 @given(st.integers(1, 60), st.integers(1, 60), st.integers(0, 1500))
 def test_a_higher_frequency_never_lowers_the_cadence(f1, f2, d):
     lo, hi = sorted((f1, f2))
@@ -471,7 +510,7 @@ def test_the_factors_are_additive(s):
 
 
 def _category(reason):
-    if reason.startswith(("Never", "Last live talk")):
+    if reason.startswith(("Never", "Last live talk", "Restored")):
         return "main"
     if reason.startswith(("Promised a call by", "Next step due")):
         return "date"
@@ -524,7 +563,7 @@ def test_dates_and_aware_datetimes_score_like_the_text_they_stand_for(s):
         moment = dt.datetime.combine(t - dt.timedelta(days=ago), dt.time(12, 0), tzinfo=bizdate.BIZ_TZ)
         as_text[field] = bizdate.to_iso_central(moment)
         as_objects[field] = moment                            # what the database driver hands over
-    for field in ("promised_date", "next_step_date", "last_quote_date", "archived_at"):
+    for field in ("promised_date", "next_step_date", "last_quote_date", "archived_at", "cadence_from"):
         if as_objects.get(field):
             as_objects[field] = dt.date.fromisoformat(as_objects[field])
     expected = priority.score(as_text, facts, today)

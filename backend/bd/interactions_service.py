@@ -41,7 +41,7 @@ import datetime as _dt
 import re
 
 from . import bizdate, company_facts, serialize
-from .events import FOUND_ON_THE_WEB, actor_id
+from .events import AUDIT_ONLY_KINDS, CARRIES_A_PAGE, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
 CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
@@ -328,7 +328,8 @@ def delete_interaction(conn, interaction_id) -> bool:
 # ── the contact timeline ─────────────────────────────────────────────────────────────────────
 def timeline(conn, contact_row) -> list:
     """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): every
-    interaction, every event row for the contact, and for a workbook contact with no logged
+    interaction, every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
+    for a workbook contact with no logged
     "created" event, a synthetic "created ... Imported from the workbook" event at its created_at
     by whoever ran the latest import. Ties keep that order (interactions, events, created)."""
     cid = contact_row["id"]
@@ -340,12 +341,12 @@ def timeline(conn, contact_row) -> list:
     for e in conn.execute(
             "select e.id, e.kind, e.at, e.detail, e.data, e.actor_id, u.name as actor_name"
             " from events e left join users u on u.id = e.actor_id"
-            " where e.contact_id = %s order by e.id", (cid,)):
+            " where e.contact_id = %s and e.kind <> all(%s) order by e.id", (cid, list(AUDIT_ONLY_KINDS))):
         has_created = has_created or e["kind"] == "created"
         by = serialize.user_ref(e["actor_id"], e["actor_name"]) if e["actor_id"] is not None else None
         event = {"action": e["kind"], "by": by, "detail": e["detail"]}
-        if e["kind"] in FOUND_ON_THE_WEB:
-            # Where a used found detail came from (#999): the page, and whether it was written there.
+        if e["kind"] in CARRIES_A_PAGE:
+            # Where a found detail came from (#999, #1066): the page, and whether it was written there.
             data = e["data"] or {}
             event["source_url"] = data.get("source_url")
             event["found"] = data.get("found") is True

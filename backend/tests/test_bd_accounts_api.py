@@ -30,7 +30,7 @@ ACCOUNT_KEYS = {"id", "name", "city", "industry", "category", "people_count", "o
 PERSON_KEYS = {"id", "name", "title", "phone", "phone_e164", "email", "category", "confirmed", "importance",
                "owner", "duplicate_of", "lead_source", "last_live_at", "last_followup_at", "last_connection_at",
                "cadence_status", "cadence", "cadence_source", "cadence_override_until", "maintenance_due",
-               "maintenance_due_date", "starred"}
+               "maintenance_due_date", "primary", "unconfirmed_email", "unconfirmed_phone"}
 AVERY_REF = {"id": AVERY, "name": "Avery Quill"}
 BLAIR_REF = {"id": BLAIR, "name": "Blair Fenn"}
 GALE, GALE_REF = 7, {"id": 7, "name": "Gale Ward"}
@@ -95,7 +95,8 @@ def test_an_account_row_and_its_people(bd_seeded, bd_as_user):
         "last_live_at": "2026-10-20T10:00:00-05:00", "last_followup_at": "2026-11-02T10:00:00-06:00",
         "last_connection_at": "2026-10-20T10:00:00-05:00",
         "cadence_status": "on_track", "cadence": "quarterly", "cadence_source": "global",
-        "cadence_override_until": None, "maintenance_due": False, "maintenance_due_date": None, "starred": False}]
+        "cadence_override_until": None, "maintenance_due": False, "maintenance_due_date": None, "primary": False,
+        "unconfirmed_email": None, "unconfirmed_phone": None}]
 
 
 def test_the_status_a_person_wears(bd_seeded, bd_as_user):
@@ -182,13 +183,17 @@ def test_only_salespeople_own_an_account(bd_seeded, bd_as_user, bd_db):
     assert summary(rows[co])[:3] == (1, None, 0)
 
 
-def test_archived_people_are_left_out_of_every_number(bd_seeded, bd_as_user, bd_db):
+def test_an_archived_account_is_left_off_the_bd_tab_and_a_persons_own_archive_counts_for_nothing(
+        bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's. Osage Plains Brewing (18) archived leaves the BD tab; Sam's own
+    archived_at (the old per-person column, read by nothing) leaves him and his talk counted."""
     talk(bd_db, 28, BLAIR, "2026-11-02 15:00:00")
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id in (28, 32)")
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 18")
+    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 28")
     body = accounts(bd_as_user(AVERY))
-    assert body["total"] == 7 and 18 not in by_id(body)           # Wes was Osage Plains' only person
-    # Sam gone: his talk no longer counts, and Blair owns nobody there. Avery is the one salesperson.
-    assert summary(by_id(body)[16]) == (2, AVERY_REF, 0, None, [29, 27])
+    assert body["total"] == 7 and 18 not in by_id(body)
+    # Sam's talk still counts, so the Avery and Blair tie goes to Blair, who talked last (Q41).
+    assert summary(by_id(body)[16])[:4] == (3, {"id": BLAIR, "name": "Blair Fenn"}, 1, "2026-11-02T09:00:00-06:00")
 
 
 # ── paging, sorting, bad queries ────────────────────────────────────────────────────────────────
@@ -207,8 +212,10 @@ def test_paging_and_sorting(bd_seeded, bd_as_user, query, want):
 
 
 @pytest.mark.parametrize("query,message,fields", [
-    ("?category=vip", "Some fields need fixing.", {"category": "Use bd or maintenance."}),
+    ("?category=vip", "Some fields need fixing.", {"category": "Use bd, maintenance, archived or done."}),
     ("?sort=owner", "Unknown sort.", {"sort": "Use name, people or last_live_at."}),
+    ("?category=archived&sort=owner", "Unknown sort.",                     # the Archived tab's own sort too
+     {"sort": "Use archived_at, name, people or last_live_at."}),
     ("?limit=-1", "Some fields need fixing.", {"limit": "Use a whole number from 0."}),
     ("?offset=x", "Some fields need fixing.", {"offset": "Use a whole number."}),
 ])

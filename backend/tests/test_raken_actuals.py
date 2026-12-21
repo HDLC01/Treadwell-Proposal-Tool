@@ -42,6 +42,7 @@ import project_calendar as pc
 import raken
 import raken_actuals
 import supabase_client
+from _log_text import without_timestamps
 from test_plan_vs_actual import CAL_ID, TODAY, FakeDrafts, FakeGoogle, mob
 
 URL = "/api/project-analytics"
@@ -945,9 +946,10 @@ def test_nothing_read_from_raken_reaches_the_log(client, google, fake, caplog):
                      project("r-made-up-uuid-3", "26.777", "Example Hidden Name")]
     fake.cards = [card("r-made-up-uuid-3", "2026-11-16", "w-made-up-worker", 8)]
     refresh(client)
+    text = without_timestamps(caplog.text)   # a clock reading like ":26.777..." is no leak
     for leak in ("Secretname", "Othername", "Hidden Name", "26.777", "r-made-up-uuid",
                  "w-made-up-worker", "made-up-access", "made-up-refresh"):
-        assert leak not in caplog.text, leak
+        assert leak not in text, leak
 
 
 def test_a_refresh_that_would_need_too_many_calls_stops_plainly(client, google, fake, monkeypatch):
