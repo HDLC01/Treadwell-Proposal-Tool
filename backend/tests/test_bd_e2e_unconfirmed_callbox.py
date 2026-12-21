@@ -114,3 +114,53 @@ def test_a_follow_up_drafts_to_line_marks_an_unconfirmed_phone_and_email(page_as
     to = fu.locator(".call-draft-to-v .unc-val")
     expect(to).to_contain_text(DANA_EMAIL)
     assert_tip_only_sign(expect, to, "Dana Whitlow's email: found by search, not confirmed.")
+
+
+PRIYA = 25                                # Avery's, with a missed call (interaction 104) on the fixture seed
+PRIYA_PHONE = "785-555-0105"
+
+
+def sms_draft(pg, to):
+    """The follow-up draft route (not built yet, 503) answered in the browser with a Text draft to `to`."""
+    body = json.dumps({"draft": {"id": 1, "to": to, "subject": None, "body": "Sorry I missed you.", "source": "rule"}})
+    pg.route("**/api/bd/interactions/*/draft-followup",
+             lambda route: route.fulfill(status=200, content_type="application/json", body=body))
+
+
+@pytest.mark.parametrize("viewport", WIDTHS, ids=WIDTH_IDS)
+def test_the_contact_pages_follow_up_marks_an_unconfirmed_phone_and_its_sign_opens_nothing(page_as, expect, viewport):
+    """The same follow-up, drawn in the contact page (a missed call's "Send a follow-up?" under the step):
+    its To line is marked, and its sign acts as it says, words only, the same as in the box and on This
+    Week. The page's own handler leaves it alone, so no confirm box opens from a sign with no pop-up."""
+    open_, url = page_as
+    mark(url, PRIYA, "phone", source="https://cedarcreek.example.com/team", found=True)
+    pg = open_("/bd/contact.html?id=%d" % PRIYA, AVERY, viewport)
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    sms_draft(pg, "+17855550105")
+    fu = pg.locator("#cd-fu-slot")
+    expect(fu).to_contain_text("Send a follow-up?")
+    fu.locator('[data-act="fu-pick"][data-ch="sms"]').click()
+    to = fu.locator(".call-draft-to-v .unc-val")
+    expect(to).to_contain_text(PRIYA_PHONE)
+    sign = assert_tip_only_sign(expect, to, "Priya Nandan's phone: found by search, not confirmed.")
+    big_enough(sign, viewport)
+    sign.click()
+    expect(tip(pg)).to_contain_text("Found by search, not confirmed.")
+    expect(box(pg)).to_have_count(0)
+    expect(sign).not_to_have_attribute("aria-expanded", "true")
+    expect(fu.locator(".call-draft-to-v")).to_be_visible()
+
+
+def test_a_phone_the_box_fetches_itself_brings_its_mark(page_as, expect):
+    """An opener that hands the box a contact with no phone: the box reads the contact once when it opens
+    and fills the phone in, and an Unconfirmed one comes with its mark (the header after the save)."""
+    _open, url = page_as
+    mark(url, DANA, "phone", source=DANA_PAGE, found=True)
+    pg = week(page_as, AVERY)
+    pg.evaluate("() => window.BDCall.open({contact: {id: %d, name: 'Dana Whitlow'}, canSend: true})" % DANA)
+    sheet = pg.locator("#call-sheet")
+    sheet.locator('[data-outcome="voicemail"]').click()
+    sheet.locator("[data-fu]").wait_for(timeout=15000)
+    value = sheet.locator(".call-meta .unc-val")
+    expect(value).to_contain_text(DANA_PHONE)
+    assert_tip_only_sign(expect, value)
