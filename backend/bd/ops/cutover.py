@@ -164,6 +164,9 @@ OLD_MIGRATIONS = ("001_schema.sql", "002_import_values_and_event_history.sql", "
 # the source's (the old app has no no_answer_tries_from, so after a copy no entry counts as an Unanswered try
 # until it is set again: bd/no_answer.py).
 MIGRATION_SETTINGS_KEYS = ("bd_cadence", "no_answer_tries_from")
+# Said after every forward copy, since the copy wipes release day without a word otherwise.
+NO_RELEASE_DAY = ("No-answer email: the old app has no release day, so no entry counts as an Unanswered try until "
+                  "settings.no_answer_tries_from is set again (bd/no_answer.py).")
 
 CHECKSUM_FORM = "md5 of each row's md5(json_build_array(non-generated columns)::text), key order, UTC"
 RECORD_NAME = "bd cut-over"
@@ -1097,6 +1100,7 @@ def _forward(old_url: str, tool_url: str, record: pathlib.Path, out: Any, err: A
         print("Sequences: every id sequence in schema bd continues past its highest id.", file=out)
         print("Freeze held: the old database did not change during the copy.", file=out)
         print("Cut-over record written: %s" % record.name, file=out)
+        print(NO_RELEASE_DAY, file=out)
         if applied is not None:
             print("bd_carry re-applied: %s, %s." % (_plural(len(applied["marks"]), "merge mark"),
                                                      _plural(len(applied["kept"]), "kept pair")), file=out)

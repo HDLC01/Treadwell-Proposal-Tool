@@ -20,7 +20,10 @@ us, and not a call they made to us: direction 'in'). Emails and texts logged as 
 note never counts, nor anything the company sent us. The count starts after the latest of:
   * the company's last Real conversation (REAL_SQL, the Last connection's rule: a live talk, a meeting, a
     hosted event, or an email or text they sent us), anywhere at the company;
-  * the company's last saved round's email (no_answer_emails.saved_at);
+  * the company's last saved round's email: a try counts after it only when it was LOGGED after the save
+    (interactions.created_at) and is dated from the save's second on. An entry may be dated any time today,
+    so a try dated late tonight but logged before the save was answered by that save and never counts again;
+    nor does yesterday's miss logged after it (the email already said we tried);
   * the day the account was last restored from archive (companies.cadence_from, #1018);
   * release day (settings.no_answer_tries_from, which migration 031 writes on the day it runs). With no such
     row nothing counts at all: the email stays asleep rather than flood the owner with old history.
@@ -44,6 +47,9 @@ THE SAVE checks again that the email is due (409 NOTHING_DUE when they replied o
 deleted meanwhile; 409 ALREADY_SAVED when this week's email is saved), then CLAIMS the company's week:
 saved_at is written and committed BEFORE Google is asked (the unique index no_answer_emails_one_saved_a_week_idx
 refuses a second tab's claim), so two tabs never make two Gmail drafts. A Gmail failure gives the claim back.
+A claim Google never answered (the worker died while waiting, or the give-back failed) is not a save once it is
+CLAIM_GIVEN_BACK_AFTER_MIN old with no Gmail draft id: it is not read as saved, and the next save clears it, so
+the CRM never says "saved" for an email that never reached Gmail. (Google's own call gives up long before.)
 It leaves the row open (only Done takes a row off, #1011) and does not count in "N of 10 done": the answer's
 `row` is the owner's row for the company this week, for the Saved view's "Mark <Company> Done". The history
 line is a quiet event, "no_answer_email_drafted": never an interaction, never a touch, never pace.
@@ -76,6 +82,8 @@ NOT_YOURS = "This email is %s's to write. It goes out from their Gmail."
 NOT_YOURS_NOBODY = "This email is the contact owner's to write. It goes out from their Gmail."
 NOTHING_DUE = "There is no email to write for this company right now."
 ALREADY_SAVED = "This email is already saved."
+WEEK_USED = "This company already had its email this week."
+CLAIM_GIVEN_BACK_AFTER_MIN = 10     # a claim with no Gmail draft id this old is not a save (see THE SAVE)
 NO_CONTACT = gd.NO_CONTACT
 PICK_CONTACT = "Pick the contact the email is for."
 
@@ -131,12 +139,17 @@ def _companies(conn, ids: list) -> dict:
         " where co.id = any(%s) group by co.id", (ids,)).fetchall()}
 
 
+# A save over no_answer_emails `e`: saved, and Gmail answered or the claim is still waiting on it (THE SAVE).
+SAVED_SQL = ("(e.saved_at is not null and (e.gmail_draft_id is not null"
+             " or e.saved_at > bd_now() - make_interval(mins => %d)))" % CLAIM_GIVEN_BACK_AFTER_MIN)
+
+
 def _last_saved(conn, ids: list) -> dict:
     """{company_id: its latest saved No-answer email, with the To person and the owner's name}."""
     return {r["company_id"]: r for r in conn.execute(
         "select distinct on (e.company_id) e.*, c.name as to_name, c.email as to_email, u.name as owner_name"
         " from no_answer_emails e left join contacts c on c.id = e.contact_id left join users u on u.id = e.owner_id"
-        " where e.company_id = any(%s) and e.saved_at is not null"
+        " where e.company_id = any(%s) and " + SAVED_SQL +
         " order by e.company_id, e.saved_at desc, e.id desc", (ids,)).fetchall()}
 
 
@@ -144,7 +157,7 @@ def _tries(conn, ids: list, since: _dt.date) -> dict:
     """{company_id: [Unanswered tries dated from `since` to today, oldest first]}, with the person and owner."""
     out: dict = {}
     for r in conn.execute(
-            "select i.id, i.contact_id, i.occurred_at, c.company_id, c.name as to_name, c.email as to_email,"
+            "select i.id, i.contact_id, i.occurred_at, i.created_at, c.company_id, c.name as to_name, c.email as to_email,"
             " c.owner_id, u.name as owner_name"
             " from interactions i join contacts c on c.id = i.contact_id left join users u on u.id = c.owner_id"
             " where c.company_id = any(%s) and " + UNANSWERED_SQL +
@@ -154,15 +167,23 @@ def _tries(conn, ids: list, since: _dt.date) -> dict:
     return out
 
 
+def _after_save(t: dict, last: Any) -> bool:
+    """Whether try `t` starts a new round after the saved email `last`: LOGGED after the save (created_at; a
+    pinned test clock gives both one moment, so then logged after the try the save answered: a higher id) and
+    dated from the save's second on (an entry's time is to the second, interactions_service)."""
+    if last is None:
+        return True
+    saved = last["saved_at"]
+    logged_after = t["created_at"] > saved or (t["created_at"] == saved and t["id"] > last["try_interaction_id"])
+    return logged_after and t["occurred_at"] >= saved.replace(microsecond=0)
+
+
 def _counted(co: dict, last: Any, tries: Any) -> list:
     """The tries that count now: after the company's last Real conversation, after its last saved round's
-    email (`last`) and from its restore day on. An entry is logged to the second (interactions_service) and a
-    save is claimed to the second too, so a try logged in the same second as the save is after it when it was
-    logged after the try the save answered (a higher id)."""
+    email (`last`, _after_save) and from its restore day on."""
     return [t for t in tries
             if (co["last_real"] is None or t["occurred_at"] > co["last_real"])
-            and (last is None or t["occurred_at"] > last["saved_at"]
-                 or (t["occurred_at"] == last["saved_at"] and t["id"] > last["try_interaction_id"]))
+            and _after_save(t, last)
             and (co["cadence_from"] is None or bizdate.biz_date(t["occurred_at"]) >= co["cadence_from"])]
 
 
@@ -188,6 +209,11 @@ def load(conn, company_ids: Any, me_id: Any = None) -> dict:
     """{company_id: {"tries": {"count", "needed"} | None, "email": NoAnswer | None}} for these companies, as
     of the session's bd_today(). `tries` is None where this ticket counts nothing (a Maintenance account, an
     Archived account); `for_me` is true for `me_id` alone when it owns the email."""
+    return {cid: {"tries": v["tries"], "email": v["email"]} for cid, v in _load(conn, company_ids, me_id).items()}
+
+
+def _load(conn, company_ids: Any, me_id: Any) -> dict:
+    """load's answer, each also with `counted`: the ids of the tries that count now, oldest first."""
     ids = sorted({int(i) for i in (company_ids or []) if i is not None})
     if not ids:
         return {}
@@ -200,7 +226,7 @@ def load(conn, company_ids: Any, me_id: Any = None) -> dict:
     for cid in ids:
         co = companies.get(cid)
         if co is None or co["archived_at"] is not None or co["maintenance"]:
-            out[cid] = {"tries": None, "email": None}
+            out[cid] = {"tries": None, "email": None, "counted": []}
             continue
         last = saved.get(cid)
         after = _counted(co, last, tries.get(cid, ()))
@@ -211,7 +237,7 @@ def load(conn, company_ids: Any, me_id: Any = None) -> dict:
             email = _email(after[needed - 1], cid, n, needed, "next_week" if this_week else "due", None, me_id)
         elif this_week:
             email = _email(last, cid, n, needed, "saved", last["kind"], me_id)
-        out[cid] = {"tries": {"count": n, "needed": needed}, "email": email}
+        out[cid] = {"tries": {"count": n, "needed": needed}, "email": email, "counted": [t["id"] for t in after]}
     return out
 
 
@@ -238,7 +264,7 @@ def contact_id_of(body: Any) -> int:
 
 
 def _due(conn, user: dict, contact_id: int, saving: bool) -> tuple:
-    """(the company row, the NoAnswer due for it) after every check before Claude or Google, in order: the
+    """(the company row, the NoAnswer due for it, the To person, this round's counted try ids) after every check before Claude or Google, in order: the
     contact (404), the company asleep (409 Restore first), nothing due (409), not the owner's (403), the To
     address (409 NO_EMAIL / BAD_EMAIL / CONFIRM_FIRST). `saving` locks the company row, so two saves at one
     company take turns."""
@@ -249,11 +275,12 @@ def _due(conn, user: dict, contact_id: int, saving: bool) -> tuple:
                       (c["company_id"],)).fetchone()
     if co["archived_at"] is not None:
         raise restore_first(co["name"], "company")
-    email = for_company(conn, co["id"], user["id"])
+    found = _load(conn, [co["id"]], user["id"]).get(co["id"], {})
+    email = found.get("email")
     if email is None:
         raise errors.conflict(NOTHING_DUE)
     if email["state"] != "due":
-        raise errors.conflict(ALREADY_SAVED if saving else NOTHING_DUE)
+        raise errors.conflict((WEEK_USED if email["state"] == "next_week" else ALREADY_SAVED) if saving else NOTHING_DUE)
     if not email["for_me"]:
         owner = email["owner"]
         first = gd_first_name(owner["name"]) if owner else ""
@@ -263,7 +290,7 @@ def _due(conn, user: dict, contact_id: int, saving: bool) -> tuple:
                       " where c.id = %s", (email["contact_id"],)).fetchone()
     address = gd._checked_email(to)
     gd.require_confirmed_email(conn, to["contact_id"], address)
-    return co, email, dict(to, contact_email=address)
+    return co, email, dict(to, contact_email=address), found["counted"]
 
 
 def gd_first_name(name: Any) -> str:
@@ -279,21 +306,10 @@ def _history(conn, cid: int) -> list:
         (cid, HISTORY_IN_PROMPT)).fetchall()
 
 
-def _round(conn, company_id: int) -> list:
-    """This round's Unanswered tries at the company, oldest first: the words Claude may use about them."""
-    found = load_tries_of(conn, company_id)
+def _round(conn, counted: list) -> list:
+    """This round's Unanswered tries (their ids, `counted`), oldest first: the words Claude may use about them."""
     return conn.execute("select kind, outcome, summary from interactions where id = any(%s) order by occurred_at, id",
-                        (found,)).fetchall()
-
-
-def load_tries_of(conn, company_id: int) -> list:
-    """The ids of the company's Unanswered tries since the count started (load's rule)."""
-    since = release_day(conn)
-    if since is None:
-        return []
-    co = _companies(conn, [company_id]).get(company_id)
-    last = _last_saved(conn, [company_id]).get(company_id)
-    return [t["id"] for t in _counted(co, last, _tries(conn, [company_id], since).get(company_id, ()))]
+                        (counted,)).fetchall()
 
 
 def _try_words(t: dict) -> str:
@@ -329,9 +345,9 @@ def preview(user: dict, contact_id: int) -> dict:
     kept (the pop-up opens by itself once, #991)."""
     gd.require_setup()
     with db.connect() as conn:
-        co, email, to = _due(conn, user, contact_id, saving=False)
+        co, email, to, counted = _due(conn, user, contact_id, saving=False)
         history = _history(conn, to["contact_id"])
-        tries = _round(conn, co["id"])
+        tries = _round(conn, counted)
         _mark_shown(conn, co, email)
     words = gd._write(user, prompt_input(user, to, history, tries), NO_ANSWER_PROMPT,
                       "the no-answer email of company " + gd._log_id(co["id"]))
@@ -341,14 +357,17 @@ def preview(user: dict, contact_id: int) -> dict:
 
 def _claim(conn, co: dict, email: dict, user: dict) -> int:
     """Write saved_at for this email (claiming the company's week), or 409 ALREADY_SAVED when another save holds
-    it: the same email (the update finds saved_at set) or another email that week (the unique index)."""
+    it: the same email (the update finds saved_at set) or another email that week (the unique index). A claim
+    Google never answered (SAVED_SQL's age) is cleared first, under the company's lock."""
     import psycopg
 
     try:
         with conn.transaction():
+            conn.execute("update no_answer_emails e set saved_at = null, saved_by = null where e.company_id = %s"
+                         " and e.saved_at is not null and not " + SAVED_SQL, (co["id"],))
             r = conn.execute(
                 "insert into no_answer_emails (company_id, contact_id, owner_id, try_interaction_id, week_start,"
-                " saved_at, saved_by) values (%(co)s, %(to)s, %(owner)s, %(try)s, %(week)s, date_trunc('second', bd_now()),"
+                " saved_at, saved_by) values (%(co)s, %(to)s, %(owner)s, %(try)s, %(week)s, bd_now(),"
                 " %(by)s)"
                 " on conflict (company_id, try_interaction_id) do update set saved_at = excluded.saved_at,"
                 " saved_by = excluded.saved_by, contact_id = excluded.contact_id, owner_id = excluded.owner_id,"
@@ -395,7 +414,7 @@ def save(user: dict, contact_id: int, subject: Any, body: Any) -> dict:
     gd.require_setup()
     subject, body = gd.check_text(subject, body)
     with db.connect() as conn:
-        co, email, to = _due(conn, user, contact_id, saving=True)
+        co, email, to, _counted_ids = _due(conn, user, contact_id, saving=True)
         rid = _claim(conn, co, email, user)
     try:
         made, sender = gd._make_draft(user, to, subject, body)

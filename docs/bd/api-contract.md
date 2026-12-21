@@ -711,9 +711,11 @@ out on every read from the logged entries. Only the shown mark and the save are 
   never count.
 - The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
   there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
-  last saved No-answer email's try, the company's `cadence_from`, and **release day** (settings
+  last saved No-answer email, the company's `cadence_from`, and **release day** (settings
   `no_answer_tries_from`, set to the day migration 031 runs, so the entries before the feature never
-  count; with no such row nothing counts). A BD account needs 1 try (`needed`).
+  count; with no such row nothing counts). After a saved email, a try counts only when it was logged
+  after the save and is dated from the save on: a try logged before it, whatever time it carries, was
+  answered by it. A BD account needs 1 try (`needed`).
 - `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
   "email" }`) and `contact_id` are the person that try was to: the email goes To them.
 - `owner` (UserRef or `null`) is that person's owner, and `for_me` is true only for them: only the owner
@@ -2811,8 +2813,11 @@ write it themselves.
 Saves the (possibly edited) email in the owner's Gmail drafts: a new email To the person tried, the Gmail
 signature appended, **never sent**. The checks are the preview's, read again inside the save, and the
 company's week is claimed before Gmail is called (one saved No-answer email per company a week): a second
-tab, or a second press, is 409 `"This email is already saved."` and makes no second draft. When Gmail
-fails (409 not connected or ended, 503 not answering) the claim is given back, so a retry can save. The
+tab, or a second press, is 409 `"This email is already saved."` and makes no second draft; an email
+in state `next_week` is 409 `"This company already had its email this week."`. When Gmail fails (409 not
+connected or ended, 503 not answering) the claim is given back, so a retry can save. A claim Gmail never
+answered (the server stopped while waiting) is not a save once it is 10 minutes old with no Gmail draft:
+the email reads `due` again and the next save clears the claim. The
 same 400s for `subject` and `body` as the other saves. Writes a `no_answer_email_drafted` history event
 (no interaction is logged). The row stays open: `row` is the owner's This Week row at the company
 (`task_id`, `status`, `company`), or `null`, so the page can offer "Mark <Company> Done".

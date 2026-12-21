@@ -24,7 +24,7 @@
  * picked.
  *
  *   BDCall.open({contact, task, mode, focusOutcome, startedAt, recommendation, missed, interaction,
- *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded})
+ *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded, noAnswerPopup})
  *       recorded {interaction, kept} (Record a Call, #885): the call is already filed, and its
  *       transcript has said how it went. The sheet opens on the call tiles with that outcome pressed
  *       ("Picked from the recording."): Save (or the same tile, or closing) keeps it, another tile
@@ -44,8 +44,10 @@
  *       onChange({type: "saved" | "confirmed" | "closed", result, noAnswer, iid}).
  *       noAnswer (#990) is the saved entry's company's No-answer email as the server last answered it
  *       (the POST's or PATCH's `no_answer_email`, or null) and iid the saved entry's id: This Week opens
- *       the email once the sheet has closed when it is due, for_me, and its id is iid. While it is due
- *       for this entry, the sheet hides its own "Send a follow-up?" card (one question, not two).
+ *       the email once the sheet has closed when it is due, for_me, and its id is iid.
+ *       noAnswerPopup (This Week alone, which opens that pop-up): while the email is due for this
+ *       entry, the sheet hides its own "Send a follow-up?" card (one question, not two). Elsewhere (the
+ *       contact page opens no pop-up yet) the card stays.
  *   BDCall.close(); BDCall.isOpen();
  *   BDCall.decide(el, {contact, recommendation, missed, interaction, aiEnabled, canSend, onChange,
  *                      size})
@@ -102,8 +104,12 @@
     no_answer: "no answer", meeting: "a meeting", hosted: "a hosted event" };
 
   function isMissed(o) { return o === "voicemail" || o === "no_answer"; }
-  /** The No-answer email (#990) is due for the entry this sheet saved: its own follow-up card hides. */
-  function noAnswerDue(f) { var na = f.noAnswer; return !!(na && na.state === "due" && f.iid != null && na.id === f.iid); }
+  /** The No-answer email (#990) is due for the entry this sheet saved, on a page that opens it as a pop-up
+   *  (noAnswerPopup): the sheet's own follow-up card hides. */
+  function noAnswerDue(f) {
+    var na = f.noAnswer;
+    return !!(f.o.noAnswerPopup && na && na.state === "due" && f.iid != null && na.id === f.iid);
+  }
   function isMessage(o) { return BD.isMessageKind(o); }
   /** Which tiles stand for a saved outcome: "call", "meeting" or "message". */
   function tileSetOf(o) { return o === "meeting" || o === "hosted" ? "meeting" : isMessage(o) ? "message" : "call"; }

@@ -253,6 +253,19 @@ def test_an_archived_account_has_no_email_due(on, released, bd_as_user):
     refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, restore)
 
 
+def test_after_a_restore_only_tries_from_the_restore_day_count(on, released, bd_as_user):
+    """Restored from archive on Wed 11-04 (#1018): Tuesday's miss, before it was archived, no longer counts."""
+    avery = bd_as_user(AVERY)
+    log(avery, occurred_at="2026-11-03T15:00:00-06:00")
+    ok(avery.post("/api/bd/contacts/accounts/10/archive", json={"archived": True}))
+    ok(avery.post("/api/bd/contacts/accounts/10/archive", json={"archived": False}))
+    assert na_state(avery) is None
+    r = row(week(avery), PRAIRIE)
+    assert r["tries"] == {"count": 0, "needed": 1} and r["no_answer_email"] is None
+    iid = log(avery)["interaction"]["id"]
+    assert na_state(avery) == due_email(iid)
+
+
 def test_patch_answers_the_email_too(released, bd_as_user):
     avery = bd_as_user(AVERY)
     iid = log(avery)["interaction"]["id"]
@@ -529,9 +542,99 @@ def test_after_the_save_a_new_try_that_week_waits_for_next_monday(on, released, 
     ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
     again = log(avery)
     assert again["no_answer_email"] == due_email(again["interaction"]["id"], state="next_week")
-    refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, na.ALREADY_SAVED)
+    refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, na.WEEK_USED)
+    assert na.WEEK_USED == "This company already had its email this week."
     bd_today("2026-11-09")
     assert na_state(avery) == due_email(again["interaction"]["id"])
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+
+
+def test_a_try_logged_before_the_save_never_starts_a_new_round_even_when_it_is_dated_later_today(
+        on, released, bd_as_user, bd_client, bd_today):
+    """A try can be dated any time today, so one dated late tonight is still before the save that answered
+    it: it never counts again, this week or next, and the company is never stuck on an email it cannot save."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    late = log(avery, occurred_at="2026-11-04T23:58:00-06:00")["interaction"]["id"]
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    r = row(week(avery), PRAIRIE)
+    assert r["tries"] == {"count": 0, "needed": 1}
+    assert r["no_answer_email"] == due_email(late, tries=0, state="saved", kind="no_answer")
+    bd_today("2026-11-09")
+    assert na_state(avery) is None
+    again = log(avery)["interaction"]["id"]
+    assert na_state(avery) == due_email(again)
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+
+
+def test_a_try_logged_before_the_save_and_dated_after_it_does_not_count_either(on, released, bd_as_user, bd_client):
+    """Two misses logged before the save: the save answered both, whatever times they carry."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    first = log(avery)["interaction"]["id"]
+    log(avery, occurred_at="2026-11-04T23:59:00-06:00")
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    assert row(week(avery), PRAIRIE)["no_answer_email"] == due_email(first, tries=0, state="saved", kind="no_answer")
+
+
+def test_a_try_back_dated_to_before_the_save_does_not_start_a_new_round(on, released, bd_as_user, bd_client):
+    """Yesterday's missed call logged after today's save: the email already said we tried."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    first = log(avery)["interaction"]["id"]
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    log(avery, occurred_at="2026-11-03T15:00:00-06:00")
+    assert na_state(avery) == due_email(first, tries=0, state="saved", kind="no_answer")
+
+
+def stale_claim(bd_db, iid, minutes):
+    """A save that claimed the week `minutes` ago and never heard back from Google (the worker died)."""
+    bd_db.execute("insert into bd.no_answer_emails (company_id, contact_id, owner_id, try_interaction_id, week_start,"
+                  " saved_at, saved_by) values (%s, %s, %s, %s, '2026-11-02', bd_now() - make_interval(mins => %s),"
+                  " %s)", (PRAIRIE, DANA, AVERY, iid, minutes, AVERY))
+
+
+def waiting_claim(bd_db, iid):
+    """Another tab's save, a moment after the try was logged, still waiting on Google."""
+    bd_db.execute("insert into bd.no_answer_emails (company_id, contact_id, owner_id, try_interaction_id, week_start,"
+                  " saved_at, saved_by) select %s, %s, %s, id, '2026-11-02', created_at + interval '1 second', %s"
+                  " from bd.interactions where id = %s", (PRAIRIE, DANA, AVERY, AVERY, iid))
+
+
+def test_a_claim_gmail_never_answered_is_given_back_after_ten_minutes(on, released, bd_as_user, bd_client, bd_db):
+    """The CRM never says "saved" for an email that never reached Gmail: an old claim with no Gmail draft is
+    not a save, and the owner can save the email again."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    iid = log(avery)["interaction"]["id"]
+    stale_claim(bd_db, iid, na.CLAIM_GIVEN_BACK_AFTER_MIN + 1)
+    r = row(week(avery), PRAIRIE)
+    assert r["tries"] == {"count": 1, "needed": 1} and r["no_answer_email"] == due_email(iid)
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    (saved,) = saved_rows(bd_db)
+    assert (saved["try_interaction_id"], saved["gmail_draft_id"]) == (iid, "r-5571")
+
+
+def test_another_tabs_save_still_waiting_on_gmail_is_not_given_back(on, released, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    iid = log(avery)["interaction"]["id"]
+    waiting_claim(bd_db, iid)
+    assert na_state(avery) == due_email(iid, tries=0, state="saved", kind="no_answer")
+    on["google"].seen.clear()
+    refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, na.ALREADY_SAVED)
+    assert on["google"].seen == []
+
+
+def test_a_claim_gmail_never_answered_does_not_use_up_the_week(on, released, bd_as_user, bd_client, bd_db):
+    """A stale claim on an older try that week does not block the save of the email due now."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    old = log(avery)["interaction"]["id"]
+    stale_claim(bd_db, old - 1000, na.CLAIM_GIVEN_BACK_AFTER_MIN + 1)
+    assert na_state(avery) == due_email(old)
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    assert [r["try_interaction_id"] for r in saved_rows(bd_db)] == [old]
 
 
 def na_state(client):

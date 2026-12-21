@@ -11,7 +11,11 @@ reads it again):
   * Save to Gmail drafts ends on "Saved to your Gmail drafts" and leaves the row open (still "1 of 3
     done"); the Saved view's "Mark Prairie Ridge Builders LLC Done" is the row's own Done: pressed, the row
     moves to Done ("Done by Avery Quill") and the pop-up closes;
-  * nobody but the owner gets a pop-up: an admin logging the same miss on Avery's week sees none.
+  * nobody but the owner gets a pop-up: an admin logging the same miss on Avery's week sees none;
+  * the call box's "...waits in Next steps" toast is cleared when the pop-up opens (it covered Save);
+  * Next steps never offers "Send a follow-up?" for the try whose email is due;
+  * Mark <Company> Done is offered only while the row is open;
+  * the contact page, which opens no pop-up yet, keeps the call box's own follow-up card.
 
 The live app has no BD_GMAIL_* settings, so the two No-answer routes and GET /api/bd/gmail are answered
 inside the test's browser (Playwright's page.route): the preview with fixed words, the save writing what
@@ -54,6 +58,7 @@ class NoAnswer:
     def __init__(self, url):
         self.url = url
         self.asked = []                     # [(path, body)]
+        self.row_status = "open"            # the save's `row`, as the server would answer it
 
     def answer(self, route):
         req = route.request
@@ -82,7 +87,7 @@ class NoAnswer:
                 "subject": body["subject"], "gmail_url": GMAIL_URL},
                 "event": {"action": "no_answer_email_drafted", "at": "2026-11-04T10:45:00-06:00",
                           "by": {"id": 1, "name": "Avery Quill"}},
-                "row": {"task_id": DANA, "status": "open", "company": {"id": PRAIRIE, "name": PRAIRIE_NAME}}})
+                "row": {"task_id": DANA, "status": self.row_status, "company": {"id": PRAIRIE, "name": PRAIRIE_NAME}}})
         return route.continue_()
 
     def _try(self):
@@ -110,8 +115,11 @@ def week_as(env):
         opened.append(p)
         p.page.route(re.compile(r"/api/bd/(gmail|no-answer-emails(/preview)?)(\?.*)?$"), na.answer)
         pg = p.open_signed_in("/bd/" + query)
-        pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)
-        pg.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
+        if query.startswith("contact.html"):
+            pg.wait_for_selector("#cd-title", timeout=15000)
+        else:
+            pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)
+            pg.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
         return p, pg, na
     yield _open
     for p in opened:
@@ -207,6 +215,71 @@ def test_save_leaves_the_row_open_and_mark_company_done_moves_it_to_done(week_as
     # The history says so, quietly, with who.
     items = api(pg, "/api/bd/contacts/%d/interactions" % DANA_C)["items"]
     assert any(i.get("type") == "event" and i["event"]["action"] == "no_answer_email_drafted" for i in items), items
+
+
+def shown_toasts(pg):
+    return pg.locator("#bd-toasts .toast:not(.toast-out)")
+
+
+def test_the_call_box_toast_never_covers_the_pop_up(week_as, expect):
+    p, pg, na = week_as(AVERY, DESKTOP)
+    miss_dana(pg, expect)
+    call_sheet(pg).locator('[data-act="close"]').click()
+    s = draft(pg)
+    expect(s.get_by_label("Subject")).to_have_value(WORDS["subject"])
+    expect(shown_toasts(pg)).to_have_count(0)
+    expect(pg.locator("#bd-toasts").get_by_role("button", name="Show the sheet")).to_have_count(0)
+    save = s.get_by_role("button", name="Save to Gmail drafts")
+    box = save.bounding_box()
+    hit = pg.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('#cd-gd-sheet') !== null",
+                      [box["x"] + box["width"] - 4, box["y"] + box["height"] / 2])
+    assert hit, "something covers the end of Save to Gmail drafts"
+
+
+def test_next_steps_never_asks_send_a_follow_up_for_the_try_whose_email_is_due(week_as, expect):
+    p, pg, na = week_as(AVERY, DESKTOP)
+    miss_dana(pg, expect)
+    call_sheet(pg).locator('[data-act="close"]').click()
+    expect(draft(pg).get_by_label("Subject")).to_have_value(WORDS["subject"])
+    pg.keyboard.press("Escape")                         # closed unsaved: the email stays due
+    expect(draft(pg)).to_have_count(0)
+    # Dana's item is the call's suggested step alone (Priya's incoming miss, another account, keeps its card).
+    item = pg.locator('#wk-tray .wk-tray-item[data-contact="%d"]' % DANA_C)
+    expect(item).to_have_count(1)
+    line = item.locator(".wk-tray-line")
+    expect(line).not_to_contain_text("Send a follow-up?")
+    if line.get_attribute("aria-expanded") != "true":
+        line.click()
+    expect(item.locator("#wk-tray-b-%d" % DANA_C)).to_contain_text("Try Dana again")
+    expect(item.locator('[data-act="fu-pick"]')).to_have_count(0)
+    expect(item).not_to_contain_text("Send a follow-up?")
+
+
+def test_mark_done_is_offered_only_while_the_row_is_open(week_as, expect):
+    p, pg, na = week_as(AVERY, DESKTOP)
+    na.row_status = "done"
+    miss_dana(pg, expect)
+    call_sheet(pg).locator('[data-act="close"]').click()
+    s = draft(pg)
+    expect(s.get_by_label("Subject")).to_have_value(WORDS["subject"])
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
+    expect(s.get_by_role("button", name=re.compile(r"^Mark .* Done$"))).to_have_count(0)
+
+
+def test_the_contact_page_keeps_the_call_box_follow_up_card(week_as, expect):
+    """It opens no No-answer pop-up yet, so the card is the only follow-up offered there."""
+    p, pg, na = week_as(AVERY, DESKTOP, "contact.html?id=%d" % DANA_C)
+    pg.locator('#cd-next [data-act="call"]').click()
+    sheet = call_sheet(pg)
+    sheet.locator('[data-outcome="no_answer"]').click()
+    expect(sheet.locator("[data-saved]")).to_contain_text("Saved as No answer.")
+    expect(sheet.locator('[data-act="fu-pick"]').first).to_be_visible()
+    sheet.locator('[data-act="close"]').click()
+    expect(sheet).to_be_hidden()
+    pg.wait_for_timeout(400)
+    expect(draft(pg)).to_have_count(0)
+    assert na.paths("/api/bd/no-answer-emails/preview") == []
 
 
 def test_nobody_but_the_owner_gets_a_pop_up(week_as, expect):

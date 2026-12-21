@@ -792,10 +792,7 @@
       inerted.push(c);
     });
     doc.body.classList.add("bd-locked");
-    var toastBox = doc.getElementById("bd-toasts");
-    if (toastBox && window.matchMedia && window.matchMedia("(max-width: 767px)").matches) {
-      Array.prototype.forEach.call(toastBox.children, function (t) { if (t._bdDismiss) t._bdDismiss("dismissed"); });
-    }
+    if (window.matchMedia && window.matchMedia("(max-width: 767px)").matches) clearToasts();
 
     var state = { scrim: scrim, inerted: inerted, opener: doc.activeElement, opts: o };
     state.onKey = function (e) {
@@ -1280,6 +1277,14 @@
    *  0 = stays until closed), onGone(reason)}. The timer pauses while the pointer is over the toast
    *  or focus is inside it. Returns a function that closes it; its .update(message) changes the
    *  text and starts the timer again. */
+  /** Dismiss every toast on show (BD.clearToasts): a sheet that opens over them on a phone, or a pop-up
+   *  whose buttons they would cover. */
+  function clearToasts() {
+    var box = document.getElementById("bd-toasts");
+    if (!box) return;
+    Array.prototype.slice.call(box.children).forEach(function (t) { if (t._bdDismiss) t._bdDismiss("dismissed"); });
+  }
+
   function toast(message, opts) {
     var o = opts || {};
     var doc = document;
@@ -2432,6 +2437,7 @@
     withRole: withRole,
     closeMenu: closeMenu,
     toast: toast,
+    clearToasts: clearToasts,
     dupWords: dupWords,
     announce: announce,
     callWords: callWords,

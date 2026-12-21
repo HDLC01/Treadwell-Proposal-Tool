@@ -636,6 +636,9 @@
         if (!d) return;
         var rec = d.pending && BD.bizDateOf(d.pending.created_at) >= ws ? d.pending : null;
         var missed = d.missed && BD.bizDateOf(d.missed.occurred_at) >= ws ? d.missed : null;
+        // The No-answer email due for that very try is its follow-up (#990): one question, not two.
+        var na = r.no_answer_email;
+        if (missed && na && na.state === "due" && na.id === missed.interaction_id) missed = null;
         if (!rec && !missed) return;
         var iid = missed ? missed.interaction_id : rec.interaction_id;
         var inter = null;
@@ -1556,7 +1559,7 @@
     if (mode === "call") BD.store.set(CALL_KEY, { contact_id: c.id, task_id: r.id, at: Date.now() }, { session: true });
     window.BDCall.open({
       contact: c, task: t, mode: mode, startedAt: mode === "call" ? BD.bizNowISO() : null,
-      aiEnabled: S.ai, canSend: S.canSend,
+      aiEnabled: S.ai, canSend: S.canSend, noAnswerPopup: true,
       returnFocus: function () { return callFocusTarget(r); },
       onChange: function (ev) { onCallChange(r, c, ev); },
     });
@@ -1590,15 +1593,18 @@
     return shownTarget(['[data-task="' + r.id + '"] [data-act="reopen"]', '[data-task="' + r.id + '"] [data-act="call"]']);
   }
 
+  var callSeq = 0;                                     // the latest after-a-call event, so an older one never opens the email
+
   function onCallChange(r, c, ev) {
     BD.store.del(CALL_KEY, { session: true });
     var res = ev && ev.result;
     if (!res) return;                                 // closed with nothing sent: nothing changed
-    var na = noAnswerFor(ev);
+    var na = noAnswerFor(ev), seq = ++callSeq;
     // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
-      // The No-answer email this entry made due opens once the after-a-call box has closed (#990).
-      if (na && !window.BDCall.isOpen()) { openNoAnswer(r, na); return; }
+      // The No-answer email this entry made due opens once the after-a-call box has closed (#990), as the
+      // sheet's latest answer has it (changed to Answered meanwhile, there is none).
+      if (na && seq === callSeq && !window.BDCall.isOpen()) { openNoAnswer(r, na); return; }
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
       if (window.BDCall.isOpen() || (a && a !== document.body && document.contains(a))) return;
@@ -1617,7 +1623,7 @@
   // logged is the try that made it due, the draft pop-up (BDDraft) opens by itself, already written, once
   // the sheet has closed, and once per email on this page. Saving it leaves the row open; its Saved view
   // offers "Mark <Company> Done", the row's own Done, never pressed for the person.
-  var naOpened = {};
+  var naOpened = {}, naAsking = {};
 
   /** The No-answer email an after-a-call event should open, or null. */
   function noAnswerFor(ev) {
@@ -1627,12 +1633,17 @@
   }
 
   function openNoAnswer(r, na) {
-    if (!window.BDDraft || window.BDDraft.isOpen() || naOpened[na.id]) return;
-    naOpened[na.id] = true;
+    if (!window.BDDraft || window.BDDraft.isOpen() || naOpened[na.id] || naAsking[na.id]) return;
+    naAsking[na.id] = true;
     var to = na.to || {};
     var home = function () { return callFocusTarget(r); };
     BD.gmail.status().then(function (g) {
-      if (window.BDDraft.isOpen() || window.BDCall.isOpen()) return;
+      delete naAsking[na.id];
+      // Something else opened meanwhile: not marked opened, so the next closed call box tries again.
+      if (naOpened[na.id] || window.BDDraft.isOpen() || window.BDCall.isOpen()) return;
+      naOpened[na.id] = true;
+      // The call box's toast ("...waits in Next steps", Show the sheet) would sit over the pop-up's buttons.
+      BD.clearToasts();
       window.BDDraft.open({
         key: "noanswer:" + na.id,
         title: "No-answer email to " + (BD.firstName(to) || "them"),

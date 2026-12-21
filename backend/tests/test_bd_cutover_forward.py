@@ -84,6 +84,8 @@ def test_generated_columns_are_filled_by_the_database(dbs, capsys):
 
 def test_settings_and_events_come_through(dbs, capsys):
     assert forward(dbs) == EXIT_OK
+    # Release day (031) is a migration-written key the old app lacks: the copy wipes it and says so.
+    assert cutover.NO_RELEASE_DAY in capsys.readouterr().out
     with _bd_db.connect(dbs.tool) as conn:
         settings = {r[0]: r[1] for r in conn.execute("select key, value from bd.settings")}
         events = [tuple(r) for r in conn.execute("select id, kind, contact_id, data from bd.events order by id")]
