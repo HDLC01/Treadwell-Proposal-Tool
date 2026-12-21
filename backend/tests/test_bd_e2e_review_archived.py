@@ -92,7 +92,9 @@ def page_as(env):
 
 
 def card_of(pg, email):
-    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+    """The person's card in the first project box they are under (#1092: a person on two proposals has a
+    card under each box; test_bd_e2e_review_projects.py checks both)."""
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email).first
 
 
 def words(loc):
