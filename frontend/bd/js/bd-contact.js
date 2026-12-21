@@ -2004,20 +2004,24 @@
   }
 
   /** Custom cadence (#1107): the same picker as This Week (BD.customCadence, named for the company), then
-   *  the company's row comes off this week with the return week it named. Cancel changes nothing. */
+   *  the company's row comes off this week with the return week it named. Cancel changes nothing. While the
+   *  choice is being saved and the page read again, a second press does nothing (S.snoozing), so it never
+   *  answers "Only an open task can be skipped." for the press that is still on its way. */
   function snooze() {
     var t = S.task;
-    if (!t) return;
+    if (!t || S.snoozing) return;
     var co = companyName();
     BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today }).then(function (pick) {
-      if (!pick) return;
+      if (!pick || S.snoozing) return;
+      S.snoozing = true;
       Api.post(Api.path("tasks", t.id, "snooze"), { return_week: pick.return_week }).then(function (res) {
         return reload().then(function () {
+          S.snoozing = false;
           focusOn('[data-act="snooze-undo"]', "#cd-title");
           var week = (res && res.return_week) || pick.week;
           BD.toast(co + " is off this week's list. " + BD.backWords(week, S.today) + ".", { kind: "ok" });
         });
-      }, fail);
+      }, function (e) { S.snoozing = false; fail(e); }).catch(function () { S.snoozing = false; });
     });
   }
 

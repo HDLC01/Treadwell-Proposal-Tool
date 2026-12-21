@@ -102,7 +102,7 @@ def test_the_task_buttons_on_the_fixture_seed(bd_seeded, bd_as_user, monkeypatch
                         "return_week": "2026-11-09", "done_count": 2, "total": 3}
     r = avery.post("/api/bd/tasks/303/reopen", json={})
     assert r.json() == {"ok": True, "task": {"id": 303, "status": "open", "done_at": None, "snoozed_until": None,
-                                             "done_by_name": None}}
+                                             "done_by_name": None, "custom_cadence": False}}
     # Blair's task is not Avery's.
     r = avery.post("/api/bd/tasks/304/done", json={})
     assert (r.status_code, r.json()["message"]) == (403, "That task is on someone else's list.")
@@ -1041,7 +1041,8 @@ def test_reopen(team, sams_list, bd_as_user, bd_db):
         r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/reopen" % sams_list[key], json={})
         assert r.status_code == 200, r.text
         assert r.json() == {"ok": True, "task": {"id": sams_list[key], "status": "open", "done_at": None,
-                                                 "snoozed_until": None, "done_by_name": None}}
+                                                 "snoozed_until": None, "done_by_name": None,
+                                                 "custom_cadence": False}}
         row = bd_db.execute("select status, done_at, done_by, snoozed_until, snooze_reason from bd.tasks"
                             " where id = %s", (sams_list[key],)).fetchone()
         assert row == {"status": "open", "done_at": None, "done_by": None, "snoozed_until": None,

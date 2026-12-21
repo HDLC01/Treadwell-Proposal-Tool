@@ -301,7 +301,7 @@ def test_undo_on_this_weeks_line_reopens_the_row_and_the_company_leaves(bd_seede
     r = avery.post("/api/bd/tasks/%d/reopen" % x["task_id"], json={})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "task": {"id": 303, "status": "open", "done_at": None, "snoozed_until": None,
-                                             "done_by_name": None}}
+                                             "done_by_name": None, "custom_cadence": False}}
     assert CEDAR not in ids(avery)
     wk = avery.get("/api/bd/week?week_start=2026-11-02").json()["week"]
     assert next(row for row in wk["rows"] if row["company"]["id"] == CEDAR)["status"] == "open"

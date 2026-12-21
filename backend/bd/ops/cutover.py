@@ -346,7 +346,8 @@ TOOL_ONLY_TABLES: tuple = (
         ("gmail_draft_id", TEXT), ("created_at", TS)), identity=False),
     Table("", "return_weeks", (
         ("company_id", BIGINT), ("owner_id", BIGINT), ("week_start", DATE), ("early_from", DATE),
-        ("contact_id", BIGINT), ("set_by", BIGINT), ("set_at", TS)), key=("company_id", "owner_id"), identity=False),
+        ("contact_id", BIGINT), ("set_by", BIGINT), ("set_at", TS), ("old_steps", JSONB), ("prev", JSONB)),
+        key=("company_id", "owner_id"), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

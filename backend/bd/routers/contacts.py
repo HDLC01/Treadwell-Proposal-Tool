@@ -555,10 +555,12 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
         if sets:
             conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [cid])
         # A person saved a next step or promised call (#1107): a company held for its return week on this
-        # person's owner's list is scored again from that step's week (bd/return_weeks.py note_step).
-        steps = [bizdate.parse_date(body[k]) for k in DATE_FIELDS if body.get(k)]
-        if steps:
-            return_weeks.note_step(conn, cid, min(steps))
+        # person's owner's list is scored again from that step's week (bd/return_weeks.py note_step). Each date
+        # on its own: one the person already had when the date was chosen (sent again by a save that does not
+        # change it) lets nothing back.
+        for k in DATE_FIELDS:
+            if body.get(k):
+                return_weeks.note_step(conn, cid, bizdate.parse_date(body[k]))
         contact = serialize.fetch_contact(conn, cid)
     if given and contact:
         # Committed and the connection closed: only now the bell (bd/notify.py, spec #967).

@@ -528,8 +528,7 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         company_id = _company_of(conn, task)
         return_weeks.set_week(conn, company_id, task["owner_id"], week, task["contact_id"], me)
         if weekly.place_return(conn, task["owner_id"], company_id, week, today) is not None:
-            conn.execute("delete from return_weeks where company_id = %s and owner_id = %s",
-                         (company_id, task["owner_id"]))
+            return_weeks.delete(conn, company_id, task["owner_id"])
         row = conn.execute("select id, status, snoozed_until from tasks where id = %s", (task["id"],)).fetchone()
         n = friday_counts(conn, task["owner_id"], task["week_start"])
         return {"ok": True,
@@ -562,9 +561,15 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         carried = weekly.carry_forward(conn, task["owner_id"], task["week_start"], _ids(tasks)) if built else []
         if built and not carried:
             raise errors.conflict(CANNOT_CARRY)
-        # Undo of a Custom cadence (#1107) clears the company's return week on this list too.
+        # Undo of a Custom cadence (#1107): the company's return week on this list is cleared, or the one the
+        # choice replaced is put back as it was (return_weeks.undo); one whose Friday batch is already built
+        # gets its row at once, as a new choice would.
         if any(t["custom_cadence"] for t in tasks):
-            return_weeks.clear(conn, _company_of(conn, task), task["owner_id"], me, task["contact_id"])
+            company_id = _company_of(conn, task)
+            back = return_weeks.undo(conn, company_id, task["owner_id"], task["week_start"], me, task["contact_id"])
+            if back is not None and weekly.place_return(conn, task["owner_id"], company_id, back,
+                                                        bizdate.today_central()) is not None:
+                return_weeks.delete(conn, company_id, task["owner_id"])
         if carried:
             conn.execute(
                 "update tasks set status = 'snoozed', snoozed_until = %s, done_at = null, done_by = null,"
@@ -576,8 +581,9 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
                 " snooze_reason = null, custom_cadence = false, closed_by_archive = false where id = any(%s)",
                 (_ids(tasks),))
         row = conn.execute("select id, status from tasks where id = %s", (task["id"],)).fetchone()
+        # custom_cadence false: the page drops "Back the week of" from the row at once (bd-week.js applyRow).
         return {"ok": True, "task": {"id": row["id"], "status": row["status"], "done_at": None,
-                                     "snoozed_until": None, "done_by_name": None}}
+                                     "snoozed_until": None, "done_by_name": None, "custom_cadence": False}}
 
 
 def _row_person(body, on_row: list, task) -> int:

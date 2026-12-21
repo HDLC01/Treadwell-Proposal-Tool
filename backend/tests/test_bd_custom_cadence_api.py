@@ -23,6 +23,7 @@ from __future__ import annotations
 import pytest
 
 from bd import calls_due, weekly
+from test_bd_call_summary import FakeClaude, GOOD, MARISA, calls, clock, seen, tick  # noqa: F401
 
 AVERY, BLAIR, CASEY, DEVON, EMERY = 1, 2, 3, 4, 5
 PRAIRIE, COTTONWOOD, CEDAR, BLUESTEM, KAW = 10, 12, 14, 16, 17
@@ -79,6 +80,14 @@ def _batch_rows(db, owner, week_start):
         out.append((r["company_id"], r["kind"], r["return_row"], r["carried_from_task_id"] is not None,
                     (r["reasons"] or [None])[0]))
     return out
+
+
+def _company_tasks(db, owner, week_start, company_id):
+    """[(return_row, carried?)] of EVERY task of the company on the owner's live lists that week."""
+    return [(r["return_row"], r["carried_from_task_id"] is not None) for r in db.execute(
+        "select t.* from bd.tasks t join bd.task_batches b on b.id = t.batch_id join bd.contacts c"
+        " on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s and b.replaced_at is null"
+        " and c.company_id = %s order by t.id", (owner, week_start, company_id)).fetchall()]
 
 
 def _call(db, contact_id, day, outcome="answered"):
@@ -223,6 +232,37 @@ def test_undo_opens_the_row_and_clears_the_return_week(bd_seeded, bd_as_user, bd
     assert _row(_week(avery, "2026-11-02"), PRAIRIE)["taken_off"] is None
 
 
+def test_undo_answers_custom_cadence_false_so_the_page_drops_back_the_week_of(bd_seeded, bd_as_user):
+    avery = bd_as_user(AVERY)
+    _cadence(avery, 302, "1_month")
+    task = avery.post("/api/bd/tasks/302/reopen", json={}).json()["task"]
+    assert task["custom_cadence"] is False
+
+
+def test_undo_puts_back_the_return_week_the_choice_replaced(bd_seeded, bd_as_user, bd_db):
+    """Prairie Ridge was already due back the week of Feb 1, let back early from the week of Nov 2 by a step
+    Avery set. Custom cadence, 1 week, replaced that date; Undo puts that date back as it was, with its early
+    week and the steps it knew, rather than leaving no return week at all."""
+    bd_db.execute("insert into bd.return_weeks (company_id, owner_id, week_start, early_from, contact_id, old_steps)"
+                  " values (%s, %s, '2027-02-01', '2026-11-02', 21, '{\"21\": [\"2026-10-01\", null]}')",
+                  (PRAIRIE, AVERY))
+    avery = bd_as_user(AVERY)
+    assert _cadence(avery, 302, "1_week").status_code == 200
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2026-11-09", None)]
+    r = avery.post("/api/bd/tasks/302/reopen", json={})
+    assert r.status_code == 200, r.text
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-02")]
+    kept = bd_db.execute("select old_steps, prev from bd.return_weeks").fetchone()
+    assert (kept["old_steps"], kept["prev"]) == ({"21": ["2026-10-01", None]}, None)
+    assert [e[0] for e in _events(bd_db)] == ["return_week_changed", "return_week_changed"]
+    assert "Feb 1" in _events(bd_db)[-1][3]
+    # A plain choice with nothing before it: Undo clears it, as before.
+    bd_db.execute("delete from bd.return_weeks")
+    _cadence(avery, 302, "2_weeks")
+    avery.post("/api/bd/tasks/302/reopen", json={})
+    assert _return_weeks(bd_db) == []
+
+
 def test_undo_after_the_friday_batch_carries_the_row_and_clears_the_return_week(bd_seeded, bd_as_user, bd_db,
                                                                                 bd_today):
     """Dana was called on Thursday, so a fresh pick would rest her; Custom cadence took her row off before the
@@ -354,6 +394,9 @@ def test_a_company_already_on_the_return_weeks_list_gets_no_second_row(bd_seeded
     weekly.build_batch(bd_db, AVERY, "2026-11-06")
     rows = _batch_rows(bd_db, AVERY, "2026-11-09")
     assert [r[0] for r in rows].count(KAW) == 1 and rows[0][3] and not any(r[2] for r in rows)
+    # Every Kaw Valley task of the batch, not only the first per company: all carried, none a return row.
+    kaw = _company_tasks(bd_db, AVERY, "2026-11-09", KAW)
+    assert kaw and all(carried and not ret for ret, carried in kaw), kaw
     assert _return_weeks(bd_db) == []
 
 
@@ -380,6 +423,24 @@ def test_archiving_a_company_clears_its_return_week(bd_seeded, bd_as_user, bd_db
     _cadence(bd_as_user(AVERY), 302, "1_month")
     r = bd_as_user(AVERY).post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={})
     assert r.status_code == 200, r.text
+    assert _return_weeks(bd_db) == []
+
+
+def test_archive_then_restore_never_promises_a_return_week_that_is_gone(bd_seeded, bd_as_user, bd_db):
+    """The archive deleted the return week, so the row may not keep saying "Back the week of": the archive
+    takes it as its own (it reads "Archived"), and Restore opens it again like every row the archive took off."""
+    avery = bd_as_user(AVERY)
+    _cadence(avery, 302, "1_month")
+    assert avery.post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={}).status_code == 200
+    assert _tasks(bd_db, 302)[0][3] is False
+    row = _row(_week(avery, "2026-11-02"), PRAIRIE)
+    assert (row["taken_off"], row["return_week"]) == ("archived", None)
+    task = avery.get("/api/bd/contacts/21").json()["open_task"] or {}
+    assert not task.get("custom_cadence"), "the contact page does not say Back the week of either"
+    r = avery.post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={"archived": False})
+    assert r.status_code == 200, r.text
+    row = _row(_week(avery, "2026-11-02"), PRAIRIE)
+    assert (row["status"], row["taken_off"], row["return_week"]) == ("open", None, None)
     assert _return_weeks(bd_db) == []
 
 
@@ -413,6 +474,22 @@ def test_a_return_week_already_built_puts_the_row_on_that_list_at_once(bd_seeded
     assert _tasks(bd_db, task) == [(task, "snoozed", "2026-11-16", True)]
 
 
+def test_a_built_return_week_with_nobody_left_drops_it_with_a_history_line(bd_seeded, bd_as_user, bd_db):
+    """The week of Nov 16 is built. Fresh Co's row is on Avery's list but its one person went to Blair since:
+    the return week cannot have its row, so it goes with a history line, as the Friday batch does it."""
+    weekly.build_batch(bd_db, AVERY, "2026-11-04", week_start="2026-11-16")
+    fresh, (person,) = _company(bd_db, "Fresh Co", AVERY)
+    task = _open_row_this_week(bd_db, person)
+    bd_db.execute("update bd.contacts set owner_id = %s where id = %s", (BLAIR, person))
+    r = _cadence(bd_as_user(AVERY), task, "2_weeks")
+    assert r.status_code == 200, r.text
+    assert fresh not in [row[0] for row in _batch_rows(bd_db, AVERY, "2026-11-16")]
+    assert _return_weeks(bd_db) == []
+    dropped = [e for e in _events(bd_db) if e[0] == "return_week_dropped"]
+    assert [(e[1], e[2]) for e in dropped] == [(None, person)]
+    assert "nobody there is on the list now" in dropped[0][3]
+
+
 # ── the hold before the return week (provisional default) ─────────────────────────────────────
 def test_held_until_the_return_week_and_a_persons_next_step_lets_it_back_early(bd_seeded, bd_as_user, bd_db,
                                                                                 bd_today):
@@ -443,17 +520,56 @@ def test_a_confirmed_suggestion_lets_it_back_early_and_a_waiting_one_does_not(bd
     assert r.status_code == 200, r.text
     assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-12-07")]
     # An earlier one moves it earlier; a later one never moves it later.
-    avery.patch("/api/bd/contacts/21", json={"promised_date": "2026-11-25"})
-    avery.patch("/api/bd/contacts/21", json={"next_step_date": "2027-01-06"})
+    assert avery.patch("/api/bd/contacts/21", json={"promised_date": "2026-11-25"}).status_code == 200
+    assert avery.patch("/api/bd/contacts/21", json={"next_step_date": "2027-01-06"}).status_code == 200
     assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-23")]
 
 
 def test_a_step_dated_in_or_after_the_return_week_changes_nothing(bd_seeded, bd_as_user, bd_db):
     avery = bd_as_user(AVERY)
     _cadence(avery, 302, "2_weeks")
-    avery.patch("/api/bd/contacts/21", json={"next_step_date": "2026-11-18"})
-    avery.patch("/api/bd/contacts/21", json={"next_step_date": "2026-12-02"})
+    # Each save must succeed: a save that failed would leave the return week alone too.
+    for day in ("2026-11-18", "2026-11-16", "2026-12-02"):
+        r = avery.patch("/api/bd/contacts/21", json={"next_step_date": day})
+        assert r.status_code == 200, r.text
+        assert r.json()["contact"]["next_step_date"] == day
     assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2026-11-16", None)]
+
+
+def test_an_old_step_sent_again_never_lets_it_back_early(bd_seeded, bd_as_user, bd_db):
+    """Dana's next step (Fri Nov 6) and promise (Thu Nov 5) were there before the date was chosen. The pages
+    send them again on saves that do not change them: the step's wording edited, the Undo of "Clear next
+    step", the call sheet putting back the kept step. None of those is a step a person set after the date."""
+    avery = bd_as_user(AVERY)
+    _cadence(avery, 302, "3_months")
+    saves = [
+        {"next_step": "Send the epoxy sample board today", "next_step_date": "2026-11-06",
+         "promised_date": "2026-11-05"},                                        # the wording only
+        {"next_step": None, "next_step_date": None, "promised_date": None},     # Clear next step
+        {"next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06",
+         "promised_date": "2026-11-05"},                                        # and its Undo
+    ]
+    for body in saves:
+        r = avery.patch("/api/bd/contacts/21", json=body)
+        assert r.status_code == 200, r.text
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)]
+    # A new date is a step set after the date: it lets the company back from its week.
+    assert avery.patch("/api/bd/contacts/21", json={"next_step_date": "2026-11-11"}).status_code == 200
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-09")]
+
+
+def test_accepting_a_recorded_calls_step_lets_it_back_early(calls, bd_db, bd_as_user):
+    """Accept (#1096) is a person taking Claude's held step after the date was chosen: like the tray's confirm,
+    a step dated before the return week lets the company back from its week. The held step alone does not."""
+    bd_db.execute("insert into bd.return_weeks (company_id, owner_id, week_start, contact_id) values"
+                  " (%s, %s, '2027-02-01', %s)", (COTTONWOOD, AVERY, MARISA))
+    iid = calls(MARISA)
+    tick(FakeClaude(GOOD))
+    assert _return_weeks(bd_db) == [(COTTONWOOD, AVERY, "2027-02-01", None)], "a held step is nobody's yet"
+    r = bd_as_user(AVERY).post("/api/bd/interactions/%d/accept" % iid, json=seen(iid))
+    assert r.status_code == 200, r.text
+    assert r.json()["step"] == "confirmed"
+    assert _return_weeks(bd_db) == [(COTTONWOOD, AVERY, "2027-02-01", "2026-11-16")]
 
 
 def test_give_me_another_skips_a_held_company(bd_seeded, bd_as_user, bd_db):
@@ -481,3 +597,16 @@ def test_another_salespersons_list_is_untouched(bd_seeded, bd_as_user, bd_db, bd
     assert BLUESTEM not in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-09")]
     assert BLUESTEM in [r[0] for r in _batch_rows(bd_db, BLAIR, "2026-11-09")]
     assert _return_weeks(bd_db) == [(BLUESTEM, AVERY, "2026-11-30", None)]
+    # The return week itself: Blair's build of that week neither uses it up nor gets a guaranteed row there;
+    # Avery's build does.
+    bd_today("2026-11-27")
+    # Nothing of Blair's carries there, so Bluestem is not on Blair's list already when the build reaches the
+    # return weeks (that alone would hide a build that read Avery's).
+    bd_db.execute("update bd.tasks t set status = 'done', done_at = now(), snoozed_until = null"
+                  " from bd.task_batches b where b.id = t.batch_id and b.owner_id = %s", (BLAIR,))
+    weekly.build_batch(bd_db, BLAIR, "2026-11-27", week_start="2026-11-30")
+    assert not any(ret for ret, _c in _company_tasks(bd_db, BLAIR, "2026-11-30", BLUESTEM))
+    assert _return_weeks(bd_db) == [(BLUESTEM, AVERY, "2026-11-30", None)]
+    weekly.build_batch(bd_db, AVERY, "2026-11-27", week_start="2026-11-30")
+    assert any(ret for ret, _c in _company_tasks(bd_db, AVERY, "2026-11-30", BLUESTEM))
+    assert _return_weeks(bd_db) == []

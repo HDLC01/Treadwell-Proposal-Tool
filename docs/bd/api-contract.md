@@ -1284,7 +1284,7 @@ between the Friday build and Monday, and the 409s `"This row moved to next week.
 
 - done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
 - snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until", "custom_cadence": true }, "return_week", "done_count", "total" }`
-- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`;
+- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null, "custom_cadence": false } }`;
   `status` is `"carried"` when the reopen carried the row to next week's batch (#1012).
 
 **Custom cadence (`snooze`, #1107; GLOSSARY.md "Custom cadence", "Return week").** Body
@@ -1298,15 +1298,21 @@ today is 400 `"Pick a day within a year from today."` (a guard against a typo). 
 ignored. The body is checked after the list and before the archive and the state, as before. It takes the
 whole row off: every open task becomes `snoozed` until the return week's Monday with `custom_cadence` true
 and no `snooze_reason`, and the company's **return week** on the row owner's list is set (one per company
-and list owner, `bd.return_weeks`; set again it changes, with no early week). It is not Done: `done_count`,
+and list owner, `bd.return_weeks`; set again it changes, with no early week, and keeps the one it replaced
+for Undo). It is not Done: `done_count`,
 `total` and the pace read as after any take-off. It logs a history line on the task's person
 (`return_week_set`, or `return_week_changed` when one was set; detail "Custom cadence: back on This Week the
 week of <day>"). When the return week's Friday batch is already built, the company's row goes on it at
 once (after what is there; a return row, below) unless the company is on that week's lists already in
-any state, and the return week is cleared. Undo (`reopen`) of a Custom cadence row clears the company's
-return week on that list (`return_week_cleared`) and otherwise works exactly as before, including the
-carry after the Friday batch and the `"This row can't move to next week..."` 409. Archiving the company
-clears its return weeks.
+any state, and the return week is cleared; when nobody there is on the owner's list now, it is dropped with
+a history line (`return_week_dropped`, by nobody), as the Friday batch does. Undo (`reopen`) of a Custom
+cadence row puts back the return week that choice replaced, as it was (its early week too; a history line
+`return_week_changed`, and its row at once when that week's Friday batch is already built), or clears the
+company's return week on that list when it replaced none (`return_week_cleared`), and otherwise works
+exactly as before, including the carry after the Friday batch and the `"This row can't move to next
+week..."` 409. Archiving the company clears its return weeks, and a task Custom cadence took off on this
+week's list or a later one becomes the archive's (`closed_by_archive` true, `custom_cadence` false: the row
+reads "Archived", and Restore opens it with the rest).
 
 **The return week's Friday batch** (`backend/bd/weekly.py` RETURN WEEKS): after the carry-over and before
 it picks, the build adds one row for each company on the owner's list whose return week is the week being
@@ -1322,9 +1328,12 @@ week is then deleted; a company archived or merged away, or with nobody left on 
 row and a history line (`return_week_dropped`, by nobody). **Until the return week** (the provisional
 default of spec #1106's open question) the Friday batch and Give me another leave the company out of that
 owner's picks, whatever its score or an older next step; a next step or promised call a person saves after
-the date (the contact edit `PATCH /api/bd/contacts/{id}`, or a confirmed suggestion, which the call sheet
-and the tray both send) dated in an earlier week lets the company be scored normally from that step's
-week, and the return week still holds. A suggestion still waiting does not. Another salesperson's list is
+the date (the contact edit `PATCH /api/bd/contacts/{id}`, a confirmed suggestion, which the call sheet
+and the tray both send, or a Recorded call's held step taken on Accept, `POST /api/bd/interactions/{id}/accept`)
+dated in an earlier week lets the company be scored normally from that step's week, and the return week
+still holds. A suggestion still waiting does not, nor does a date that person already had when the date was
+chosen (`return_weeks.old_steps`): the pages send old dates again on saves that do not change them (a step's
+wording edited, the Undo of "Clear next step", the call sheet putting back the kept step). Another salesperson's list is
 never touched.
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
@@ -1362,7 +1371,7 @@ a Find email found detail a person used ("Email found on the web" / "Phone found
 primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
 included). The Custom cadence lines (#1107) are `return_week_set` / `return_week_changed` (`detail`
 "Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo:
-"Return week of <day> cleared") and `return_week_dropped` (`by` null: the Friday batch could not give the
+"Return week of <day> cleared"; Undo that puts back the replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
 company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:

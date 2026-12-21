@@ -200,7 +200,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
-from . import appsettings, bizdate, company_facts, errors, paging, priority, serialize
+from . import appsettings, bizdate, company_facts, errors, paging, priority, return_weeks, serialize
 
 RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 # The run builds NEXT week's list and its carry-over moves this week's open rows to it, so it may only
@@ -973,16 +973,7 @@ def _return_people(conn: Any, owner_id: Any, company_ids: Any) -> tuple:
     return by_company, company_facts.load(conn, ids), load_leads(conn, ids)
 
 
-def _drop_return(conn: Any, rw: dict, why: str) -> None:
-    """A return week that cannot have its row (#1107): deleted, with a history line on the person it was
-    chosen on (system: nobody pressed anything)."""
-    from .events import log_event
-
-    conn.execute("delete from return_weeks where company_id = %s and owner_id = %s", (rw["company_id"], rw["owner_id"]))
-    log_event(conn, "return_week_dropped", None, rw.get("contact_id"),
-              {"company_id": rw["company_id"], "owner_id": rw["owner_id"], "week_start": rw["week_start"],
-               "why": why},
-              detail="Return week of %s dropped: %s" % (bizdate.day_words(rw["week_start"]), why))
+NOBODY_LEFT = "nobody there is on the list now"
 
 
 def _returns_due(conn: Any, owner_id: Any, day: Any, ws: Any, taken: set) -> list:
@@ -1001,15 +992,15 @@ def _returns_due(conn: Any, owner_id: Any, day: Any, ws: Any, taken: set) -> lis
     for rw in due:
         co = rw["company_id"]
         if rw["archived_at"] is not None or rw["merged_into"] is not None:
-            _drop_return(conn, rw, "the company is archived" if rw["archived_at"] is not None
-                         else "the company was merged into another")
+            return_weeks.drop(conn, rw, "the company is archived" if rw["archived_at"] is not None
+                              else "the company was merged into another")
             continue
-        conn.execute("delete from return_weeks where company_id = %s and owner_id = %s", (co, owner_id))
+        return_weeks.delete(conn, co, owner_id)
         if co in on_list:
             continue
         pick = return_pick(people.get(co), facts.get(co), day, ws, owner_id, leads)
         if pick is None:
-            _drop_return(conn, rw, "nobody there is on the list now")
+            return_weeks.drop(conn, rw, NOBODY_LEFT)
             continue
         on_list.add(co)
         out.append(pick)
@@ -1020,7 +1011,9 @@ def place_return(conn: Any, owner: Any, company_id: Any, week_start: Any, today:
     """A return week whose Friday batch is already built (#1107, between the build and Monday): the company's
     guaranteed row goes on that batch at once, after what is there. None when the week has no live Friday
     batch (the build will place it); [] when the company is on that week's lists already in any state, or
-    nobody there is on the owner's list; else the new task ids. Call under the owner's list lock."""
+    nobody there is on the owner's list (then its return week is dropped with a history line, as the build
+    does); else the new task ids. Every answer but None has used the return week up: the caller deletes it.
+    Call under the owner's list lock."""
     owner_id = _owner_id(owner)
     ws = bizdate.parse_date(week_start)
     batch = live_friday(conn, owner_id, ws)
@@ -1033,6 +1026,9 @@ def place_return(conn: Any, owner: Any, company_id: Any, week_start: Any, today:
         people, facts, leads = _return_people(conn, owner_id, [company_id])
         pick = return_pick(people.get(company_id), facts.get(company_id), day, ws, owner_id, leads)
         if pick is None:
+            rw = return_weeks.current(conn, company_id, owner_id)
+            if rw is not None:
+                return_weeks.drop(conn, rw, NOBODY_LEFT)
             return []
         return _insert_tasks(conn, batch, members([pick]), return_row=True)
 

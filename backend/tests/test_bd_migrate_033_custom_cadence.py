@@ -81,8 +81,9 @@ def test_one_return_week_per_company_and_owner(fresh_db):
     with _bd_db.connect(fresh_db) as conn:
         avery, co, dana, _task = _people(conn)
         _return_week(conn, co, avery, contact_id=dana, set_by=avery)
-        set_at = conn.execute("select set_at from bd.return_weeks").fetchone()[0]
+        set_at, old_steps, prev = conn.execute("select set_at, old_steps, prev from bd.return_weeks").fetchone()
         assert set_at is not None, "set_at defaults to now"
+        assert (old_steps, prev) == ({}, None), "no old steps and nothing replaced unless the route says so"
         with pytest.raises(psycopg.errors.UniqueViolation):
             _return_week(conn, co, avery, week_start="2026-11-23")
     with _bd_db.connect(fresh_db) as conn:

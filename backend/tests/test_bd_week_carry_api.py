@@ -82,7 +82,7 @@ def test_done_on_the_weekend_counts_for_last_week_and_takes_the_copy_off(built, 
     r = bd_as_user(AVERY).post("/api/bd/tasks/302/reopen", json={})
     assert r.status_code == 200, r.text
     assert r.json()["task"] == {"id": 302, "status": "carried", "done_at": None, "snoozed_until": None,
-                                "done_by_name": None}
+                                "done_by_name": None, "custom_cadence": False}
     assert bd_db.execute("select done_by, done_at from bd.tasks where id = 302").fetchone() == {
         "done_by": None, "done_at": None}
     after = _next(bd_db, built)

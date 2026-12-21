@@ -259,8 +259,9 @@
 .bd-app .btn-tertiary:hover, .bd-app .btn-ghost:hover { background: var(--bd-recessed); border-color: transparent; color: var(--bd-link-hover); }
 .bd-app .btn-danger { background: var(--bd-card); border-color: var(--bd-danger-edge); color: var(--bd-danger); }
 .bd-app .btn-danger:hover { background: var(--bd-danger-bg); border-color: var(--bd-danger); color: var(--bd-danger); }
-/* Done and Not this week (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?"):
-   green for Done, bronze for Not this week. Tinted, not filled, so Call stays the page's one filled button. */
+/* Done and Custom cadence (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?";
+   Custom cadence took Not this week's place and colour, #1107): green for Done, bronze for Custom cadence.
+   Tinted, not filled, so Call stays the page's one filled button. */
 .bd-app .btn-ok { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); color: var(--bd-ok); }
 .bd-app .btn-ok:hover { background: var(--bd-ok-bg); border-color: var(--bd-ok); color: var(--bd-ok); }
 .bd-app .btn-ok:active { background: var(--bd-ok); border-color: var(--bd-ok); color: var(--bd-white); }
@@ -1107,7 +1108,7 @@
 .bd-app .wk-nowrap { white-space: nowrap; }
 .bd-app .wk-pill .pill { margin: 4px 0 2px; height: 24px; font-size: 12px; }
 .bd-app .wk-pill .pill + .pill { margin-left: 4px; }
-/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Not this week, Done and More,
+/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Custom cadence, Done and More,
    never a Call (each person inside the row has their own). Under a 720px list (every phone) they are
    icons named for the company (aria-label): a column of them beside the company under 520, a row from
    520; from 720 up, a row with their words. From 720 their column is at least 286px, their width in the

@@ -7125,6 +7125,11 @@ set local search_path = bd, pg_catalog;
 --     week: a next step or promised call a PERSON saved after the date was chosen, dated in an earlier week
 --     (bd/return_weeks.py). contact_id is the person whose row or page it was chosen on (the history line
 --     goes on their timeline; deleting them keeps the date). set_by / set_at: who chose it and when.
+--     old_steps: the next step and promise dates the company's people on that list had when the date was
+--     chosen, {"<contact id>": ["YYYY-MM-DD" or null, ...]}. A save that sends one of those again (a step's
+--     wording edited, the Undo of "Clear next step") is not a step set after the date and lets nothing back.
+--     prev: the return week this choice replaced, {"week_start", "early_from", "old_steps"}, else null, so
+--     Undo puts it back as it was.
 --     The Friday batch of the return week deletes the row once that week's list has the company's row (or
 --     cannot have it: then a history line says it was dropped). Deleting the company deletes its rows.
 --   * tasks.custom_cadence: the task was taken off with Custom cadence (status snoozed, snoozed_until its
@@ -7145,6 +7150,8 @@ create table return_weeks (
   contact_id  bigint references contacts (id) on delete set null,
   set_by      bigint references users (id),
   set_at      timestamptz not null default bd_now(),
+  old_steps   jsonb not null default '{}'::jsonb,
+  prev        jsonb,
   primary key (company_id, owner_id),
   constraint return_weeks_week_start_check check (extract(isodow from week_start) = 1),
   constraint return_weeks_early_from_check check (

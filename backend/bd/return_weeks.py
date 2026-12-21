@@ -3,7 +3,9 @@
     parse(value, row_week, today) -> date                       the Monday a Custom cadence choice means (400)
     current(conn, company_id, owner_id) -> row | None           the return week of a company on one list
     set_week(conn, company_id, owner_id, week, contact_id, actor) -> "set" | "changed"
-    clear(conn, company_id, owner_id, actor, contact_id) -> bool
+    undo(conn, company_id, owner_id, row_week, actor, contact_id) -> date | None   Undo of a Custom cadence
+    delete(conn, company_id, owner_id=None) -> None             no history line (the caller has one)
+    drop(conn, rw, why) -> None                                 cannot have its row: deleted, with a history line
     note_step(conn, contact_id, day) -> None                    a person saved a next step / promised call
 
 Custom cadence on a This Week row takes the company's row off this week's list and names the week it comes
@@ -12,7 +14,9 @@ salesperson's week at one company, so the date belongs to the company on that sa
 it was pressed on only carries its history lines. bd/weekly.py's Friday batch puts the company on that week's
 list for sure and then deletes the return week (RETURN WEEKS there); until then the company is held off the
 picks for that owner, unless a person saves a next step or promised call dated in an earlier week (note_step:
-early_from). Nothing here emails or sends anything.
+early_from). A date the company's people on that list already had when the return week was chosen (old_steps)
+is not a step set after it: the pages send old dates again on saves that do not change them. Nothing here
+emails or sends anything.
 
 THE CHOICES (parse), Central dates, weeks Monday to Sunday like the rest of This Week:
     "1_week" / "2_weeks"      the Mondays one and two weeks after the row's week
@@ -21,13 +25,17 @@ THE CHOICES (parse), Central dates, weeks Monday to Sunday like the rest of This
                               week, and no more than a year after today (MAX_AHEAD_MONTHS: a guard against a
                               typo, not something Hanz decided)
 
+UNDO (undo): a choice that replaced another return week (prev) puts that one back as it was, its early week
+and old steps too; else the return week is cleared.
+
 HISTORY LINES (events, on the timeline of the person it was chosen on): return_week_set, return_week_changed
-(set again while one was set), return_week_cleared (Undo, which clears it), return_week_dropped (the Friday
-batch could not give it a row: bd/weekly.py _drop_return).
+(set again while one was set, or put back by Undo), return_week_cleared (Undo of a choice that replaced
+nothing), return_week_dropped (it could not have its row: drop, from bd/weekly.py).
 """
 from __future__ import annotations
 
 import datetime as _dt
+import json
 from typing import Any
 
 from . import bizdate, errors
@@ -80,16 +88,30 @@ def _words(week: Any) -> str:
     return "Custom cadence: back on This Week the week of %s" % bizdate.day_words(week)
 
 
+def _old_steps(conn: Any, company_id: Any, owner_id: Any) -> Any:
+    """{"<contact id>": [next step date, promised date]} of the company's people on the owner's list now."""
+    return conn.execute(
+        "select coalesce(jsonb_object_agg(id::text, jsonb_build_array(next_step_date, promised_date)),"
+        " '{}'::jsonb) as s from contacts where company_id = %s and owner_id = %s",
+        (company_id, owner_id)).fetchone()["s"]
+
+
 def set_week(conn: Any, company_id: Any, owner_id: Any, week: Any, contact_id: Any, actor: Any) -> str:
     """Set (or change) the return week of a company on one owner's list to the Monday `week`, chosen on
-    `contact_id` by `actor`. A new choice starts with no early week. Returns "set" or "changed"."""
+    `contact_id` by `actor`. A new choice starts with no early week and remembers the step dates its people
+    have now (old_steps) and the return week it replaced (prev, for Undo). Returns "set" or "changed"."""
     had = current(conn, company_id, owner_id)
+    prev = None if had is None else json.dumps({
+        "week_start": bizdate.iso_date(had["week_start"]), "early_from": bizdate.iso_date(had["early_from"]),
+        "old_steps": had["old_steps"] or {}})
     conn.execute(
-        "insert into return_weeks (company_id, owner_id, week_start, early_from, contact_id, set_by, set_at)"
-        " values (%s, %s, %s, null, %s, %s, bd_now()) on conflict (company_id, owner_id) do update set"
+        "insert into return_weeks (company_id, owner_id, week_start, early_from, contact_id, set_by, set_at,"
+        " old_steps, prev) values (%s, %s, %s, null, %s, %s, bd_now(), %s::jsonb, %s::jsonb)"
+        " on conflict (company_id, owner_id) do update set"
         " week_start = excluded.week_start, early_from = null, contact_id = excluded.contact_id,"
-        " set_by = excluded.set_by, set_at = excluded.set_at",
-        (company_id, owner_id, week, contact_id, actor["id"] if isinstance(actor, dict) else actor))
+        " set_by = excluded.set_by, set_at = excluded.set_at, old_steps = excluded.old_steps, prev = excluded.prev",
+        (company_id, owner_id, week, contact_id, actor["id"] if isinstance(actor, dict) else actor,
+         json.dumps(_old_steps(conn, company_id, owner_id)), prev))
     kind = "return_week_changed" if had else "return_week_set"
     data = {"company_id": company_id, "owner_id": owner_id, "week_start": bizdate.iso_date(week)}
     if had:
@@ -98,29 +120,64 @@ def set_week(conn: Any, company_id: Any, owner_id: Any, week: Any, contact_id: A
     return "changed" if had else "set"
 
 
-def clear(conn: Any, company_id: Any, owner_id: Any, actor: Any, contact_id: Any) -> bool:
-    """Delete the return week of a company on one owner's list, with a history line on `contact_id`.
-    Returns whether there was one."""
-    row = conn.execute("delete from return_weeks where company_id = %s and owner_id = %s returning week_start",
-                       (company_id, owner_id)).fetchone()
+def undo(conn: Any, company_id: Any, owner_id: Any, row_week: Any, actor: Any, contact_id: Any) -> Any:
+    """Undo of a Custom cadence on a row of the week starting `row_week` (UNDO above), with a history line on
+    `contact_id`. Returns the Monday of the return week put back, else None (cleared, or there was none)."""
+    row = current(conn, company_id, owner_id)
     if row is None:
-        return False
-    log_event(conn, "return_week_cleared", actor, contact_id,
-              {"company_id": company_id, "owner_id": owner_id, "week_start": bizdate.iso_date(row["week_start"])},
-              detail="Return week of %s cleared" % bizdate.day_words(row["week_start"]))
-    return True
+        return None
+    prev = row["prev"] if isinstance(row["prev"], dict) else None
+    back = bizdate.parse_date(prev["week_start"]) if prev and prev.get("week_start") else None
+    data = {"company_id": company_id, "owner_id": owner_id, "week_start": bizdate.iso_date(row["week_start"])}
+    if back is None or back <= bizdate.parse_date(row_week):
+        delete(conn, company_id, owner_id)
+        log_event(conn, "return_week_cleared", actor, contact_id, data,
+                  detail="Return week of %s cleared" % bizdate.day_words(row["week_start"]))
+        return None
+    early = bizdate.parse_date(prev["early_from"]) if prev.get("early_from") else None
+    conn.execute("update return_weeks set week_start = %s, early_from = %s, old_steps = %s::jsonb, prev = null"
+                 " where company_id = %s and owner_id = %s",
+                 (back, early if early is not None and early < back else None, json.dumps(prev.get("old_steps") or {}),
+                  company_id, owner_id))
+    data.update({"from": data["week_start"], "week_start": bizdate.iso_date(back), "undo": True})
+    log_event(conn, "return_week_changed", actor, contact_id, data, detail=_words(back))
+    return back
+
+
+def delete(conn: Any, company_id: Any, owner_id: Any = None) -> None:
+    """Delete the return week of a company on one owner's list, or on every list (owner_id None), with no
+    history line: the caller writes its own (the archive's, a placed row's)."""
+    if owner_id is None:
+        conn.execute("delete from return_weeks where company_id = %s", (company_id,))
+    else:
+        conn.execute("delete from return_weeks where company_id = %s and owner_id = %s", (company_id, owner_id))
+
+
+def drop(conn: Any, rw: Any, why: str) -> None:
+    """A return week that cannot have its row (#1107): deleted, with a history line on the person it was chosen
+    on (system: nobody pressed anything). `rw` is its return_weeks row."""
+    delete(conn, rw["company_id"], rw["owner_id"])
+    log_event(conn, "return_week_dropped", None, rw.get("contact_id"),
+              {"company_id": rw["company_id"], "owner_id": rw["owner_id"],
+               "week_start": bizdate.iso_date(rw["week_start"]), "why": why},
+              detail="Return week of %s dropped: %s" % (bizdate.day_words(rw["week_start"]), why))
 
 
 def note_step(conn: Any, contact_id: Any, day: Any) -> None:
     """A PERSON saved a next step or promised call dated `day` on `contact_id` (the contact edit, the call
     sheet's confirm, the tray's confirm; never a step still waiting to be confirmed). When the company has a
     return week on that person's owner's list in a later week, the company is scored normally again from
-    `day`'s week (early_from, the earliest such week); the return week still holds. Provisional default of
-    spec #1106's open question."""
+    `day`'s week (early_from, the earliest such week); the return week still holds. A date this person already
+    had when the return week was chosen (old_steps) changes nothing: it is an old step sent again (the step's
+    wording edited, the Undo of "Clear next step", the call sheet putting back the kept step). Provisional
+    default of spec #1106's open question."""
     if day is None:
         return
-    week = bizdate.week_start(bizdate.parse_date(day))
+    day = bizdate.parse_date(day)
+    week = bizdate.week_start(day)
     conn.execute(
         "update return_weeks rw set early_from = least(coalesce(rw.early_from, %(wk)s), %(wk)s)"
         " from contacts c where c.id = %(cid)s and rw.company_id = c.company_id and rw.owner_id = c.owner_id"
-        " and rw.week_start > %(wk)s", {"wk": week, "cid": contact_id})
+        " and rw.week_start > %(wk)s"
+        " and not (coalesce(rw.old_steps -> c.id::text, '[]'::jsonb) @> to_jsonb(%(day)s::text))",
+        {"wk": week, "cid": contact_id, "day": bizdate.iso_date(day)})
