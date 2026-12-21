@@ -46,9 +46,13 @@ aside, and no bell. accept() (POST /api/bd/interactions/{id}/accept) marks the c
 applies the held step (the one the page showed: StepChanged, nothing accepted, when it is not) by Option B
 worked out at that moment (_apply_step: a person's step ahead then, or not, decides; a date already past
 becomes today), so the bell for a pending suggestion is sent then, by the route, after its commit. Accepting an older call never replaces a step a newer Recorded call set or left
-pending (_newer_call_step): its step is set aside. An accepted step stays Claude's (decided_by null), so the
+pending (_newer_call_step): its step is set aside. A step accepted unchanged stays Claude's (decided_by null), so the
 next Recorded call replaces it. A call accepted before Claude answers is checked, so its summary's step is
 applied at once. A call that does not wait (checked, or one with no check) is written exactly as above.
+edit_held() (#1097, PATCH /api/bd/interactions/{id} {"held_step"}) changes the held step's words, date and promise
+before Accept; the step is the person's from then (decided_by set), so Accept applies it by Option B and the next
+Recorded call never replaces it. A summary a person edited is their words: due_call() never picks a call that has
+one, and _write() leaves one written while Claude ran.
 
 THE BELL (#979, spec #967). A suggestion left PENDING (a person's own step is still ahead) is an Info
 item for that salesperson (spec #967): the contact's salesperson, whose contact the suggestion sits
@@ -342,6 +346,38 @@ class NothingToCheck(LookupError):
 class StepChanged(Exception):
     """The held step is not the one the person was shown (the summary came, or was redone, after the page
     loaded): nothing is accepted, so a step nobody saw never lands."""
+
+
+class AlreadyChecked(Exception):
+    """The call is checked: its step, if any, lives on the contact now, changed with the contact's step editor."""
+
+
+def edit_held(conn, interaction_id, person: dict, seen_step_id, action: str, due_date, promised) -> bool:
+    """Change Claude's held step before Accept (#1097), in the caller's transaction (the route has checked who may
+    and the values): its words and date, and whether the contact asked for that day (`promised`; None keeps it
+    when the date stays, and drops it when the date changes or goes). From then the step is the PERSON's
+    (decided_by, spec #1095 open question 5, recommended answer): Accept applies it by today's rule, and a later
+    Recorded call never replaces it. The call keeps waiting. Returns whether anything changed (the same words,
+    date and promise change nothing, and keep the step Claude's). NothingToCheck when the call has no check,
+    AlreadyChecked once it is checked, StepChanged when it holds no step or not the one the page showed."""
+    call = conn.execute("select accepted_at from call_checks where interaction_id = %s for update",
+                        (interaction_id,)).fetchone()
+    if call is None:
+        raise NothingToCheck()
+    if call["accepted_at"] is not None:
+        raise AlreadyChecked()
+    held = conn.execute("select id, action, due_date, promised from ai_recommendations where interaction_id = %s"
+                        " and status = 'held' order by id desc limit 1 for update", (interaction_id,)).fetchone()
+    if held is None or held["id"] != seen_step_id:
+        raise StepChanged()
+    if promised is None:
+        promised = bool(held["promised"]) and due_date == held["due_date"]
+    promised = bool(promised) and due_date is not None
+    if (action, due_date, promised) == (held["action"], held["due_date"], bool(held["promised"])):
+        return False
+    conn.execute("update ai_recommendations set action = %s, due_date = %s, promised = %s, decided_by = %s"
+                 " where id = %s", (action, due_date, promised, person["id"], held["id"]))
+    return True
 
 
 def _newer_call_step(conn, contact: dict, call: dict) -> bool:

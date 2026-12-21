@@ -132,7 +132,8 @@ INTERACTION_SPEC = {
     "external_id": opt(is_str), "user": opt(is_dict), "check": opt(is_dict),
 }
 CHECK_SPEC = {"state": is_str, "accepted_at": opt(is_ts), "accepted_by": opt(is_dict), "edited_at": opt(is_ts),
-              "edited_by": opt(is_dict), "can_check": is_bool, "held_step": opt(is_dict), "summary_coming": is_bool}
+              "edited_by": opt(is_dict), "first_transcript": opt(is_str), "can_check": is_bool, "held_step": opt(is_dict),
+              "summary_coming": is_bool}
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
@@ -817,7 +818,7 @@ def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its
     avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
     out = check_shape(serialize.interaction(row, avery)["check"], CHECK_SPEC)
     assert out == {"state": "waiting", "accepted_at": None, "accepted_by": None, "edited_at": None, "edited_by": None,
-                   "can_check": True, "held_step": None, "summary_coming": True}
+                   "first_transcript": None, "can_check": True, "held_step": None, "summary_coming": True}
     assert serialize.interaction(row, blair)["check"]["can_check"] is False
     assert serialize.interaction(row)["check"]["can_check"] is False, "no viewer: nobody may"
     for role in ("admin", "super_admin"):
@@ -836,6 +837,15 @@ def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its
         "checked", "2026-11-04T11:00:00-06:00", {"id": 1, "name": "Avery Quill"})
     nobody = dict(done, check_accepted_by=None, check_accepted_by_name=None)
     assert serialize.interaction(nobody, avery)["check"]["accepted_by"] is None, "the migration's rows: no person"
+    # #1097: Edited by, and the first transcript, for everyone who reads the call.
+    edited = dict(done, check_edited_at=utc(2026, 11, 4, 17, 5), check_edited_by=5, check_edited_by_name="Emery Stoll",
+                  check_first_transcript="Avery: Hi, J Hawk.")
+    for viewer in (avery, blair, None):
+        out = check_shape(serialize.interaction(edited, viewer)["check"], CHECK_SPEC)
+        assert (out["edited_at"], out["edited_by"], out["first_transcript"]) == (
+            "2026-11-04T11:05:00-06:00", {"id": 5, "name": "Emery Stoll"}, "Avery: Hi, J Hawk.")
+    empty = dict(edited, check_first_transcript="")
+    assert serialize.interaction(empty, avery)["check"]["first_transcript"] is None, "kept, but there was none"
 
 
 def test_a_call_made_with_record_a_call_carries_its_recording():
