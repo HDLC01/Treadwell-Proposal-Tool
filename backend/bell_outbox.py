@@ -38,6 +38,7 @@ import json
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import quote
 
 import bell
 import drafts as drafts_mod
@@ -71,6 +72,10 @@ RULES = {
     "contacts_received": "contacts_received",
     "customer_message": "customer_question",
     "proposal_deleted": "proposal_deleted",
+    # #975: the portal's follow-up worker, and a Revision that cleared an approval with money in
+    "followups_done": "followups_done",
+    "scope_decision": "decide_scopes",
+    "approval_cleared": "approval_cleared",
 }
 _ICON = {
     "proposal_sent": "send", "revision_sent": "send", "proposal_viewed": "eye",
@@ -78,7 +83,14 @@ _ICON = {
     "customer_delayed": "pause", "customer_back_on": "play", "customer_not_moving": "x",
     "deposit_details": "cash", "deposit_received": "cash", "deposit_invoice": "file",
     "contacts_received": "users", "customer_question": "message", "proposal_deleted": "trash",
+    "followups_done": "phone", "decide_scopes": "mail", "approval_cleared": "undo",
 }
+# The drawer tab a card opens on (spec #967: "each card opens the Project drawer on the right tab").
+_TAB = {"followups_done": "followup", "decide_scopes": "followup"}
+_FOLLOWUP_STEP_WORDS = {"not_opened": "they haven't opened it",
+                        "opened": "they opened it but haven't decided"}
+_DEPOSIT_WORDS = {"received": "the deposit was received",
+                  "submitted": "the deposit details were sent"}
 
 
 # The Customer's own words: the card names who wrote them, as the old message feed did.
@@ -155,12 +167,25 @@ def words(rule: str, row: Mapping[str, Any]) -> str:
     if rule == "contacts_received":
         n = _int(d.get("count"))
         return "Project contacts sent" + (" (%d)" % n if n else "")
+    if rule == "followups_done":
+        step = _FOLLOWUP_STEP_WORDS.get(str(d.get("step") or ""), "")
+        return "Follow-ups done, call them now" + (" · " + step if step else "")
+    if rule == "decide_scopes":
+        scopes = [str(s) for s in (d.get("scopes") or []) if str(s or "").strip()]
+        n = _int(d.get("reminder"))
+        return ("Decide the other scopes" + (": " + ", ".join(scopes) if scopes else "")
+                + (" · reminder %d" % n if n > 0 else ""))
+    if rule == "approval_cleared":
+        rev = _int(d.get("revision_no"))
+        money = _DEPOSIT_WORDS.get(str(d.get("deposit_status") or ""), "")
+        return ((("Revision %d" % rev) if rev else "A revision") + " cleared the approval"
+                + (" · " + money if money else "") + by)
     return ""
 
 
-def _summaries(pids: List[str]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+def summaries_for(pids: List[str]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
     """({Proposal id: summary}, the scope groups) for these Proposals: the drafts list, and any it
-    leaves out (past its 300, or in the Trash) read on its own."""
+    leaves out (past its 300, or in the Trash) read on its own. Also bell_timers'."""
     try:
         listed = drafts_mod.list_drafts()
     except Exception as exc:  # noqa: BLE001 - read each Project on its own instead
@@ -202,7 +227,7 @@ def to_events(rows: List[Mapping[str, Any]], *, rost: Mapping[str, Any],
                                         and str(r["proposal_id"]).strip() in trashed)]
     if not wanted:
         return []
-    found, groups = _summaries(sorted({str(r["proposal_id"]).strip() for r in wanted}))
+    found, groups = summaries_for(sorted({str(r["proposal_id"]).strip() for r in wanted}))
     roles, staff = bell._roles(), bell._staff_or_none()
     out: List[Dict[str, Any]] = []
     for r in wanted:
@@ -244,10 +269,24 @@ def _one_event(r: Mapping[str, Any], found: Mapping[str, Dict[str, Any]], groups
         ev["data"]["title"] = who + " · " + ev["data"]["title"]
     ev["data"]["icon"] = _ICON.get(rule, "info")
     ev["data"]["outbox_id"] = r.get("id")
+    tab = _TAB.get(rule)
+    if tab:
+        # The scope decision opens a scope still open, which the portal names (its own approved
+        # scope's drawer shows the deposit task first); everything else opens its own Proposal.
+        d = r.get("detail") if isinstance(r.get("detail"), Mapping) else {}
+        opens = str(d.get("link_proposal_id") or "").strip() if rule == "decide_scopes" else ""
+        ev["data"]["link"] = tab_link(opens or pid, found.get(opens) or summary, tab)
     # Who the portal already emailed about it: the staff email path (#976) reads this, so a
     # person is never emailed twice for one moment.
     ev["data"]["emailed"] = [str(e) for e in (r.get("emailed") or []) if e]
     return ev
+
+
+def tab_link(pid: str, summary: Optional[Mapping[str, Any]], tab: str) -> str:
+    """The Project's board, its drawer open on `tab` (chat, followup). The id is the portal's
+    word, so it is quoted: it can never add a second query value of its own."""
+    page = bell._board_link("", summary).split("?", 1)[0]
+    return "%s?open=%s&sec=%s" % (page, quote(str(pid), safe=""), tab)
 
 
 def _page(portal, after: int, limit: int = PAGE) -> Tuple[List[Mapping[str, Any]], int]:

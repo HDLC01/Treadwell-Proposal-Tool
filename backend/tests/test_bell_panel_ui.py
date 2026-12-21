@@ -115,6 +115,32 @@ def test_no_inline_style_is_written(ran):
         assert all(c["styled"] == 0 for c in ran[scenario]["cards"]), scenario
 
 
+def test_a_question_card_offers_handled_and_no_other_card_does(ran):
+    """#975, decision 20 on #967: a phone call leaves no reply row, so a Customer question's card
+    (or its 4-office-hour escalation) has Handled; the feed says which (`handle`)."""
+    before = {c["title"]: c["buttons"] for c in ran["handled"]["before"]}
+    assert before["Jayhawk"] == ["Handled", "Mark read", "Dismiss"]
+    assert before["Sysco"] == ["Mark read", "Dismiss"]
+
+
+def test_handled_sends_that_one_card_and_reads_it_here(ran):
+    h = ran["handled"]
+    assert h["sent"]["path"] == "/api/bell/handled"
+    assert h["sent"]["body"] == {"card": "project|proposal:p1"}
+    after = {c["title"]: c for c in h["after"]}
+    assert after["Jayhawk"]["unread"] is False
+    assert after["Jayhawk"]["buttons"] == ["Dismiss"], "Handled stays on a handled card"
+    assert after["Sysco"]["unread"] is True
+    assert h["pinned"] == [False, False] and h["navigated"] == []
+
+
+def test_handled_is_a_44px_target_on_a_phone():
+    css = (FRONTEND / "auth.js").read_text(encoding="utf-8")
+    phone = css[css.index("@media (max-width:767px){\n.tw-notif-view"):]
+    phone = phone[:phone.index("}")]
+    assert ".tw-notif-handled" in phone and "min-height:44px" in phone
+
+
 def test_a_database_without_the_tables_says_the_bell_is_not_set_up(ran):
     view = ran["notSetUp"]
     assert view["empty"] == "The bell isn't set up on this server yet."

@@ -367,5 +367,24 @@ const FEED = { ok: true, set_up: true, badge: 2, urgent: 1, popups: ["project|pr
   await p.openBell();
   out.mineFirst = p.view().views;
 
+  // 15. Handled (#975): only on a card the feed marks `handle` (a Customer question, or its
+  //     4-office-hour escalation); it sends that one card and the card is read here at once.
+  const Q = { ok: true, set_up: true, badge: 2, urgent: 1, popups: [], cards: [
+    C({ id: "project|proposal:p1", event_id: 11, row_id: 14, kind: "question_unanswered",
+        title: "Jayhawk", body: "No staff reply in 4 office hours", handle: true }),
+    C({ id: "project|proposal:p2", event_id: 7, row_id: 9, kind: "proposal_viewed",
+        level: "normal", pinned: false, title: "Sysco", body: "Opened the proposal",
+        handle: false }),
+  ] };
+  p = await page(Q);
+  await p.openBell();
+  out.handled = { before: p.view().cards.map((c) => ({ title: c.title, buttons: c.buttons })) };
+  await p.press("Jayhawk", ".tw-notif-handled");
+  out.handled.sent = p.sent.slice(-1)[0];
+  out.handled.after = p.view().cards.map((c) => ({ title: c.title, unread: c.unread,
+                                                    buttons: c.buttons }));
+  out.handled.pinned = p.view().pinned;
+  out.handled.navigated = p.navigated;
+
   process.stdout.write(JSON.stringify(out) + "\n");
 })().catch((e) => { process.stderr.write(String(e && e.stack || e) + "\n"); process.exit(1); });

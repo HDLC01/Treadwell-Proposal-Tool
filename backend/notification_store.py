@@ -514,6 +514,18 @@ def mark_card_seen(person: str, card: Optional[str], up_to: int = 0) -> bool:
     return True
 
 
+def has_card(person: str, card: Optional[str]) -> bool:
+    """Does this person have this card on their own Bell (read or not, dismissed or not)? Raises
+    NotSetUp."""
+    person = _email(person)
+    subject = split_card_id(card)
+    if not person or not subject:
+        return False
+    found = _run(get_client().table(CARDS).select("subject_key").eq("person_email", person)
+                 .eq("subject_kind", subject[0]).eq("subject_key", subject[1])).data
+    return bool(found)
+
+
 def _recount(sb, person: str, kind: str, key: str, now_iso: str) -> None:
     """Put a card's unread count, level and pin back in step with its unread rows."""
     res = _run(sb.table(ROWS).select("id,level").eq("person_email", person)
@@ -623,7 +635,8 @@ def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
     types = sorted({str(t) for t in types if t})
 
     def events():
-        q = (sb.table(EVENTS).select("id,type,source,source_key,project_key,proposal_id,data")
+        q = (sb.table(EVENTS)
+             .select("id,type,source,source_key,project_key,proposal_id,occurred_at,data")
              .eq("source", source))
         if types:
             q = q.in_("type", types)

@@ -4,12 +4,16 @@ WHAT THIS MODULE DOES:
 
   * Today's items run on the notification worker's clock (#972, backend/notification_worker.py,
     record_todays_items), never on a feed request: Basisboard and the Lead inbox
-    (notifications.collect_items) and the portal's follow-up decision tasks. Each item goes into
+    (notifications.collect_items). Each item goes into
     the notification store under a unique source key (its item id), so running it again never
     records it twice. THE FEED READS THE STORE AND NOTHING ELSE.
   * A Customer's steps, and what staff do in the portal, come from the portal's staff-event outbox
     (#974, bell_outbox): one row per moment, with its actor and its real time. Nothing is guessed
-    from a diff of the portal's rows any more.
+    from a diff of the portal's rows any more. So do the portal follow-up worker's "Follow-ups
+    done" and each "Decide the other scopes" reminder (#975): the bell no longer reads the
+    follow-up task list.
+  * The worker's timers (#975, bell_timers): a Customer question with no staff reply for 4 office
+    hours, raised again as Urgent, and a deposit still not in 7 days after approval.
   * The worker's Project scan (scan_projects), over every Project: bid dates (unsent only, one per
     Project, within 7 days, today and overdue, each raised once, closed by the system when the fact
     clears), "No bid date set", and holds ending.
@@ -89,7 +93,6 @@ def set_hooks(portal: Optional[Callable[..., Any]] = None,
 # A Customer's steps are not here: they come from the portal's outbox (bell_outbox). Bid dates are
 # the Project scan's (#972, scan_projects).
 _KIND_RULE = {
-    "followup_task": "decide_scopes",
     "pipeline_awarded": "basisboard_awarded",
     "pipeline_sweep": "basisboard_moved",          # one sweep's moves and new ones (#973)
     "pipeline_stage": "basisboard_moved",
@@ -886,14 +889,15 @@ drafts_mod.add_event_listener(on_tool_event)
 # ── today's items, recorded by the worker ──────────────────────────────────
 def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
                         rows: Optional[Mapping[str, Mapping[str, Any]]],
-                        health: Optional[Dict[str, Any]] = None, baseline: Collection[str] = (),
+                        baseline: Collection[str] = (),
                         found: Optional[Dict[str, Any]] = None) -> int:
     """Record today's items, routed: the notification worker's job on its own clock (#972), never a
     feed request's. Basisboard and the Lead inbox when `basisboard` says this run reads them (the
     worker decides, on its office-hours clock, #973; `baseline` names the reads that are a first
-    read, `found` is given what was read: notifications.collect_items), and the portal's follow-up
-    decision tasks. `rost` and `rows` are the roster and the sent Proposals' rows as the worker
-    holds them (None: not known yet, see to_events). `health` collects whether the portal answered.
+    read, `found` is given what was read: notifications.collect_items). `rost` and `rows` are the
+    roster and the sent Proposals' rows as the worker holds them (None: not known yet, see
+    to_events). The portal's follow-up decision tasks are no longer read here: each reminder is
+    its own outbox row (#975, bell_outbox).
     A sweep's Basisboard moves and new opportunities are one item (group_sweeps). Basisboard's
     snapshots are saved only after their items are recorded.
 
@@ -904,12 +908,11 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
     first = src is None
     if first and (rost is None or rows is None):
         # Before Basisboard is read: a read this run would throw away spends the shared daily
-        # quota. The follow-up tasks are still asked, so the health line knows the portal answered.
-        _followup_task_items(health)
+        # quota.
         return 0
     items, saves = notifications.collect_items(basisboard=basisboard, baseline=baseline,
                                                found=found)
-    items = list(items) + _followup_task_items(health)
+    items = list(items)
     try:
         summaries = drafts_mod.list_drafts()
     except Exception as exc:  # noqa: BLE001 - the items still record, routed on what is known
@@ -926,81 +929,6 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
         store.save_source(SOURCE, now=now, baseline_at=now.isoformat(),
                           last_good_at=now.isoformat())
     return new
-
-
-# ── follow-up decision tasks (the portal's remind mode) ──────────────────────
-FOLLOWUP_TASKS_PATH = "/api/admin/followup-tasks"
-# A task's source key starts with this. It is read again every run while it waits, so retention
-# keeps these events: deleting one would ring the same task again as new.
-FOLLOWUP_TASK_KEY = "fut:"
-_FOLLOWUP_TASKS_MAX = 25
-
-
-def _is_future(stamp: str, now: datetime) -> bool:
-    """Is an ISO stamp later than now? Parsed, because the portal writes both "...Z" and "+00:00",
-    and a date-only stamp means that whole day (Central) is due. An unreadable stamp counts as due:
-    a reminder shown early beats one never shown."""
-    try:
-        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    if when.tzinfo is None:
-        return when.date() > project_facts.biz_today(now)
-    return when > now
-
-
-def _followup_task_items(health: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """One item per "Decide the other scopes" task that is due, read from the portal each run (no
-    cache: the task's id is its source key, so a task pending across runs is recorded once). Only
-    the scope decision rings: the portal's worker emails the Customer itself, so a cadence
-    reminder task is nobody's job. `health["portal"]` is set False when the portal did not answer,
-    True when it did (left alone when there is no portal to ask)."""
-    portal = _HOOKS.get("portal")
-    if portal is None or not _portal_configured():
-        return []
-    try:
-        data = portal(FOLLOWUP_TASKS_PATH, "GET") or {}
-        if not data.get("ok", True):
-            raise ValueError("the portal's follow-up tasks did not answer")
-    except Exception as exc:  # noqa: BLE001 - never let the portal break the bell
-        log.warning("bell: the portal's follow-up tasks could not be read (%s)",
-                    type(exc).__name__)
-        if health is not None:
-            health["portal"] = False
-        return []
-    if health is not None and health.get("portal") is not False:
-        health["portal"] = True
-    now = project_facts.now_utc()
-    out: List[Dict[str, Any]] = []
-    for t in data.get("tasks") or []:
-        if not isinstance(t, Mapping) or t.get("id") is None or t.get("stage") != "decision":
-            continue
-        due = str(t.get("due_at") or "")
-        if due and _is_future(due, now):
-            continue
-        # A scope group's task lives on its HOME scope, which may since have been approved or
-        # closed; the portal names an OPEN member to open instead (link_proposal_id). An older
-        # portal does not send it: then the first scope the decision lists, never the approved one.
-        pid = t.get("link_proposal_id") or t.get("proposal_id")
-        if not t.get("link_proposal_id"):
-            approved = (t.get("approved_scope") or {}).get("proposal_id") \
-                if isinstance(t.get("approved_scope"), Mapping) else None
-            sibs = [s.get("proposal_id") for s in (t.get("scopes") or [])
-                    if isinstance(s, Mapping) and s.get("proposal_id")
-                    and s.get("proposal_id") not in (approved, t.get("proposal_id"))]
-            if sibs:
-                pid = sibs[0]
-        out.append({
-            "id": FOLLOWUP_TASK_KEY + str(t.get("id")), "kind": "followup_task", "icon": "mail",
-            "proposal_id": t.get("proposal_id") or pid, "ts": due or now.isoformat(),
-            "title": t.get("project_name") or "A project",
-            "body": "Decide the other scopes: %s" % (t.get("project_name") or "a project"),
-            "link": ("/portal.html?open=%s&sec=followup" % quote(str(pid), safe="")) if pid
-            else "/portal.html",
-        })
-        if len(out) >= _FOLLOWUP_TASKS_MAX:
-            break
-    return out
 
 
 # ── an estimate drafted from a Lead (the Lead autopilot) ─────────────────────
@@ -1220,6 +1148,10 @@ def plural(n: int, word: str) -> str:
 
 
 # ── the feed ──────────────────────────────────────────────────────────────
+# The lines a Handled button clears (bell_timers): a Customer question and its escalation.
+HANDLE_KINDS = ("customer_question", "question_unanswered")
+
+
 def not_set_up() -> Dict[str, Any]:
     return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,
             "urgent": 0, "popups": [], "popup_rows": {}, "sources": []}
@@ -1288,6 +1220,11 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
         lines = notification_worker.source_lines(now)
     except store.NotSetUp:
         return not_set_up()
+    for card in out.get("cards") or []:
+        # The Handled button (#975, decision 20 on #967): a card of your own whose newest unread
+        # line is a Customer question, or its 4-office-hour escalation (bell_timers.handle).
+        card["handle"] = bool(card.get("mine", True) and card.get("unread")
+                              and card.get("kind") in HANDLE_KINDS)
     return {"ok": True, "set_up": True, "view": TEAM if view == TEAM else MINE, **out,
             "sources": lines}
 
