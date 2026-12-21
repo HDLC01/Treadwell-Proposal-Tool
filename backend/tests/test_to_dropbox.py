@@ -209,24 +209,6 @@ def test_a_blank_owner_files_into_the_category_folder_itself(monkeypatch):
     assert captured["base_path"] == COMMERCIAL
 
 
-def test_dropbox_events_become_bell_notifications(monkeypatch):
-    import notifications as n
-    monkeypatch.setattr(n.drafts_mod, "list_events", lambda limit=100: [
-        {"id": 9, "action": "to_dropbox", "project_id": "p1",
-         "created_at": "2026-07-06T12:00:00+00:00",
-         "detail": {"project_name": "Acme Plant", "label": "Gyp Estimates",
-                    "folder_url": "https://www.dropbox.com/xyz"}},
-        {"id": 8, "action": "created", "project_id": "p1", "created_at": "x", "detail": {}},
-    ])
-    items = n._dropbox_notifications()
-    assert len(items) == 1                       # only the to_dropbox event
-    it = items[0]
-    assert it["kind"] == "to_dropbox" and it["icon"] == "folder"
-    assert it["title"] == "Acme Plant"
-    assert "Gyp Estimates" in it["body"]
-    assert it["link"] == "https://www.dropbox.com/xyz"   # opens the Dropbox folder
-    assert it["ts"] == "2026-07-06T12:00:00+00:00"       # drives unread
-
 # ── a stale proposal_payload must not be trusted ─────────────────────────────────────────────────────
 def test_a_stale_proposal_payload_falls_back_to_the_live_draft(monkeypatch):
     """Kyle, 2026-09: revised an estimate, filed to Dropbox, and the file that

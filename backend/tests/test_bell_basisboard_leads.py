@@ -33,7 +33,6 @@ import leads_worker
 import main
 import notification_store
 import notification_worker
-import notifications
 from bb_http_fake import FakeBasisboard, install
 from bell_world import KYLE, RJ, WILL, client, launch, world  # noqa: F401
 
@@ -192,7 +191,8 @@ def test_a_day_asks_basisboard_far_less_than_today(world, bb, monkeypatch):
     for second in range(0, 24 * 3600, 30):
         world.now = central(15, 0) + timedelta(seconds=second)
         if second % 60 == 0 and 7 * 3600 <= second < 17 * 3600:
-            notifications.collect_items([], from_audit_log=False, basisboard=True)
+            basisboard_client.get_pipeline()                 # the old builder's reads
+            basisboard_client.get_inbox()
         if second % 90 == 0:
             basisboard_client.get_inbox()                    # the old autopilot's own read
     today = bb.count()
@@ -245,11 +245,8 @@ def test_the_bell_check_and_the_old_route_read_no_basisboard(world, bb):
 
 # ── the first read is a baseline ─────────────────────────────────────────────
 def test_the_first_read_records_a_baseline_only(world, bb):
-    """The old bell's snapshot is days old (the board has moved since) and the inbox holds 200 Leads:
-    the worker's first read announces none of it."""
-    world.state["pipeline_snapshot"] = {"o1": {"stage_id": "s3", "stage_name": "Won",
-                                               "awarded": False, "name": "Old bid 1"}}
-    world.state["leads_snapshot"] = ["m1"]
+    """The board has moved since the old bell last looked (#974 deleted its snapshot file) and the
+    inbox holds 200 Leads: the worker's first read announces none of it."""
     bb.opportunity("n1", "Riverside Clinic", deadline=central(18, 14))
     world.now = central(15, 10)
 
@@ -314,7 +311,7 @@ def test_a_sweep_recorded_before_this_is_not_announced_again(world, bb):
     world.now = central(15, 10)
     launch(world)
     world.basisboard_moved("o3", "Old bid 3")
-    item = world.state["pipeline_events"][-1]
+    item = world._bb_items[-1]
     notification_store.record([{
         "type": "pipeline_stage", "level": "info", "subject_kind": "basisboard",
         "subject_key": "o3", "source": "bell_items", "source_key": item["id"],
@@ -592,9 +589,6 @@ def test_a_source_the_first_read_missed_takes_its_baseline_on_its_next_read(
     its own: when one of them did not answer, its next answer is the baseline, never compared with
     the old bell's days-old snapshot (a flood of moves, Leads and "no Project" items on launch
     day)."""
-    world.state["pipeline_snapshot"] = {"o1": {"stage_id": "s3", "stage_name": "Won",
-                                               "awarded": False, "name": "Old bid 1"}}
-    world.state["leads_snapshot"] = ["m1"]
     bb.opportunity("n1", "Riverside Clinic", deadline=central(18, 14))
     real_board, real_inbox = basisboard_client.get_pipeline, basisboard_client.get_inbox
     if missed in ("pipeline", "both"):
