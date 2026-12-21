@@ -577,17 +577,27 @@ def test_a_project_whose_audience_changes_while_its_drawer_is_open_follows_it(ha
 
 def test_every_link_the_backend_builds_still_says_portal_html():
     """The redirect above is what makes these right for a GC project, which is why none of them had
-    to change. If one of them starts naming a board itself, it needs the rule, not a guess."""
-    src = (ROOT / "backend" / "notifications.py").read_text(encoding="utf-8")
-    links = re.findall(r'"link":\s*f?"([^"]+)"|link = f"([^"]+)"', src)
+    to change. If one of them starts naming a board itself, it needs the rule, not a guess.
+
+    Since #974 the bell builds its project links in bell.py and bell_outbox.py, and notifications.py
+    builds only the Lead card's. A link spelled out as text must still say portal.html; the one
+    that names a board, bell._board_link, takes it from pipelines' rule."""
+    import bell
+    srcs = {name: (ROOT / "backend" / name).read_text(encoding="utf-8")
+            for name in ("notifications.py", "bell.py", "bell_outbox.py")}
+    links = [x for src in srcs.values() for x in re.findall(
+        r'"link":\s*\(?f?"([^"]+)"|link = f"([^"]+)"|"(/[a-z-]+\.html\?open=[^"]*)"', src)]
     # A Lead card opens the Leads page (/leads.html?open=<id>, #973): a Lead is not a project, so
     # it has no board to pick and is not part of this inventory.
-    boards = [a or b for a, b in links
-              if ("portal.html" in (a or b) or "open=" in (a or b))
-              and not (a or b).startswith("/leads.html")]
-    assert len(boards) >= 3, "the bell's project links moved; re-read this inventory: %s" % boards
+    boards = [next(y for y in x if y) for x in links]
+    boards = [l for l in boards if ("portal.html" in l or "open=" in l)
+              and not l.startswith("/leads.html")]
+    assert boards, "the bell's project links moved; re-read this inventory"
     assert all(l.startswith("/portal.html") for l in boards), boards
-    assert "gc-projects" not in src
+    assert not any("gc-projects" in src for src in srcs.values()), \
+        "a bell link names the GC board itself instead of asking pipelines"
+    assert bell._board_link("p1", {"audience": "gc"}) == pipelines.BOARD_PAGE[pipelines.GC] + "?open=p1"
+    assert bell._board_link("p1", {}) == "/portal.html?open=p1"
 
 
 # ── G. permissions ───────────────────────────────────────────────────────────
