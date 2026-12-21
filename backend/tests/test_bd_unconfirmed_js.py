@@ -40,6 +40,18 @@ def test_the_spoken_label_names_the_field_the_person_and_the_state():
                    "Lena Ortiz's phone: found by search, not confirmed. Open to see where it came from."]
 
 
+def test_a_sign_that_opens_no_box_says_no_open_and_has_no_pop_up():
+    """The after-a-call box (Part of #1064) is a modal sheet the confirm box cannot open over: its sign shows the
+    words only, so its label ends at "not confirmed." and it claims no pop-up."""
+    mark = {"found": True, "source_url": "https://bluestem.example.com/contact"}
+    [label, html] = call(("unconfirmed.label", ["Lena Ortiz", "phone", False, True]),
+                         ("unconfirmed.signHTML", [{"kind": "phone", "mark": mark, "name": "Lena Ortiz", "wordsOnly": True}]))
+    assert label == "Lena Ortiz's phone: found by search, not confirmed."
+    assert 'aria-label="Lena Ortiz&#39;s phone: found by search, not confirmed."' in html
+    assert "aria-haspopup" not in html and "aria-expanded" not in html
+    assert 'data-tip="Found by search, not confirmed. Found on bluestem.example.com."' in html
+
+
 @pytest.mark.parametrize("url,want", [
     ("https://bluestem.example.com/contact", "https://bluestem.example.com/contact"),
     ("http://bluestem.example.com", "http://bluestem.example.com"),
