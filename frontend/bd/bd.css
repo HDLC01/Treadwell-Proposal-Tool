@@ -702,6 +702,8 @@
   .bd-app .wk-person.has-uphone.has-del.no-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
   .bd-app .wk-person.has-uphone .wk-p-subphone { display: none; }
   .bd-app .wk-person.has-uphone .wk-p-uphone { display: block; grid-area: uph; min-width: 0; }
+  /* Results waiting (#1104): "Found, pick one" goes under the name, out of the Call cell. */
+  .bd-app .wk-person.has-uphone .wk-p-acts .rw-link { display: none; }
 }
 @container ct-list (max-width: 759.98px) {
   .bd-app .ct-person.has-uphone .ct-p-sub-phone { display: none; }
@@ -712,7 +714,19 @@
 /* A "Call <number>" button on an Unconfirmed phone (settled question 20): the warning icon after the words. */
 .bd-app .unc-call { display: inline-flex; align-items: center; margin-left: 2px; }
 .bd-app .unc-call .tw-ico { width: 16px; height: 16px; }
+/* Results waiting (#1104, spec #1102 S1; BD.waiting in bd-shared.js): an empty email or phone with results left
+   to pick. The Unconfirmed value's caution style, as a link with the warning icon and its words ("Found on the
+   web, pick one" to the results box; "Found, pick one" to the contact page), so it never rests on colour. */
+.bd-app a.rw-link, .bd-app a.rw-link:visited { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box;
+  padding: 2px 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn);
+  box-shadow: inset 0 0 0 1px rgba(122, 92, 0, .35); font-weight: 600; text-decoration: underline; text-underline-offset: 2px;
+  vertical-align: middle; }
+.bd-app a.rw-link:hover { color: var(--bd-ink); }
+.bd-app a.rw-link:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 1px; }
+.bd-app a.rw-link .tw-ico { flex: none; width: 16px; height: 16px; }
+.bd-app .rw-text { min-width: 0; overflow-wrap: break-word; }      /* a narrow cell wraps the words, never cuts them */
 @media (max-width: 767px) {
+  .bd-app a.rw-link { min-height: var(--bd-hit); }
   .bd-app .unc-sign { width: var(--bd-hit); height: var(--bd-hit); min-width: 44px; min-height: 44px; }
   .bd-app .unc-val { padding-right: 10px; }
   .bd-app .unc-pop-acts .btn { flex: 1 1 140px; }

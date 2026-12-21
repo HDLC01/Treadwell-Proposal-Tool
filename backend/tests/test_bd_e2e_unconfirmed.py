@@ -327,7 +327,8 @@ def test_after_wrong_remove_the_other_results_stay_and_use_on_one_saves_it_and_t
     items = pg.locator("#cd-find .cd-find-item")
     expect(items).to_have_count(3)
     items.filter(has_text=GUESS).get_by_role("button", name="Wrong, remove").click()
-    expect(field(pg, "Email")).to_have_text("None")
+    # The others wait to be picked (#1104): the field says so instead of "None".
+    expect(field(pg, "Email")).to_have_text("Found on the web, pick one")
     expect(items).to_have_count(2)
     expect(items.nth(0).locator("button")).to_have_text(["Use this email", "Not them"])
     expect(items.nth(1).locator("button")).to_have_text(["Use this email", "Not them"])

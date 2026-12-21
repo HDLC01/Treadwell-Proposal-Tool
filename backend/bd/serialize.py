@@ -132,12 +132,29 @@ def company(row: Row) -> dict:
 # writer of a different value (Details, Use, the Workbook import, the Unmatched call attach) ends it on its
 # own, and an empty field is never unconfirmed. The test is matching.filled_detail, the one every match reads
 # (#1070), so the page never calls a value unconfirmed that a match treats as confirmed, or the other way.
-# The lateral columns carry names of their own (ue_*, up_*), so a WHERE or ORDER BY written against
+# The lateral and Results waiting columns carry names of their own (ue_*, up_*, rw_*), so a WHERE or ORDER BY written against
 # contacts_summary's columns never reads one of them by mistake.
 _FILLED = ("select fd.id as {p}_id, fd.source_url as {p}_source_url, fd.found as {p}_found from found_details fd"
            " where {where} order by fd.id desc limit 1")
+#
+# Results waiting (#1104, spec #1102 S1; GLOSSARY.md "Results waiting"): the field is empty and the contact has a
+# Found detail of that kind still shown (not used, not Not them, not filled), so the page says results are
+# waiting to be picked instead of "None". Worked out here on every read, never stored, like the unconfirmed
+# state; find_email.state reads the same SQL (results_waiting_sql), so the results box and the field agree.
+# An empty field is null or only spaces; the phone is the text the person sees, not phone_e164.
+
+
+def results_waiting_sql(c: str, kind: str) -> str:
+    """SQL, true while contact `c`'s email (kind "email") or phone ("phone") is "results waiting". `c` is the
+    alias of a contacts or contacts_summary row in the caller's query (a constant of the caller's own)."""
+    return ("(nullif(btrim(" + c + "." + kind + "), '') is null and exists (select 1 from found_details fdw"
+            " where fdw.contact_id = " + c + ".id and fdw.kind = '" + kind + "' and fdw.status = 'shown'))")
+
+
 CONTACT_SELECT = ("select cs.*,"
-                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found"
+                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found,"
+                  " " + results_waiting_sql("cs", "email") + " as rw_email,"
+                  " " + results_waiting_sql("cs", "phone") + " as rw_phone"
                   " from contacts_summary cs"
                   " left join lateral (" + _FILLED.format(p="ue", where=filled_detail("fd", "cs", "email"))
                   + ") ue on true"
@@ -157,7 +174,14 @@ def unconfirmed(row: Row, kind: str) -> dict | None:
 
 
 def _unconfirmed_pair(row: Row) -> dict:
-    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone")}
+    """The Unconfirmed marks and, beside them, the Results waiting flags (#1104): every contact shape has both.
+    Results waiting is false with Find email's switch off: there is no results box then and Use is refused, so
+    nothing can be picked (an Unconfirmed value still shows: Confirmed and Wrong, remove work with it off)."""
+    from . import find_email    # here, not at the top: find_email imports this module
+    on = find_email.enabled()
+    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone"),
+            "results_waiting_email": on and bool(row.get("rw_email")),
+            "results_waiting_phone": on and bool(row.get("rw_phone"))}
 
 
 def _co_owner(row: Row) -> dict | None:

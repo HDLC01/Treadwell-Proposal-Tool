@@ -483,11 +483,20 @@
   }
 
   /** The phone of `c` as its own piece of markup: in the caution style with the warning sign while it is
-   *  an Unconfirmed phone. "" when there is none. */
-  function phoneHTML(c) {
+   *  an Unconfirmed phone. With none: "Found, pick one" while a found phone waits to be picked (#1104,
+   *  waitingHTML), else "". `noWaiting`: "" with none (a person line whose Call cell says it instead). */
+  function phoneHTML(c, noWaiting) {
     var num = phoneOf(c);
-    if (!num) return "";
+    if (!num) return noWaiting ? "" : waitingHTML(c);
     return c.unconfirmed_phone ? BD.unconfirmed.valueHTML(uncOpts(c), esc(num)) : '<span class="wk-phone">' + esc(num) + "</span>";
+  }
+
+  /** Results waiting (#1104, spec #1102 S1; BD.waiting): no phone, and a found one waits to be picked on the
+   *  contact page: "Found, pick one", a link to that page, instead of "No phone". "" otherwise. The Call
+   *  buttons stay off: there is no number to call yet. */
+  function waitingHTML(c) {
+    var href = contactHref(c);
+    return href && BD.waiting.on(c, "phone") ? BD.waiting.linkHTML({ kind: "phone", name: c.name, href: href }) : "";
   }
 
   /** The person a warning sign belongs to, as a contact: the person line's, else the row's first (a preview
@@ -858,7 +867,7 @@
 
   function callBtnHTML(c) {
     var href = BD.telHref(c);
-    if (!href) return '<span class="wk-nophone">No phone</span>';
+    if (!href) return waitingHTML(c) || '<span class="wk-nophone">No phone</span>';
     return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' +
       esc("Call " + c.name + ", " + phoneOf(c) + BD.unconfirmed.callWords(!!c.unconfirmed_phone)) + '">' + icon("phone", 20) + "</a>";
   }
@@ -893,8 +902,12 @@
     // The title, then the phone as its own piece of markup (#1067): an Unconfirmed one carries its sign. On
     // a phone, where the sign and the whole number do not fit beside Call, an Unconfirmed phone moves to a
     // line of its own under the name (bd.css .wk-person.has-uphone).
-    var phone = phoneHTML(c);
-    var uphone = !!(phone && c.unconfirmed_phone);
+    // With buttons, Call's cell says "Found, pick one" when a found phone waits (#1104), so the line does not.
+    // On a phone it takes the Unconfirmed phone's line under the name instead (bd.css .wk-person.has-uphone),
+    // out of the Call cell and the title's line, where its 48px would crowd them.
+    var phone = phoneHTML(c, S.canAct);
+    var wait = BD.telHref(c) ? "" : waitingHTML(c);
+    var uphone = !!(phone && c.unconfirmed_phone) || !!wait;
     // The dot rides with the phone (bd.css: .wk-p-subphone keeps one line), never left at the title's end.
     var sub = (c.title ? esc(c.title) : "") + (phone ? (c.title ? " " : "") + '<span class="wk-p-subphone">' + (c.title ? "· " : "") + phone + "</span>" : "");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
@@ -918,7 +931,7 @@
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + sub + "</span>" : "") + "</div>" +
-      (uphone ? '<div class="wk-p-uphone">' + phone + "</div>" : "") +
+      (uphone ? '<div class="wk-p-uphone">' + (wait || phone) + "</div>" : "") +
       '<div class="wk-p-facts">' + personFacts(p).map(function (l) { return "<span>" + esc(l) + "</span>"; }).join("") +
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
@@ -1009,7 +1022,8 @@
     var reason = reasonOf(r);
     // A row with no buttons shows its first person's phone (.wk-row-meta): an Unconfirmed one, with its 44px
     // sign, takes a line of its own under the company on a phone (bd.css .wk-co.has-uphone).
-    var uphone = (o.preview || !S.canAct) && !!(c.unconfirmed_phone && phoneOf(c));
+    // "Found, pick one" (#1104) there does the same.
+    var uphone = (o.preview || !S.canAct) && (!!(c.unconfirmed_phone && phoneOf(c)) || (!phoneOf(c) && !!waitingHTML(c)));
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
     // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
@@ -1068,7 +1082,8 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call"' + BD.unconfirmed.callAttr("Call " + phoneOf(c), !!c.unconfirmed_phone) + ">" +
             icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
-          : '<button type="button" class="btn" disabled>No phone number</button>') +
+          // No number: "Found, pick one" in Call's place while a found phone waits (#1104), else Call off.
+          : waitingHTML(c) || '<button type="button" class="btn" disabled>No phone number</button>') +
         // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
         // they move together under Call instead of squeezing it.

@@ -475,20 +475,26 @@ def _detail(row: Any, field: Any = None) -> dict:
 def state(conn, contact_id: int) -> dict:
     """{"run": the latest run or null, "open": whether a search is running, "searched_on": the Central
     date of the latest search that finished, "details": what was found, oldest first, without the ones
-    marked Not them}. The "older than 90 days" mark went with Search again (#1103)."""
+    marked Not them, "results_waiting_email" / "results_waiting_phone": whether the field is empty with a
+    shown detail of that kind left to pick (#1104, serialize.results_waiting_sql, the contact shapes' test)}.
+    The "older than 90 days" mark went with Search again (#1103)."""
     latest = conn.execute(_RUN_SQL + " order by r.id desc limit 1", (contact_id,)).fetchone()
     done = conn.execute("select finished_at from find_runs where contact_id = %s and state = 'done'"
                         " order by id desc limit 1", (contact_id,)).fetchone()
     day = bizdate.biz_date(done["finished_at"]) if done else None
     details = conn.execute("select * from found_details where contact_id = %s and status <> 'not_them'"
                            " order by id", (contact_id,)).fetchall()
-    own = conn.execute("select lower(btrim(email)) as email, phone_e164 as phone from contacts where id = %s",
-                       (contact_id,)).fetchone() or {}
+    own = conn.execute("select lower(btrim(c.email)) as email, c.phone_e164 as phone, "
+                       + serialize.results_waiting_sql("c", "email") + " as rw_email, "
+                       + serialize.results_waiting_sql("c", "phone") + " as rw_phone"
+                       " from contacts c where c.id = %s", (contact_id,)).fetchone() or {}
     return {
         "run": _run(latest),
         "open": bool(latest) and latest["state"] in OPEN_STATES,
         "searched_on": bizdate.iso_date(day),
         "details": [_detail(r, own.get(r["kind"])) for r in details],
+        "results_waiting_email": bool(own.get("rw_email")),
+        "results_waiting_phone": bool(own.get("rw_phone")),
     }
 
 

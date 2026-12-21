@@ -121,6 +121,11 @@
  * and the page never polls a search. The Nightly search is the only search (its switch is Find email's: the
  * contact's find_email is null with it off, and then there is no box). Details shows a missing email or
  * phone as "None", and Draft email's reason is "Add an email address for <name> in Details first."
+ * RESULTS WAITING (#1104, spec #1102 S1). A missing email or phone with a found detail of that kind still to
+ * pick (the contact's results_waiting_email / _phone) reads "Found on the web, pick one" instead (BD.waiting:
+ * the caution style, the warning icon and words), a link to the box with the focus landing on it; Draft
+ * email's reason is then "Pick one of the emails found for <name> in Details first." A BD manager sees the
+ * same link, and the box read-only. Picking is the box's Use, which saves a confirmed value.
  * The box of results sits in Details, under Email, once a search has ended or found something: "Check this
  * is the right person before you use it." across the top, then each found detail (the email, the phone
  * shown the way the CRM shows every phone, or the profile link), its source page as a link, and "Found on
@@ -1108,6 +1113,7 @@
 
   /** Why Draft follow-up email is off for this contact, or "" when it is on. */
   function draftBlock() {
+    if (!S.c.email && waitingField("email")) return "Pick one of the emails found for " + first() + " in Details first.";
     if (!S.c.email) return "Add an email address for " + first() + " in Details first.";
     if (S.gmail && S.gmail.available === false) return S.gmail.message || "Gmail drafts are not set up on this server yet.";
     return "";
@@ -1576,18 +1582,46 @@
   }
   function plain(v) { return v == null || v === "" ? '<span class="cd-none-val">None</span>' : esc(v); }
 
+  /** Results waiting (#1104): the email or phone is empty and the results box below holds one of that kind to
+   *  pick. Only while the box is there (Find email's switch on; the server says false with it off anyway) and
+   *  the account is not archived (nobody picks there until it is restored: the box has no Use). */
+  function waitingField(kind) {
+    var f = S.find;
+    if (!f || archived() || !S.c) return false;
+    // The box's own flag (FindEmail's results_waiting_*), which every Use / Not them answer brings, beside
+    // the contact's still-empty field.
+    var mark = {}; mark["results_waiting_" + kind] = f["results_waiting_" + kind];
+    mark.email = S.c.email; mark.phone = S.c.phone; mark.phone_e164 = S.c.phone_e164;
+    return BD.waiting.on(mark, kind);
+  }
+  /** Opened from a list's "Found, pick one" (#1104, BD.waiting: its link ends in #cd-find): the results box,
+   *  Details unfolded on a phone, the focus on it. Once, on the first draw. */
+  function landOnFind() {
+    if (location.hash !== "#cd-find" || !$("cd-find")) return;
+    var fold = $("cd-details-fold");
+    if (fold) fold.open = true;
+    focusOn("#cd-find");
+  }
+
+  /** The empty field's link to the box, "Found on the web, pick one" (#1104). */
+  function waitingHtml(c, kind) {
+    return BD.waiting.linkHTML({ kind: kind, name: c.name, href: "#cd-find", page: true, act: "find-go" });
+  }
+
   function detailsHtml(c) {
     var phone = c.phone || c.phone_e164;
     var href = BD.telHref(c);
     var num = BD.fmtPhone(phone);
     var phoneVal = phone && href
-      ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>" : plain(phone);
+      ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>"
+      : !phone && waitingField("phone") ? waitingHtml(c, "phone") : plain(phone);
     // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
     if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
     // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8);
     // so is anyone's at an Archived account, until it is restored (#1019).
     var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
-      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
+      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>"
+      : !c.email && waitingField("email") ? waitingHtml(c, "email") : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
@@ -1819,6 +1853,9 @@
     Api.post(Api.path("contacts", S.id, "found-details", d.id, "not-them"), {}).then(function (r) {
       setFind(r.find_email);
       redrawFind();
+      // The last email to pick gone: Draft email's reasons (the header's and each call's) say to add one now.
+      syncHeadDraft();
+      if (!S.editing) redrawHistory();
       focusOn("#cd-find", "#cd-det-h");
       BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
     }, function (e) { setBusy(btn, false); fail(e); });
@@ -2502,6 +2539,9 @@
       case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "gmail-draft": startDraft(draftEntry(btn)); break;
+      // Results waiting's link (#1104): to the results box, the focus on it (a link to #cd-find alone would
+      // only scroll there).
+      case "find-go": e.preventDefault(); focusOn("#cd-find", "#cd-det-h"); break;
       case "find-use": useFound(btn, false); break;
       case "find-not-them": notThem(btn); break;
       case "find-confirm": settleFound(btn, "confirm"); break;
@@ -2606,6 +2646,7 @@
       S.settings = r[0];
       S.gmail = r[2];
       render();
+      landOnFind();
       if (S.canSend) resumeDraft(BD.gmail.takeReturn());
       takeAddEmail();
       return loadOthers().then(redrawOthers);

@@ -153,6 +153,8 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "primary": false,
   "unconfirmed_email": null,
   "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://prairiefoldfoods.example.com/contact", "found": true },
+  "results_waiting_email": false,
+  "results_waiting_phone": false,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -195,6 +197,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `cadence_from` | date\|null | *derived* the Central day the contact's account was last restored from archive (#1017, `companies.cadence_from`), or `null` when it never was. The cadence starts fresh from it (#1018): `next_due_date`, `cadence_status`, `attempts_since_live`, the maintenance due date and the score's cadence part ("Restored 3 weeks ago; needs 4 a year") count from it when it is later than the last live talk. "Never contacted" still applies to anyone never reached. Full Contact only. |
 | `primary` | bool | *derived* the contact is a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first there; an account may have several. Stored on the person (`contacts.primary_at` / `primary_by`, migration 026; the view's `is_primary`). A company change clears it; a merge keeps it. Set with `PUT /api/bd/contacts/{id}/primary`. |
 | `unconfirmed_email`, `unconfirmed_phone` | object\|null | *derived* the **Unconfirmed email** / **Unconfirmed phone** (#1066, spec #1064, GLOSSARY.md): the field holds the value the Nightly search filled in, and nobody has pressed Confirmed. `{found_detail_id, source_url, found}`: the Found detail it came from (see Find email), the page (http or https, or `null`) and `found` (`true` "Found on <page>"; `false` with a page: a guess from the company website's email pattern; `false` with none: a guess from co-workers' emails). `null` when the field is normal or empty. Worked out from the Found detail, never stored on the contact: the email compared in lower case, the phone in E.164, so writing a different value anywhere (Details, Use, the Workbook import's phone update, the Unmatched call attach with `save_number`) turns it normal, saving the same value keeps it, and clearing the field ends it. While unconfirmed the value counts as empty for every match (#1070, `backend/bd/matching.py`): the possible-duplicate check (`GET /api/bd/contacts/duplicates`, Add contact, Details, Use, Add to BD), Potential BD Contacts' "already in BD" and company by email domain, the company email pattern Find email tells Claude, the hints on Likely duplicate accounts and the Workbook import's match. Free-text search (`?q=`, `/api/bd/contacts/search`) still finds it. Settled with `POST .../found-details/{detail_id}/confirm-value` (Confirmed, which then runs the possible-duplicate check) or `.../remove-value` (Wrong, remove). Not `confirmed`, which is about the contact. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
+| `results_waiting_email`, `results_waiting_phone` | bool | *derived* **Results waiting** (#1104, spec #1102 S1, GLOSSARY.md): the field is empty (null or only spaces; the phone is the text shown, not `phone_e164`) and the contact has at least one Found detail of that kind still `shown` (not `used`, not `not_them`, not `filled`): a result the Nightly search's fill passed over (a generic address, a company line, a co-worker's phone, a phone guess) or one left after Wrong, remove. `false` when the field holds a value (confirmed or unconfirmed), when every detail of that kind is used, Not them or filled, and when nothing was found or no search has run. Worked out from the found details on every read, never stored, like the unconfirmed marks. `false` with Find email's switch off (`BD_FIND_EMAIL_ENABLED`): there is no results box then and Use is refused, so nothing can be picked. The pages draw it in BD's caution style, in words ("Found on the web, pick one" on the contact page, linking to the results box; "Found, pick one" on the lists, linking to the contact page's results box, `#cd-find`) instead of "None", "No email" or "No phone". Still served `true` on an Archived account's people: the pages do not draw it there (nobody can Use a result until the account is restored). Picking is Use (a confirmed value), which ends it; so does typing a value in Details or Not them on the last shown one; clearing the field in Details starts it again. Also in FindEmail. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -219,7 +222,9 @@ Used inside tasks and lists that need just enough to act (call button, chips):
   "cadence_status": "on_track",
   "primary": false,
   "unconfirmed_email": null,
-  "unconfirmed_phone": null
+  "unconfirmed_phone": null,
+  "results_waiting_email": false,
+  "results_waiting_phone": false
 }
 ```
 
@@ -607,7 +612,9 @@ week built before it can hold two people at one company, and they are one row al
       "score": 48,
       "owner": { "id": 1, "name": "Avery Quill" },
       "unconfirmed_email": null,
-      "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://kestrelwoodgear.example.com/team", "found": true }
+      "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://kestrelwoodgear.example.com/team", "found": true },
+      "results_waiting_email": false,
+      "results_waiting_phone": false
     },
     {
       "id": 7,
@@ -630,7 +637,9 @@ week built before it can hold two people at one company, and they are one row al
       "score": 61,
       "owner": { "id": 1, "name": "Avery Quill" },
       "unconfirmed_email": null,
-      "unconfirmed_phone": null
+      "unconfirmed_phone": null,
+      "results_waiting_email": false,
+      "results_waiting_phone": true
     }
   ]
 }
@@ -1647,8 +1656,8 @@ listed. Nothing on it can be edited (D4). Twelve more fields:
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
 `last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact), `primary` (#1015,
-as on a Contact: a Primary contact, drawn gold), and `unconfirmed_email` / `unconfirmed_phone` (#1066, as
-on a Contact).
+as on a Contact: a Primary contact, drawn gold), `unconfirmed_email` / `unconfirmed_phone` (#1066, as
+on a Contact) and `results_waiting_email` / `results_waiting_phone` (#1104, as on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
@@ -1680,7 +1689,8 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
           "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
-          "maintenance_due_date": null, "primary": false, "unconfirmed_email": null, "unconfirmed_phone": null }
+          "maintenance_due_date": null, "primary": false, "unconfirmed_email": null, "unconfirmed_phone": null,
+          "results_waiting_email": false, "results_waiting_phone": false }
       ]
     }
   ]
@@ -2948,6 +2958,9 @@ A FindEmail:
   is `filled` and the field still holds it: the contact's Unconfirmed email or phone, and the page marks it
   "Filled in by the nightly search, not confirmed" with Confirmed and Wrong, remove instead of Use and Not
   them) and `run_id`.
+- `results_waiting_email`, `results_waiting_phone` (#1104): the contact's field of that kind is empty and at
+  least one `shown` detail of that kind is listed here to pick, the same test as the Contact's fields of
+  the same names. The page's empty field links to this box.
 
 Claude is given every value marked Not them on the contact, so it does not offer them again, and the
 server drops them again from whatever it returns: Not them is matched by contact, kind and value, so a
@@ -3009,7 +3022,7 @@ Use, Not them, Confirmed or Wrong, remove). The contact page reads the same from
 and does not poll this route. 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": true, "results_waiting_phone": false } }
 ```
 
 #### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
@@ -3034,7 +3047,7 @@ archived. Restore them first."`; 400 `{"replace": "Use true or false."}`; 404 `"
 of another contact's); 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": false, "results_waiting_phone": false } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)
@@ -3080,7 +3093,7 @@ answer and the refusals are Confirmed's above (with no `possible_duplicates`: an
 nobody): a value no longer in the field is refused, so a value a person typed is never emptied.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null, "results_waiting_email": false }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [], "results_waiting_email": false, "results_waiting_phone": false } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)
