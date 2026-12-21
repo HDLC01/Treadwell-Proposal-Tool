@@ -41,7 +41,11 @@
  *       person picked) | "decide" (straight to the saved state for a recommendation and/or a
  *       missed call; `interaction` {kind, outcome, occurred_at} is optional and only names the
  *       call: "Voicemail on Mon, Nov 2").
- *       onChange({type: "saved" | "confirmed" | "closed", result}).
+ *       onChange({type: "saved" | "confirmed" | "closed", result, noAnswer, iid}).
+ *       noAnswer (#990) is the saved entry's company's No-answer email as the server last answered it
+ *       (the POST's or PATCH's `no_answer_email`, or null) and iid the saved entry's id: This Week opens
+ *       the email once the sheet has closed when it is due, for_me, and its id is iid. While it is due
+ *       for this entry, the sheet hides its own "Send a follow-up?" card (one question, not two).
  *   BDCall.close(); BDCall.isOpen();
  *   BDCall.decide(el, {contact, recommendation, missed, interaction, aiEnabled, canSend, onChange,
  *                      size})
@@ -98,6 +102,8 @@
     no_answer: "no answer", meeting: "a meeting", hosted: "a hosted event" };
 
   function isMissed(o) { return o === "voicemail" || o === "no_answer"; }
+  /** The No-answer email (#990) is due for the entry this sheet saved: its own follow-up card hides. */
+  function noAnswerDue(f) { var na = f.noAnswer; return !!(na && na.state === "due" && f.iid != null && na.id === f.iid); }
   function isMessage(o) { return BD.isMessageKind(o); }
   /** Which tiles stand for a saved outcome: "call", "meeting" or "message". */
   function tileSetOf(o) { return o === "meeting" || o === "hosted" ? "meeting" : isMessage(o) ? "message" : "call"; }
@@ -262,6 +268,7 @@
     this.savedStep = null;             // {action, date} once confirmed
     this.editor = null;
     this.last = null;                  // the last API answer
+    this.noAnswer = null;              // the company's No-answer email, as the last POST or PATCH answered it (#990)
     this.finished = false;             // the bar closed the sheet
     this.focusSel = null;
     this.logPast = !!this.o.logPast;   // Day and Minutes above the tiles (logged after the fact)
@@ -329,7 +336,7 @@
 
   Flow.prototype.emit = function (type) {
     if (typeof this.o.onChange === "function") {
-      try { this.o.onChange({ type: type, result: this.last }); } catch (e) { if (window.console) console.error(e); }
+      try { this.o.onChange({ type: type, result: this.last, noAnswer: this.noAnswer, iid: this.iid }); } catch (e) { if (window.console) console.error(e); }
     }
   };
 
@@ -751,7 +758,8 @@
       f.savedDir = isMessage(f.outcome) ? (i.direction || f.msgDir) : null;
       f.rec = (r && r.recommendation) || null;
       f.recState = f.rec ? "pending" : "none";
-      f.fuOn = !!(r && r.missed_call) && f.canSend;
+      f.noAnswer = (r && r.no_answer_email) || null;
+      f.fuOn = !!(r && r.missed_call) && f.canSend && !noAnswerDue(f);
       f.focusSel = TOUCH[f.outcome] ? '[data-field="note"]' : '[data-act="change-outcome"]';
       render(f, host);
       f.emit("saved");
@@ -776,13 +784,14 @@
       f.savedDir = isMessage(key) ? f.msgDir : null;
       f.meetingSet = false; f.meetingSetSaved = false;
       if (r && r.recommendation) { f.rec = r.recommendation; f.recState = "pending"; f.custom = null; }
-      f.fuOn = isMissed(key) && f.canSend;
+      f.fuOn = isMissed(key) && f.canSend && !noAnswerDue(f);
       if (!f.fuOn) { f.channel = null; }
       f.focusSel = '[data-act="change-outcome"]';
       render(f, host);
       f.emit("saved");
     };
-    f.req("PATCH", BDApi.path("interactions", f.iid), patchFor(key, f.msgDir)).then(function () {
+    f.req("PATCH", BDApi.path("interactions", f.iid), patchFor(key, f.msgDir)).then(function (pr) {
+      if (pr && "no_answer_email" in pr) f.noAnswer = pr.no_answer_email || null;
       var k = f.kept;
       if (wasTouch && !nowTouch && k && (k.next_step || k.next_step_date || k.promised_date)) {
         return f.req("PATCH", BDApi.path("contacts", c.id), k);

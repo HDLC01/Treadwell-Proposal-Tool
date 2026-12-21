@@ -14,6 +14,10 @@ Who:
            or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
 
+POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email of the contact's company after
+the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
+the entry just logged (the Unanswered try that reached the count).
+
 One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call
 recorder already filed that call is the recorded call, changed (recorder.join_own_log), not a second
 row. The answer has the same shape either way.
@@ -26,7 +30,7 @@ from fastapi import Body, Depends
 
 from .. import auth, bizdate, db, errors, events, paging, recordings, serialize, web
 from .. import interactions_service as svc
-from .. import recorder
+from .. import no_answer, recorder
 
 router = web.make_router()
 
@@ -143,6 +147,9 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
                                       direction=direction, duration_s=duration, summary=summary,
                                       transcript=transcript)
         crow = svc.recompute_contact(conn, cid)
+        # The No-answer email of the contact's company after this entry (#990): due once the Unanswered try that
+        # reaches the count is logged, for the contact owner only (`for_me`), whoever logged it.
+        email = no_answer.for_contact(conn, cid, user["id"])
     # `task` is always null: logging never closes a row, only Done does (#1011). The contract keeps the
     # key (docs/bd/api-contract.md, POST /api/bd/interactions); no page reads it.
     return {
@@ -152,6 +159,7 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
         "task": None,
         "recommendation": serialize.recommendation(out["recommendation"]) if out["recommendation"] else None,
         "missed_call": out["missed_call"],
+        "no_answer_email": email,
     }
 
 
@@ -186,7 +194,8 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
         if "transcript" in body:
             changes["transcript"] = _text(body["transcript"], "transcript", svc.TRANSCRIPT_MAX, None)
         irow = svc.update_interaction(conn, row, changes)
-    return {"ok": True, "interaction": serialize.interaction(irow)}
+        email = no_answer.for_contact(conn, row["contact_id"], user["id"])
+    return {"ok": True, "interaction": serialize.interaction(irow), "no_answer_email": email}
 
 
 @router.delete("/api/bd/interactions/{id}")

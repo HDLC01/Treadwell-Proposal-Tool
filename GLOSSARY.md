@@ -387,7 +387,7 @@ The ten rows a salesperson is given to call in one Monday-to-Sunday week: first 
 _Avoid_: The 10, weekly list, weekly-10, Troy's list. (The BD Admin page calls its Friday batch settings "Weekly call list" and its by-hand button "Make a weekly list now"; elsewhere say Weekly 10.)
 
 **Done**:
-A salesperson's own mark that a row on This Week is finished for the week, from the Done button on the row, on Next up or on the contact page. It is the only thing that makes a row done: logging never does, and neither does the planned email after unanswered tries (Hanz, 2026-12-15). It works on maintenance rows too. It logs nothing. The CRM keeps who pressed it, and the row, the contact page and the Done tab say "Done by <name>"; a row closed by a logged call before 2026-12-15 has no name. Undo puts the row back open. "N of 10 done" and the pace count it.
+A salesperson's own mark that a row on This Week is finished for the week, from the Done button on the row, on Next up or on the contact page. It is the only thing that makes a row done: logging never does, and neither does saving the No-answer email (Hanz, 2026-12-15). After that save, the pop-up's Saved view offers **Mark <Company> Done**, the same Done in one click, which is never pressed for the salesperson (Hanz, 2026-12-21). It works on maintenance rows too. It logs nothing. The CRM keeps who pressed it, and the row, the contact page and the Done tab say "Done by <name>"; a row closed by a logged call before 2026-12-15 has no name. Undo puts the row back open. "N of 10 done" and the pace count it.
 _Avoid_: Closed, cleared, completed, "Done, nothing to log" (the menu's old wording, from when a logged call also closed a row)
 
 **Done tab**:
@@ -416,7 +416,23 @@ _Avoid_: Pinned task, maintenance task
 
 **Miss**:
 A call to someone at a BD account that reached nobody: a voicemail, or a call nobody answered. Misses count for the whole BD account, whoever was called, by their Central date, and go back to 0 after a live talk with anyone there, or when the account is restored from archive. A BD account's misses are the tries part of its score. On the page they read as tries ("Never reached after 2 tries", "2 tries since the last live talk"), the words the salesperson already uses; in code and in talk about the rules, say miss.
-_Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts)
+_Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts), Unanswered try (that is what the No-answer email counts: its count goes back to 0 after any Real conversation or a saved email, and only from release day; a miss is the score's)
+
+**Unanswered try**:
+A try at an account that reached nobody, counted toward the No-answer email: a call nobody answered, or a voicemail we left (#990; emails and texts we sent and logged as "I sent it" join later). A call or voicemail they made to us is not one, and a note never is. Unanswered tries to anyone at the company add up for the whole account. The count starts after the latest of the account's last Real conversation, its last saved No-answer email, its cadence start and release day (the day the feature went live, so older history never counts), and it is worked out when it is read, never stored. A BD account needs 1.
+_Avoid_: Miss (that is the score's count of the same calls, reset only by a live talk), attempt, missed call
+
+**Touch**:
+A logged entry that counts as reaching someone: a call where someone talked (a meeting set included), a meeting or a hosted event. It is what interactions.counts_as_touch says. A voicemail, a call nobody answered, an email, a text, a note and a saved email draft never are.
+_Avoid_: Activity, contact (on its own), live talk (a touch is the entry; the Last live talk is its date)
+
+**Real conversation**:
+A Touch with anyone at the company, or an email or text they sent us: the same things the Last connection reads. It sets the account's Unanswered tries back to 0, so no No-answer email is due, and it ends a BD account's hold-off after its round's email. It never takes a row off This Week: only Done does.
+_Avoid_: Reply (an email or text they sent is one kind of it), live talk (that leaves out what they send us)
+
+**No-answer email**:
+The short email the CRM writes after the Unanswered try that reaches the count: "I tried to reach you today. Happy to talk when it suits you.", in the salesperson's voice, never a thank-you and never a list of the days tried. It goes To the person that try was to, and it is always that person's owner's: on This Week it opens by itself, already written by Claude, after the after-a-call box closes, for the owner only, and the old "Send a follow-up?" card is hidden for that try. The owner edits it and presses Save to Gmail drafts; it goes into their own Gmail drafts with their signature and the CRM never sends it. The contact's history shows "No-answer email drafted". Saving it is the round's email: the count starts again from 0, the row stays open (only Done takes it off; the Saved view offers Mark <Company> Done), and an account gets at most one a week, so a later try that week makes the next one due on Monday.
+_Avoid_: Follow-up email draft (that is the thank-you after a talk), auto email, missed-call email
 
 **BD Admin page**:
 The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls, sees past Workbook imports, merges Likely duplicate accounts or keeps them apart, and undoes a merge. Its sections (renamed 2026-12-08) are People, Weekly call list, Goals and what counts, Dropdown choices, Phone, Call recorders, Spreadsheet imports and Duplicate companies ("Same company?" pairs with Merge and Not the same, and Undo merge under Recently merged). It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
@@ -459,7 +475,7 @@ The two or three plain lines Claude writes on top of a Recorded call from its tr
 _Avoid_: Notes, recap (that is a follow-up email), AI summary
 
 **Follow-up email draft**:
-A short thank-you email after a logged call, saved in the salesperson's own Gmail drafts for them to check and send from Gmail. A person asks for it with "Draft follow-up email" on the call, or with "Draft email" in the contact page's header, which writes from the contact's newest call that has a summary or, when there is none, a short check-in that never pretends a call happened; Claude writes it from the Call summary, the contact's name and company and their last few notes (never the transcript), in the salesperson's voice: thanks, what was agreed, the next step. The person edits it, then "Save to Gmail drafts" adds their own Gmail signature and gives an "Open in Gmail" link. The CRM never sends it. The contact's history shows a quiet "Email drafted" line, which never counts as a touch. Each salesperson connects their Gmail once (their Gmail connection); "Disconnect Gmail" in their account menu ends it, and BD Admin shows who is connected.
+A short thank-you email after a logged call, saved in the salesperson's own Gmail drafts for them to check and send from Gmail. A person asks for it with "Draft follow-up email" on the call, or with "Draft email" in the contact page's header, which writes from the contact's newest call that has a summary or, when there is none, a short check-in that never pretends a call happened; Claude writes it from the Call summary, the contact's name and company and their last few notes (never the transcript), in the salesperson's voice: thanks, what was agreed, the next step. The person edits it, then "Save to Gmail drafts" adds their own Gmail signature and gives an "Open in Gmail" link. The CRM never sends it. The contact's history shows a quiet "Email drafted" line, which never counts as a touch. It is not the No-answer email, which is written after an Unanswered try, when nobody was reached. Each salesperson connects their Gmail once (their Gmail connection); "Disconnect Gmail" in their account menu ends it, and BD Admin shows who is connected.
 _Avoid_: Sending an email, auto email, Gmail sync
 
 **Web-only Claude call**:

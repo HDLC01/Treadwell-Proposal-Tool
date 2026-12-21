@@ -18,7 +18,7 @@
  *
  *   BDDraft.open({key, contact, fromCall, title, from, to, source, sourceFor, waitText, again, preview,
  *                 save, connectTo, auto, returnFocus, refocus, saved, gmailRefused, addressChanged,
- *                 companyRefused})
+ *                 companyRefused, savedAction})
  *       key           what the kept words belong to: a call's id, or "contact" for the header's. Every
  *                     caller shares ONE kept-words slot, matched on key alone (with `contact`, also on
  *                     the contact), so a new caller's keys must never equal another's: a plain number is
@@ -45,6 +45,9 @@
  *                     archived while the pop-up was closing (fields.company): the page reads it again.
  *       companyRefused(e) the company was archived since the page was drawn (#1019, fields.company):
  *                     the pop-up has closed (its words kept for after a restore); the page says why.
+ *       savedAction(answer) the save's answer -> {label, run()} or null: one more button on the Saved view
+ *                     beside Close (This Week's "Mark <Company> Done", #990); run() returns a promise, and
+ *                     the pop-up closes when it resolves (a failure is a toast and the button stays).
  *   BDDraft.isOpen()
  *
  * Every value goes in as text (BD.esc). No inline script or handler (the CSP).
@@ -160,6 +163,7 @@
       if (act === "gd-close") BD.sheet.close(sheet, "close");
       else if (act === "gd-retry") askClaude(sheet, o, st, b);
       else if (act === "gd-connect") connectFromSheet(sheet, o, b);
+      else if (act === "gd-saved-act") runSavedAction(sheet, st, b);
     });
     sheet.querySelector("form").addEventListener("submit", function (e) {
       e.preventDefault();
@@ -292,7 +296,8 @@
       st.saving = false;
       st.saved = true;
       if (!st.open) { BD.toast("Saved to your Gmail drafts.", { kind: "ok" }); return o.saved ? o.saved(false) : null; }
-      showSaved(sheet, r.draft || {});
+      st.action = o.savedAction ? o.savedAction(r || {}) : null;
+      showSaved(sheet, r.draft || {}, st.action);
       return Promise.resolve(o.saved ? o.saved(true) : null).then(null, function () { /* the email is saved; History shows it next time */ });
     }, function (e) {
       st.saving = false;
@@ -336,8 +341,21 @@
     });
   }
 
-  /** "Saved to your Gmail drafts", with Open in Gmail (Google's own address only) and Close. */
-  function showSaved(sheet, d) {
+  /** The Saved view's own button (savedAction): run it, then close the pop-up; a failure is a toast. */
+  function runSavedAction(sheet, st, btn) {
+    if (!st.action || btn.classList.contains("is-busy")) return;
+    setBusy(btn, true);
+    Promise.resolve(st.action.run()).then(function () {
+      BD.sheet.close(sheet, "done");
+    }, function (e) {
+      setBusy(btn, false);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
+  /** "Saved to your Gmail drafts", with Open in Gmail (Google's own address only), Close and the page's
+   *  own `action` (savedAction), when it gave one. */
+  function showSaved(sheet, d, action) {
     var url = /^https:\/\/mail\.google\.com\//.test(String(d.gmail_url || "")) ? d.gmail_url : "";
     var done = sheet.querySelector("#cd-gd-done");
     sheet.querySelector("#cd-gd-form").hidden = true;
@@ -349,7 +367,10 @@
       (url ? '<a class="btn btn-primary cd-gd-open" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' +
         ico("external", 18) + "Open in Gmail</a>" : "");
     done.hidden = false;
-    sheet.querySelector("#cd-gd-bar").innerHTML = '<button type="button" class="btn" data-act="gd-close">Close</button>';
+    var bar = sheet.querySelector("#cd-gd-bar"), act = !!(action && action.label);
+    bar.classList.toggle("cd-gd-bar-act", act);
+    bar.innerHTML = '<button type="button" class="btn" data-act="gd-close">Close</button>' +
+      (act ? '<button type="button" class="btn cd-gd-saved-act" data-act="gd-saved-act">' + ico("check", 18) + esc(action.label) + "</button>" : "");
     BD.announce("Saved to your Gmail drafts.");
     focusOn(done.querySelector(".cd-gd-open") || done.querySelector("#cd-gd-done-title"));
   }

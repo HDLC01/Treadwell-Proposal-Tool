@@ -96,7 +96,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query
 
-from .. import appsettings, bizdate, company_facts, db, errors, paging, priority, serialize, web, weekly
+from .. import appsettings, bizdate, company_facts, db, errors, no_answer, paging, priority, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
 from ..contacts_service import RESTORE_FIRST, account_owner_refs, archived_company_of
@@ -201,9 +201,10 @@ def person_score(person, company) -> Any:
     return priority.score(person, facts, person["as_of"])["score"]
 
 
-def week_rows(conn, owner_id, tasks, batches) -> list:
+def week_rows(conn, owner_id, tasks, batches, me_id=None) -> list:
     """The WeekRows of a week (`tasks`: its Task objects in list order, `batches`: its TaskBatches),
-    in the order of each row's first task."""
+    in the order of each row's first task. Each row carries its company's Unanswered tries and No-answer
+    email (#990, bd/no_answer.py), `for_me` for `me_id` (who is looking)."""
     fridays = [b["id"] for b in batches if b["kind"] == "friday"]
     live = fridays[-1] if fridays else None
     kinds = {b["id"]: b["kind"] for b in batches}
@@ -217,6 +218,7 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
     people = load_row_people(conn, owner_id, company_ids, {t["contact"]["id"] for t in tasks})
     flagged = company_facts.flagged(conn, [t["id"] for t in tasks])
     owner_of = account_owner_refs(conn, company_ids)
+    emails = no_answer.load(conn, company_ids, me_id)
     out = []
     for (place, company_id), row in groups.items():
         task_of: dict = {}
@@ -235,7 +237,8 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,
-                                      account_owner=owner_of.get(company_id), category=tab))
+                                      account_owner=owner_of.get(company_id), category=tab,
+                                      no_answer=emails.get(company_id)))
     return out
 
 
@@ -266,8 +269,9 @@ def owner_pace(conn, owner_id) -> dict:
     return pacemod.pace(tasks, row["today"], row["pace_start"], row["done_before_crm"])
 
 
-def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
-    """The WeekView (docs/bd/api-contract.md) of `owner` for the week starting `week_start`."""
+def week_view(conn, owner: dict, week_start: _dt.date, me: dict | None = None) -> dict:
+    """The WeekView (docs/bd/api-contract.md) of `owner` for the week starting `week_start`, as `me` sees it
+    (the rows' No-answer email is `for_me` only for its owner)."""
     from psycopg import sql
 
     week_end = bizdate.add_days(week_start, 6)
@@ -280,7 +284,7 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
     # One row per company (#828). The headline counts every row of the live Friday batch, its
     # maintenance rows included (#859): the latest batch (a forced re-run's replaced one is still
     # listed, not counted). "Due now": the open maintenance rows, one per company, any batch.
-    rows = week_rows(conn, owner["id"], tasks, batches)
+    rows = week_rows(conn, owner["id"], tasks, batches, (me or {}).get("id"))
     progress = pacemod.weekly_progress([r for r in rows if r["section"] == "ten"])
     due_count = sum(1 for r in rows if r["kind"] == "maintenance" and r["status"] == "open")
 
@@ -437,7 +441,7 @@ def get_week(owner: str | None = Query(None), week_start: str | None = Query(Non
         if me.get("role") == "salesperson" and who["id"] != me["id"]:
             raise errors.forbidden("You can see only your own week.")
         ws = _parse_week_start(week_start)
-        return {"ok": True, "week": week_view(conn, who, ws)}
+        return {"ok": True, "week": week_view(conn, who, ws, me)}
 
 
 # ── POST /api/bd/week/ten-more ───────────────────────────────────────────────────────────────
@@ -461,7 +465,8 @@ def give_another(body: Any = Body(None), me: dict = Depends(require_role("salesp
             added = weekly.another(conn, who, today)
         except weekly.NothingLeft:
             raise errors.conflict("Everyone on your list is already covered this week.") from None
-        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today)), "task_id": added["task_ids"][0]}
+        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today), me),
+                "task_id": added["task_ids"][0]}
 
 
 # ── the task buttons ─────────────────────────────────────────────────────────────────────────

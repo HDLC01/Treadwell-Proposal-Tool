@@ -149,6 +149,12 @@ WEEK_ROW_SPEC = {
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
+    "tries": opt(is_dict), "no_answer_email": opt(is_dict),
+}
+NO_ANSWER_SPEC = {
+    "id": is_int, "company_id": is_int, "contact_id": is_int, "to": is_dict, "owner": opt(is_dict),
+    "tries": is_int, "needed": is_int, "state": is_str, "kind": opt(is_str), "blocked": opt(is_dict),
+    "for_me": is_bool,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,
@@ -215,6 +221,7 @@ CONTRACT_EXAMPLES = {
     "task_batch": (BATCH_SPEC, _contract_batch),
     "week_row": (WEEK_ROW_SPEC, lambda: _block_after("### WeekRow")),
     "week_row_person": (WEEK_ROW_PERSON_SPEC, lambda: _block_after("### WeekRow")["people"][0]),
+    "no_answer": (NO_ANSWER_SPEC, lambda: _block_after("### NoAnswer")),
     "recommendation": (RECOMMENDATION_SPEC, lambda: _block_after("### Recommendation")),
     "followup_draft": (FOLLOWUP_SPEC, lambda: _block_after("### FollowupDraft")),
     "potential_contact": (POTENTIAL_SPEC, lambda: _block_after("### PotentialContact\n")),

@@ -1594,8 +1594,11 @@
     BD.store.del(CALL_KEY, { session: true });
     var res = ev && ev.result;
     if (!res) return;                                 // closed with nothing sent: nothing changed
+    var na = noAnswerFor(ev);
     // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
+      // The No-answer email this entry made due opens once the after-a-call box has closed (#990).
+      if (na && !window.BDCall.isOpen()) { openNoAnswer(r, na); return; }
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
       if (window.BDCall.isOpen() || (a && a !== document.body && document.contains(a))) return;
@@ -1604,6 +1607,66 @@
         if (n.tagName === "H1" && !n.hasAttribute("tabindex")) n.setAttribute("tabindex", "-1");
         try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); }
       }
+    });
+  }
+
+  // ── The No-answer email (#990, spec #988) ─────────────────────────────────────────────────────
+  // A call nobody answered or a voicemail we left, at a BD account, makes the company's No-answer email
+  // due (NoAnswer, docs/bd/api-contract.md). The after-a-call sheet hands it over (ev.noAnswer, with the
+  // saved entry's id): when it is due, it is mine (for_me: the contact's owner alone), and the entry just
+  // logged is the try that made it due, the draft pop-up (BDDraft) opens by itself, already written, once
+  // the sheet has closed, and once per email on this page. Saving it leaves the row open; its Saved view
+  // offers "Mark <Company> Done", the row's own Done, never pressed for the person.
+  var naOpened = {};
+
+  /** The No-answer email an after-a-call event should open, or null. */
+  function noAnswerFor(ev) {
+    var na = ev && ev.noAnswer;
+    if (!na || na.state !== "due" || na.for_me !== true || ev.iid == null || na.id !== ev.iid) return null;
+    return naOpened[na.id] ? null : na;
+  }
+
+  function openNoAnswer(r, na) {
+    if (!window.BDDraft || window.BDDraft.isOpen() || naOpened[na.id]) return;
+    naOpened[na.id] = true;
+    var to = na.to || {};
+    var home = function () { return callFocusTarget(r); };
+    BD.gmail.status().then(function (g) {
+      if (window.BDDraft.isOpen() || window.BDCall.isOpen()) return;
+      window.BDDraft.open({
+        key: "noanswer:" + na.id,
+        title: "No-answer email to " + (BD.firstName(to) || "them"),
+        from: g && g.connected && g.email ? g.email : "",
+        to: { name: to.name, email: to.email },
+        source: null,
+        waitText: "Claude is writing the email...",
+        preview: function () { return BDApi.post("/api/bd/no-answer-emails/preview", { contact_id: na.contact_id }); },
+        save: function (w) {
+          return BDApi.post("/api/bd/no-answer-emails", { contact_id: na.contact_id, subject: w.subject, body: w.body });
+        },
+        connectTo: "/bd/",
+        auto: true,
+        returnFocus: home,
+        refocus: function () { focusShown(['[data-task="' + r.id + '"] [data-act="call"]']); },
+        saved: function () { return refreshAll([na.contact_id]); },
+        savedAction: function (ans) {
+          var row = ans && ans.row;
+          if (!row || row.status !== "open" || row.task_id == null) return null;
+          var name = (row.company && row.company.name) || companyName(r);
+          return {
+            label: "Mark " + name + " Done",
+            run: function () {
+              return BDApi.post(BDApi.path("tasks", row.task_id, "done")).then(function () {
+                toast(name + " is done.", { kind: "ok" });
+                refreshAll([]);
+              });
+            },
+          };
+        },
+        gmailRefused: function () { BD.gmail.status(true).then(function (gs) { if (gs) BD.gmail.set(gs); }); },
+        addressChanged: function () { refreshAll([na.contact_id]); },
+        companyRefused: function (e) { fail(e); refreshAll([]); },
+      });
     });
   }
 
