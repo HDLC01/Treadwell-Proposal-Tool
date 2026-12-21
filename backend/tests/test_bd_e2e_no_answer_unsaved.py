@@ -79,10 +79,22 @@ class Browserside:
     def __init__(self, base, url):
         self.base, self.url = base, url
         self.asked = []                     # [(path, body)]
+        self.hold_status = False            # True: GET /api/bd/gmail waits in `held` until release_status()
+        self.held = []
+
+    def release_status(self):
+        """Answer every Gmail status held since hold_status was set, and stop holding."""
+        self.hold_status = False
+        held, self.held = self.held, []
+        for route in held:
+            self.answer(route)
 
     def answer(self, route):
         req = route.request
         path = re.sub(r"^https?://[^/]+", "", req.url).split("?")[0]
+        if path == "/api/bd/gmail" and self.hold_status:
+            self.held.append(route)
+            return None
         body = json.loads(req.post_data) if req.post_data else None
         self.asked.append((path, body))
         if path == "/api/bd/gmail":
@@ -312,10 +324,20 @@ def test_not_connected_connect_gmail_comes_back_with_the_pop_up_open_again(page_
         back.append(side.paths("/api/bd/gmail/connect")[-1]["return_to"])
         side.google(route, back[-1])
     pg.route(re.compile(r"^https://accounts\.google\.com/"), google)
+    # The Gmail status the pop-up waits on is held until "Gmail connected." shows, so the pop-up always opens
+    # AFTER the toast: opening it must not wipe the confirmation (it did, whenever the page loaded quickly).
+    side.hold_status = True
     to_google_and_back(pg, connect.click)
     assert back == ["/bd/?noanswer=%d" % iid], back
-    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nWords kept across Google.")
     expect(toasts(pg)).to_contain_text("Gmail connected.")
+    side.release_status()
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nWords kept across Google.")
+    pg.wait_for_timeout(500)                                   # a cleared toast is gone (or leaving) by now
+    live = pg.locator("#bd-toasts .toast:not(.toast-out)")
+    if viewport is PHONE:
+        expect(live).to_have_count(0)    # every sheet clears the toasts on a phone (BD.sheet), so none covers Save
+    else:
+        expect(live).to_contain_text("Gmail connected.")
     assert "noanswer" not in pg.url and "gmail=" not in pg.url, pg.url
     assert len(side.paths("/api/bd/no-answer-emails/preview")) == 1
     pg.keyboard.press("Escape")

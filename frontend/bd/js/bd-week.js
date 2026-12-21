@@ -1717,8 +1717,9 @@
 
   /** The pop-up for `na` on row `r`: opened by itself (`byButton` false: once per email on this page, after
    *  a call box or on load) or by the row's Write the email (`byButton`: any time, on the words kept in this
-   *  tab when it was closed unsaved). */
-  function openNoAnswer(r, na, byButton) {
+   *  tab when it was closed unsaved). `keepToasts`: back from Google, where the only toast is the Gmail result
+   *  ("Gmail connected."), which the person must still read; every other opening clears the toasts first. */
+  function openNoAnswer(r, na, byButton, keepToasts) {
     if (!window.BDDraft || window.BDDraft.isOpen() || naAsking[na.id] || (!byButton && naOpened[na.id])) return;
     naAsking[na.id] = true;
     var to = na.to || {};
@@ -1734,7 +1735,7 @@
       if (naPending === na.id) naPending = null;
       naOpened[na.id] = true;
       // The call box's toast ("...waits in Next steps", Show the sheet) would sit over the pop-up's buttons.
-      BD.clearToasts();
+      if (!keepToasts) BD.clearToasts();
       window.BDDraft.open({
         key: "noanswer:" + na.id,
         title: "No-answer email to " + (BD.firstName(to) || "them"),
@@ -1840,7 +1841,7 @@
     } catch (e) { /* the address keeps it */ }
     if (BD.gmail.takeReturn() !== "connected") return true;
     var hit = naRowOf(id);
-    if (hit && naWritable(hit.na)) openNoAnswer(hit.r, hit.na, false);
+    if (hit && naWritable(hit.na)) openNoAnswer(hit.r, hit.na, false, true);
     return true;
   }
 
