@@ -45,13 +45,13 @@ BD_SHELL = ["/bd/js/bd-api.js", "/bd/js/bd-shared.js", "/bd/js/bd-core.js"]
 # Each BD page's own scripts after the BD shell, listed explicitly: a page missing here fails
 # test_script_order (no silent default). A ticket that moves a page adds its row.
 PAGE_SCRIPT = {
-    # This Week (#807): the after-a-call sheet, then the page.
-    "bd/index.html": ["/bd/js/bd-call.js", "/bd/js/bd-week.js"],
+    # This Week (#807): the after-a-call sheet, the draft pop-up (#989), then the page.
+    "bd/index.html": ["/bd/js/bd-call.js", "/bd/js/bd-draft.js", "/bd/js/bd-week.js"],
     # Contacts (#810).
     "bd/contacts.html": ["/bd/js/bd-contacts.js"],
-    # One contact (#808): This Week's call sheet (the one copy), Record a Call (#884) and its transcript
-    # (#885: Whisper's seam, then the transcript), then the page.
-    "bd/contact.html": ["/bd/js/bd-countries.js", "/bd/js/bd-call.js", "/bd/js/bd-record.js",
+    # One contact (#808): This Week's call sheet (the one copy), the draft pop-up (#989, This Week's too),
+    # Record a Call (#884) and its transcript (#885: Whisper's seam, then the transcript), then the page.
+    "bd/contact.html": ["/bd/js/bd-countries.js", "/bd/js/bd-call.js", "/bd/js/bd-draft.js", "/bd/js/bd-record.js",
                         "/bd/js/bd-whisper.js", "/bd/js/bd-transcribe.js", "/bd/js/bd-contact.js"],
     # Add a contact (#808).
     "bd/add.html": ["/bd/js/bd-countries.js", "/bd/js/bd-add.js"],
