@@ -1,10 +1,24 @@
 /* Potential BD Contacts, /bd/review.html (#809 moved the page in; #1024 builds its list, spec #1022).
  *
  * One card per person the tool sent a proposal to in the last 90 days, on the Direct or the GC
- * pipeline, who is not in BD yet: their name, company, email and phone, and their proposals newest
- * first (project, scope, pipeline, Bid, sent date, Won / Lost / Waiting). Three tabs, To review, Added
+ * pipeline, who is not in BD yet: their name, company, email and phone. Three tabs, To review, Added
  * and Not added, each with its count of everyone on it (the search and the filter do not change it: a
- * count says how many are left to decide, as the Contacts page's tab counts do).
+ * count says how many are left to decide, as the Contacts page's tab counts do). A person under two
+ * boxes counts once.
+ *
+ * GROUPED BY PROJECT (#1092, spec #1089): the page lists projects, the way the Contacts page lists people
+ * under their accounts. Each sent proposal (one project id) is a box: its head is the project name (and
+ * the scope name when it has several scopes), Direct or GC, the Bid, the sent date and Won / Lost /
+ * Waiting, from the newest send any card carries for it; the boxes go newest sent first. Under it, the
+ * cards of the people on the tab that it went to, by name A to Z, then the nameless by email. A person on
+ * two proposals is under both boxes, and their card is still one item by email: Edit, Add, Not a BD
+ * contact and Move back swap that one item, so every box they are under redraws from it at once, and an
+ * owner pick is kept by email, so it is the same pick in every box. A decided person whose card carries
+ * no proposal at all (only a decision copied from the old BD review) is in a last box, "No proposal on
+ * record". The grouping runs here over the one answer: the API does not change. Search matches a person;
+ * the All / Direct / GC filter matches a box (its proposal's pipeline); a box shows when someone in it is
+ * on the tab and matches. Ids are per box and card, the Edit form opens in the box where Edit was pressed,
+ * and focus after an action stays in the box the action was taken in.
  *
  * ONE LOAD: GET /api/bd/review/candidates, with no query string, gives every tab. The search (name,
  * company or email) and the All / Direct / GC filter run here over that answer: nothing typed on this
@@ -95,6 +109,8 @@
   ];
   // An account's kind (#1091, the answer's `account_kind` and `added_as`), in the page's words.
   var KIND_WORDS = { bd: "BD account", maintenance: "Maintenance account" };
+  // The last box (#1092): the decided people whose card carries no proposal at all.
+  var NO_PROPOSAL = "none";
   var COMPANY_HINTS = {
     email: "A guess from the email address.",
     bd: "Their email matches this BD account.",
@@ -109,9 +125,11 @@
   var loadSeq = 0;
   var loaded = false;
   var can = {};
-  // The card open for a correction: its email, and what is typed in its boxes (kept across a redraw,
-  // so a search or a tab change while editing loses nothing).
+  // The card open for a correction: its email, the project box it opened in (#1092: the same person may be
+  // under two), and what is typed in its boxes (kept across a redraw, so a search or a tab change while
+  // editing loses nothing).
   var editing = null;
+  var editingIn = null;
   var draft = null;
   // The card whose Save is out (its email), or null: one save at a time.
   var saving = null;
@@ -178,13 +196,58 @@
     return words.every(function (w) { return hay.indexOf(w) !== -1; });
   }
 
-  /** The pipeline filter: a person shows on Direct or GC when one of their proposals is on it. */
-  function matchesPipe(p) {
-    if (pipe === "all") return true;
-    return (p.proposals || []).some(function (x) { return x.pipeline === pipe; });
+  /** A proposal's pipeline in the page's words: "gc", else "direct" (the head's pill says the same). */
+  function pipeOf(x) { return x && x.pipeline === "gc" ? "gc" : "direct"; }
+
+  /** The pipeline filter goes by the box (#1092): its proposal is on the picked pipeline. The box of people
+   *  with no proposal on record is on neither. */
+  function matchesPipe(b) { return pipe === "all" || (!!b.head && pipeOf(b.head) === pipe); }
+
+  /** A proposal's project box: its project id, or for a line with none its name and send. */
+  function keyOf(x) {
+    return x.project_id != null && String(x.project_id) !== "" ? "p:" + x.project_id
+      : "n:" + trim(x.project_name) + "|" + String(x.sent_at || "");
+  }
+  function sentMs(x) { var t = x ? Date.parse(x.sent_at) : NaN; return isNaN(t) ? 0 : t; }
+
+  /** People inside a box (spec open question 3): by name A to Z, then the nameless by email. */
+  function byPerson(a, b) {
+    var na = trim(a.name), nb = trim(b.name);
+    if (!na !== !nb) return na ? -1 : 1;
+    return na.localeCompare(nb, undefined, { sensitivity: "base" }) || String(a.email).localeCompare(String(b.email));
   }
 
-  function filtered() { return items.filter(function (p) { return matchesPipe(p) && matchesQuery(p); }); }
+  /** Every project box over the whole list, every tab: its key, its head (the newest send of it any card
+   *  carries) and everyone it went to; newest sent first, the No proposal on record box last. */
+  function projects() {
+    var byKey = {}, list = [];
+    function put(key, x, p) {
+      var b = byKey[key];
+      if (!b) { b = byKey[key] = { key: key, head: x, people: [] }; list.push(b); }
+      else if (x && sentMs(x) > sentMs(b.head)) b.head = x;
+      if (b.people.indexOf(p) === -1) b.people.push(p);
+    }
+    items.forEach(function (p) {
+      var props = p.proposals || [];
+      if (!props.length) put(NO_PROPOSAL, null, p);
+      props.forEach(function (x) { put(keyOf(x), x, p); });
+    });
+    return list.sort(function (a, b) {
+      if (!a.head !== !b.head) return a.head ? -1 : 1;
+      return sentMs(b.head) - sentMs(a.head) ||
+        trim(a.head && a.head.project_name).localeCompare(trim(b.head && b.head.project_name)) ||
+        (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    });
+  }
+
+  /** The boxes the tab shows: those on the picked pipeline with someone on the tab who matches the search,
+   *  each with only those people. */
+  function shownBoxes() {
+    return projects().filter(matchesPipe).map(function (b) {
+      var people = b.people.filter(function (p) { return p.state === view && matchesQuery(p); }).sort(byPerson);
+      return people.length ? { key: b.key, head: b.head, people: people } : null;
+    }).filter(Boolean);
+  }
 
   function updateCounts() {
     var n = { to_review: 0, added: 0, not_a_bd_contact: 0 };
@@ -195,16 +258,20 @@
     });
   }
 
-  function proposalHtml(x) {
+  /** A project box's head (#1092), in the words the card's proposal line used: the project (and its scope),
+   *  Direct or GC, the Bid, the sent date and Won / Lost / Waiting. `hid` is its heading's id. */
+  function boxHeadHtml(x, hid) {
+    if (!x) return '<div class="rv-proj-head"><h2 class="rv-proj-name" id="' + hid + '">No proposal on record</h2></div>';
     var name = trim(x.project_name) || "Untitled project";
     var scope = trim(x.scope_name);
     var outcome = OUTCOME_PILL[x.outcome] ? x.outcome : "Waiting";
-    return '<li class="rv-prop">' +
-      '<div class="rv-prop-what"><span class="rv-project">' + esc(name) + (scope ? '<span class="rv-scope"> · ' + esc(scope) + "</span>" : "") +
-      "</span>" + BD.pill("outline", x.pipeline === "gc" ? "GC" : "Direct") + "</div>" +
+    return '<div class="rv-proj-head">' +
+      '<div class="rv-prop-what"><h2 class="rv-proj-name" id="' + hid + '">' + esc(name) +
+      (scope ? '<span class="rv-scope"> · ' + esc(scope) + "</span>" : "") + "</h2>" +
+      BD.pill("outline", pipeOf(x) === "gc" ? "GC" : "Direct") + "</div>" +
       '<div class="rv-prop-facts"><span class="rv-money">' + esc(BD.money(x.bid)) + "</span>" +
       '<span class="rv-date">Sent ' + esc(BD.fmtBizDate(x.sent_at)) + "</span>" +
-      BD.pill(OUTCOME_PILL[outcome], outcome) + "</div></li>";
+      BD.pill(OUTCOME_PILL[outcome], outcome) + "</div></div>";
   }
 
   /** The correction form, in place on the card (#1026): name, company and phone, Save and Cancel. A form
@@ -282,7 +349,10 @@
     var who = esc(name || p.email);
     var off = busy() ? " disabled" : "";
     var aside = deciding === p.email;
-    var addOff = off || (noOwner(p) ? " disabled" : "");
+    // Their form is open in another box (#1092): Add and Not a BD contact wait for its Save or Cancel, and
+    // Edit here moves the form to this box with what was typed.
+    var held = off || (editing === p.email ? " disabled" : "");
+    var addOff = held || (noOwner(p) ? " disabled" : "");
     var picker = "";
     if (picksOwner() && mayAdd(p)) {
       var id = "rv-o-" + i, pick = ownerOf(p);
@@ -299,7 +369,7 @@
     return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
-      '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + off +
+      '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + held +
       (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact">' + BD.icon("user-x", 16) +
       "<span>Not a BD contact</span></button>" +
       (mayAdd(p) ? addBtnsHtml(p, i, name || p.email, addOff) : restoreHtml(p)) + "</div></div>";
@@ -337,29 +407,36 @@
       "<span>" + esc(words) + "</span></p>" + btn + "</div>";
   }
 
-  /** One person: who, how to reach them, and their proposals newest first. A person with
-   *  review_potential gets Edit on a To review card, which turns the card's details into a form. */
-  function cardHtml(p, i) {
+  /** One person under a project box (#1092): who and how to reach them (the box's head carries the
+   *  proposal). A person with review_potential gets Edit on a To review card, which turns the card's
+   *  details into a form, in the box `key` where Edit was pressed. `i` is "<box>-<card>", for the ids. */
+  function cardHtml(p, i, key) {
     var name = trim(p.name);
     var company = trim(p.company);
-    var props = p.proposals || [];
-    var open = editing === p.email && mayEdit(p);
+    var open = editing === p.email && editingIn === key && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
     var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name)
       : p.state === "added" ? addedFootHtml(p) : p.state === "not_a_bd_contact" ? asideFootHtml(p)
       : asleepOf(p) ? asleepFootHtml(p) : "";
-    return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
+    return '<article class="rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
       '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
-      '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
+      '<div class="rv-who"><h3 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h3>" +
       (company && !open ? '<div class="rv-company">' + esc(company) + "</div>" : "") +
       (p.company_note && !open ? (p.archived_account
         ? '<div class="rv-company-note is-archived">' + BD.icon("archive", 14) + "<span>" + esc(p.company_note) + "</span></div>"
         : '<div class="rv-company-note">' + esc(p.company_note) + "</div>") : "") +
-      '<div class="rv-reach">' + esc(p.email) + (open ? "" : phone) + "</div></div>" +
-      '<span class="rv-count">' + esc(BD.plural(props.length, "proposal")) + "</span></div>" +
+      '<div class="rv-reach">' + esc(p.email) + (open ? "" : phone) + "</div></div></div>" +
       (open ? editHtml(p, i) : "") +
-      '<ul class="rv-props" aria-label="Proposals sent to ' + esc(name || p.email) + '">' + props.map(proposalHtml).join("") + "</ul>" +
       foot + "</article>";
+  }
+
+  /** One project box (#1092): its head, then the cards of its people on the tab. `n` is its place. */
+  function boxHtml(b, n) {
+    var hid = "rv-h-" + n;
+    return '<section class="card rv-proj" data-key="' + esc(b.key) + '" aria-labelledby="' + hid + '">' +
+      boxHeadHtml(b.head, hid) +
+      '<div class="rv-people">' + b.people.map(function (p, k) { return cardHtml(p, n + "-" + k, b.key); }).join("") +
+      "</div></section>";
   }
 
   /** The empty tab: a check when there is nothing left to do, a quiet "i" when nothing matches or the
@@ -381,45 +458,60 @@
     var body = $("rv-body");
     body.setAttribute("aria-busy", "false");
     body.setAttribute("aria-label", VIEWS[view].label);
-    var list = filtered();
-    var shown = list.filter(function (p) { return p.state === view; });
+    var shown = shownBoxes();
     var empty = VIEWS[view].empty, quiet = true;
     if (items.some(function (p) { return p.state === view; })) empty = "No one matches.";
     else if (view === "to_review" && freshness === "offline") empty = "No one to show until the proposal list is back.";
     else quiet = false;
-    body.innerHTML = shown.length ? shown.map(cardHtml).join("") : emptyHtml(empty, quiet);
+    body.innerHTML = shown.length ? shown.map(boxHtml).join("") : emptyHtml(empty, quiet);
     updateCounts();
   }
 
   // ── correcting a card (#1026) ────────────────────────────────────────────────────────────────
-  function cardEl(email) {
-    var cards = document.querySelectorAll("#rv-body .rv-card");
-    for (var k = 0; k < cards.length; k++) if (cards[k].getAttribute("data-email") === email) return cards[k];
+  /** The project box drawn for `key` (#1092), or null. */
+  function boxEl(key) {
+    var boxes = document.querySelectorAll("#rv-body .rv-proj");
+    for (var k = 0; k < boxes.length; k++) if (boxes[k].getAttribute("data-key") === key) return boxes[k];
     return null;
   }
 
-  function focusIn(email, selector) {
-    var card = cardEl(email);
+  /** A person's card in the box `key`; with no key (or that box not drawn), their first card. */
+  function cardEl(email, key) {
+    var box = key != null ? boxEl(key) : null;
+    var cards = (box || document.getElementById("rv-body")).querySelectorAll(".rv-card");
+    for (var k = 0; k < cards.length; k++) if (cards[k].getAttribute("data-email") === email) return cards[k];
+    return box ? cardEl(email, null) : null;
+  }
+
+  function focusIn(email, key, selector) {
+    var card = cardEl(email, key);
     var el = card && card.querySelector(selector);
     if (el) el.focus();
   }
 
-  function openEdit(email) {
+  /** Opens the form in the box `key`. Already open for this person in another box, it moves here with what
+   *  was typed. */
+  function openEdit(email, key) {
     var p = find(email);
     if (!p || !mayEdit(p) || busy()) return;  // while a save or an add is out every Edit is off
+    if (editing !== email || !draft) {
+      draft = {};
+      FIELDS.forEach(function (f) { draft[f.key] = clean(f.key, p[f.key]); });
+    }
     editing = email;
-    draft = {};
-    FIELDS.forEach(function (f) { draft[f.key] = clean(f.key, p[f.key]); });
+    editingIn = key;
     render();
-    focusIn(email, 'input[name="company"]');
+    focusIn(email, key, 'input[name="company"]');
   }
 
   function closeEdit(email) {
     if (saving === email) return;            // its answer is on the way: the form waits for it
+    var key = editingIn;
     editing = null;
+    editingIn = null;
     draft = null;
     render();
-    focusIn(email, "button[data-act=edit]");
+    focusIn(email, key, "button[data-act=edit]");
   }
 
   function showErrors(form, e) {
@@ -469,19 +561,37 @@
     }, function (e) {
       saving = null;
       render();
-      var live = cardEl(email);
+      var live = cardEl(email, editingIn);
       var f = editing === email && live && live.querySelector("form.rv-edit");
       if (f) showErrors(f, e);
       else BD.toast(BD.errText(e), { kind: "error" });   // the card is out of sight: still say why
     });
   }
 
-  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading): the
-   *  `at`th button matching `selector` (the last when fewer are left). With `prefer` (a data-act), that
-   *  button of the same card instead when the card has one. */
-  function focusAfter(selector, at, prefer) {
-    var btns = document.querySelectorAll("#rv-body " + selector);
-    var next = btns[Math.min(at, btns.length - 1)];
+  /** Where an action on a card was taken (#1092), read before it redraws: the box, the box's place, and
+   *  the place of the card's `selector` button among the box's own. */
+  function spotOf(email, key, selector) {
+    var boxes = Array.prototype.slice.call(document.querySelectorAll("#rv-body .rv-proj"));
+    var box = boxEl(key), card = cardEl(email, key);
+    var own = card && card.querySelector(selector);
+    var btns = box ? Array.prototype.slice.call(box.querySelectorAll(selector)) : [];
+    return { key: key, boxAt: Math.max(boxes.indexOf(box), 0), at: Math.max(btns.indexOf(own), 0) };
+  }
+
+  /** After a card leaves its tab, focus goes to the same button on the next card in the box the action was
+   *  taken in: the `at`th button matching `selector` there (the last when fewer are left). With the box gone
+   *  (nobody left in it on the tab), or none of the button left in it, the first one in the boxes after it;
+   *  else the page's heading. With `prefer` (a data-act), that button of the same card instead when the card
+   *  has one. */
+  function focusAfter(selector, spot, prefer) {
+    var boxes = Array.prototype.slice.call(document.querySelectorAll("#rv-body .rv-proj"));
+    var box = boxEl(spot.key);
+    var start = box ? boxes.indexOf(box) : Math.min(spot.boxAt, boxes.length - 1);
+    var next = null;
+    for (var k = Math.max(start, 0); k < boxes.length && !next; k++) {
+      var btns = boxes[k].querySelectorAll(selector);
+      if (btns.length) next = btns[boxes[k] === box ? Math.min(spot.at, btns.length - 1) : 0];
+    }
     var card = next && prefer ? next.closest(".rv-card") : null;
     var same = card ? card.querySelector("button[data-act=" + prefer + "]") : null;
     if (same) next = same;
@@ -490,14 +600,14 @@
 
   // ── Add to BD (#1027) and Add as maintenance (#1091) ────────────────────────────────────────
   /** `act` is the button pressed: "add" (Add to BD, or "Add to <Company>") or "add-maintenance". */
-  function addToBd(email, act) {
+  function addToBd(email, act, key) {
     var p = find(email);
-    if (!p || !mayAdd(p) || busy() || noOwner(p)) return;
+    if (!p || !mayAdd(p) || busy() || noOwner(p) || editing === email) return;
     var maintenance = act === "add-maintenance" && !kindOf(p);
     var body = { email: email };
     if (picksOwner()) body.owner_id = Number(ownerOf(p));
     if (maintenance) body.as_maintenance = true;
-    var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
+    var spot = spotOf(email, key, "button[data-act=add]");
     adding = email;
     addingAs = maintenance ? "add-maintenance" : "add";
     render();                                 // this card busy, every other button off
@@ -511,7 +621,7 @@
       render();
       // every card that may be added has exactly one data-act=add (Add to BD, or "Add to <Account>"); on it,
       // the button pressed when the card has one, so a run of Add as maintenance needs no Shift+Tab
-      focusAfter("button[data-act=add]", Math.max(shownAt, 0), pressed);
+      focusAfter("button[data-act=add]", spot, pressed);
       var name = trim(res.item && res.item.name) || email;
       var dups = (res.possible_duplicates || []).length;
       var done = "Added " + name + (res.item && res.item.added_as === "maintenance" ? " as maintenance." : " to BD.");
@@ -528,8 +638,8 @@
       }
       if (fields.name || fields.company) {
         render();
-        openEdit(email);                      // the box to fill, with the server's words under it
-        var card = cardEl(email);
+        openEdit(email, key);                 // the box to fill, with the server's words under it
+        var card = cardEl(email, key);
         var form = card && card.querySelector("form.rv-edit");
         if (form) { showErrors(form, e); return; }
       }
@@ -541,10 +651,10 @@
   // ── Not a BD contact and Move back (#1028) ─────────────────────────────────────────────────
   /** One decision about a person: the POST, the card swapped for the answer (or dropped when `drop` says
    *  so), the toast. A 409 or 404 says why and reloads the list, so the page shows what is true now. */
-  function decide(email, route, focusSel, done) {
+  function decide(email, key, route, focusSel, done) {
     var p = find(email);
     if (!p || busy()) return;
-    var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
+    var spot = spotOf(email, key, focusSel);
     deciding = email;
     render();                                 // this card busy, every other button off
     Api.post(route, { email: email }).then(function (res) {
@@ -556,7 +666,7 @@
         else if (res.item) items[at] = res.item;
       }
       render();
-      focusAfter(focusSel, Math.max(shownAt, 0));
+      focusAfter(focusSel, spot);
       BD.toast(words, { kind: "ok" });
     }, function (e) {
       deciding = null;
@@ -569,18 +679,18 @@
     });
   }
 
-  function setAside(email) {
+  function setAside(email, key) {
     var p = find(email);
-    if (!p || !mayEdit(p)) return;
-    decide(email, SET_ASIDE_ROUTE, "button[data-act=set-aside]", function (res) {
+    if (!p || !mayEdit(p) || editing === email) return;
+    decide(email, key, SET_ASIDE_ROUTE, "button[data-act=set-aside]", function (res) {
       return "Set " + (trim(res.item && res.item.name) || trim(p.name) || email) + " aside. They're on Not added.";
     });
   }
 
-  function moveBack(email) {
+  function moveBack(email, key) {
     var p = find(email);
     if (!p || !mayMoveBack(p)) return;
-    decide(email, MOVE_BACK_ROUTE, "button[data-act=move-back]", function (res) {
+    decide(email, key, MOVE_BACK_ROUTE, "button[data-act=move-back]", function (res) {
       // a person not listed comes back with nothing but what was typed: the name is the card's as it was.
       // Why they are not listed is the server's answer, not this page's last load.
       var name = trim(res.item && res.item.name) || trim(p.name) || email;
@@ -663,14 +773,15 @@
     $("rv-body").addEventListener("click", function (e) {
       if (!e.target.closest) return;
       if (e.target.closest("[data-retry]")) { load(); return; }
-      var card = e.target.closest(".rv-card");
+      var card = e.target.closest(".rv-card"), box = e.target.closest(".rv-proj");
       var email = card && card.getAttribute("data-email");
-      if (e.target.closest("button[data-act=edit]")) openEdit(email);
+      var key = box && box.getAttribute("data-key");
+      if (e.target.closest("button[data-act=edit]")) openEdit(email, key);
       else if (e.target.closest("button[data-act=cancel]")) closeEdit(email);
-      else if (e.target.closest("button[data-act=add]")) addToBd(email, "add");
-      else if (e.target.closest("button[data-act=add-maintenance]")) addToBd(email, "add-maintenance");
-      else if (e.target.closest("button[data-act=set-aside]")) setAside(email);
-      else if (e.target.closest("button[data-act=move-back]")) moveBack(email);
+      else if (e.target.closest("button[data-act=add]")) addToBd(email, "add", key);
+      else if (e.target.closest("button[data-act=add-maintenance]")) addToBd(email, "add-maintenance", key);
+      else if (e.target.closest("button[data-act=set-aside]")) setAside(email, key);
+      else if (e.target.closest("button[data-act=move-back]")) moveBack(email, key);
     });
     $("rv-body").addEventListener("change", function (e) {
       var pick = e.target.closest && e.target.closest("select[data-act=owner]");
@@ -679,11 +790,17 @@
       var email = card.getAttribute("data-email");
       if (pick.value) owners[email] = Number(pick.value);
       else delete owners[email];
-      // Only this card's Add buttons follow the pick (on when an admin with no salesperson picks "Me"); the
-      // picker keeps its focus, so nothing is redrawn.
+      // Only this person's cards follow the pick: their picker in every other box shows it (#1092: one pick
+      // per person), and their Add buttons turn on when an admin with no salesperson picks "Me". The picker
+      // keeps its focus, so nothing is redrawn.
       var p = find(email);
-      Array.prototype.forEach.call(card.querySelectorAll("button[data-act=add], button[data-act=add-maintenance]"), function (b) {
-        if (p) b.disabled = busy() || noOwner(p);
+      Array.prototype.forEach.call(document.querySelectorAll("#rv-body .rv-card"), function (c) {
+        if (c.getAttribute("data-email") !== email) return;
+        var other = c.querySelector("select[data-act=owner]");
+        if (other && other !== pick) other.value = pick.value;
+        Array.prototype.forEach.call(c.querySelectorAll("button[data-act=add], button[data-act=add-maintenance]"), function (b) {
+          if (p) b.disabled = busy() || noOwner(p) || editing === email;
+        });
       });
     });
     $("rv-body").addEventListener("submit", function (e) {

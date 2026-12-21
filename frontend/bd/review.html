@@ -13,7 +13,8 @@
 </head>
 <body class="bd-app">
   <!-- Potential BD Contacts (#809 moved the page in; #1024 builds its list, spec #1022): one card per
-       person the tool sent a proposal to in the last 90 days who is not in BD yet. One load,
+       person the tool sent a proposal to in the last 90 days who is not in BD yet, under a box per sent
+       proposal (#1092, spec #1089: a person on two proposals has a card under both). One load,
        GET /api/bd/review/candidates; the tabs, the search and the Direct / GC filter work on that one
        answer in the browser, so nothing typed here ever goes in a request. bd-review.js fills it. -->
   <main class="page rv-page" id="main">
