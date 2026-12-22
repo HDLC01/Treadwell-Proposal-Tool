@@ -1214,7 +1214,10 @@ Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the
   (`POST /api/bd/review/candidates/move-back`) read it too (#1028), and so does the project drawer's
   **Add to BD** (#1031): the head action on a sent, non-Test project's drawer on Direct Projects and GC
   Projects shows only to a person with this key, so never to a BD manager (decided 13) or to a tool user
-  with no BD login. Its pop-up calls the same routes as the page.
+  with no BD login. Its pop-up calls the same routes as the page. Each project box on To review has **Add
+  all to BD** and **Add all as maintenance** (`POST /api/bd/review/candidates/add-all`, #1094) when someone
+  in it may be added, with one Owner picker for the box on an admin's and an assistant's page (starting on
+  the first active salesperson, as a card's does) and none on a salesperson's.
 
 The page is grouped by project (#1092, spec #1089), in the browser over the one list answer: a box per
 proposal (`project_id`) with the cards of the people it went to under it, so a person on two proposals has
@@ -3467,6 +3470,67 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
 - A manager is 403. The log line carries the new contact's id, how many possible duplicates and which
   kind (`bd` or `maintenance`): never the owner (it came in on the request; the contact id leads to it), an
   email, a phone, a name, a company or a project.
+
+#### `POST /api/bd/review/candidates/add-all` (salesperson, assistant)
+
+Add all to BD and Add all as maintenance (#1094, spec #1089): a project box's two buttons on Potential BD
+Contacts, one request for the box. `project_id` is the box's proposal (a draft id); `emails` the people the
+page shows To review in that box (1 to 50, each one address; the same address twice is one person);
+`owner_id` the box's Owner pick (an admin's or an assistant's; a salesperson sends none); `as_maintenance`
+the button pressed (`true` for Add all as maintenance, as on `/add`):
+
+```json
+{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "emails": ["lee.tran@switchgrass.example.com", "mia.thornton@switchgrass.example.com", "ann.roe@kawriver.example.com"], "owner_id": 1, "as_maintenance": false }
+```
+
+- **Who and the owner first.** The role check, then the owner by `/add`'s rule (the first active
+  salesperson by lowest id when an admin or an assistant names none; a salesperson owns what they add).
+  An owner the rule refuses is 400 `fields.owner_id` with `/add`'s words, and nobody is added.
+- **Each person, as one Add.** Every address that is on that proposal is added the way `/add` adds one
+  person: the same checks (on the list now, not decided, not in BD, not at an Archived account, a name
+  and a company), the same owner for all, `lead_source` `"Proposal"`, `source` `proposal_tool`, the
+  history line `"Added from a proposal: <project>"` (the person's newest proposal), the last quote date,
+  Add contact's possible-duplicate flag (same company name: flagged and added, as `/add` does), and the
+  account rule: a company already in BD is joined as it is, whatever its kind; a new company is made a BD
+  account, or a Maintenance account with `as_maintenance: true`. Two people at one new company make one
+  account. Each person is their own transaction under their own lock, so a double press, or two people
+  pressing Add all on the same box at once, adds each person once: whoever comes second finds them added
+  and skips them.
+- **Skipped, never the whole box.** A person who cannot be added is left as they are and listed in
+  `skipped` with the reason, and the rest are still added:
+  - `"No name yet. Edit their card first."` / `"No company yet. Edit their card first."`: a blank name or
+    company; any other field Add contact refuses names the field and says what it said, for example
+    `"Name: Keep this to 200 characters or fewer. Edit their card first."`;
+  - `"Restore <Company> first."`: at an Archived account;
+  - `"Already in BD."`: their email or phone is a BD contact's now (where `/add` says 404 "That person is
+    not on the review list."), for example a second person on one office phone once the first is added;
+  - `"Already added to BD."` / `"Already marked as not a BD contact."`: decided meanwhile, by anyone;
+  - `"That person is not on the review list."`: not on that proposal, or a skipped address. A person
+    still on the list through another proposal comes back in `items` as they are, so the page keeps them.
+- The proposal side is read once for the box, with no BD connection held; the window widens to the
+  box's proposal as the drawer's does. With the proposal list `offline` nobody is on the list, so the
+  answer is 503 `"The proposal list can't be reached right now. Nobody was added."` before anyone is
+  touched.
+
+Response 200: `added` (the emails added, in the order sent), `skipped` (`{email, name, reason}`, `name`
+the card's or `null`), `items` (the card of every person named that is still a card, as it is now: an
+added one `added` with `added_as`, a skipped one in whatever state they are in, so the page moves people
+decided meanwhile to their tab) and `possible_duplicates` (how many of the people added were flagged):
+
+```json
+{ "ok": true, "added": ["lee.tran@switchgrass.example.com", "mia.thornton@switchgrass.example.com"], "skipped": [{ "email": "ann.roe@kawriver.example.com", "name": null, "reason": "No name yet. Edit their card first." }], "items": [{ "email": "lee.tran@switchgrass.example.com", "name": "Lee Tran", "state": "added", "added_as": "bd" }, { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "state": "added", "added_as": "bd" }, { "email": "ann.roe@kawriver.example.com", "name": null, "state": "to_review" }], "possible_duplicates": 0 }
+```
+
+(each item is the full card, as `GET /api/bd/review/candidates` gives it, shortened here.)
+
+- 400 with `fields`: `project_id` `"Use a project id."`; `emails` `"Send the people's emails, 1 to 50 of
+  them."` (not a list, empty, more than 50, or an entry that is not one address); `as_maintenance` `"Use
+  true or false."`. Nobody is added.
+- A manager is 403. The log line carries counts only (added, as maintenance, skipped, possible
+  duplicates): never an email, a phone, a name, a company, a project or its id.
+- Any other failure part-way (a 500, or an answer lost after the server finished) can leave the people
+  before it added, since each person is their own transaction; the page reloads the list on any error.
+  The box's note of who was skipped stays on To review even when nobody is left in the box.
 
 #### `POST /api/bd/review/candidates/set-aside` (salesperson, assistant)
 
