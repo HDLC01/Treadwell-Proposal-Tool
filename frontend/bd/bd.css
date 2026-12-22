@@ -2188,6 +2188,15 @@
 /* #1092: the person's form is open under another project; this card's Add and Not a BD contact wait for it
    (bd-review.js reviewFootHtml) */
 .bd-app .rv-held { flex: 1 1 100%; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+/* #1094: a To review box's Owner picker and Add all buttons, under its head, and the note of who its last Add
+   all skipped and why (bd-review.js boxBarHtml, boxNoteHtml). On a narrow list the picker and each button take
+   a row of their own (the .rv-owner and .rv-actions rules below). */
+.bd-app .rv-proj-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px;
+  border-bottom: 1px solid var(--bd-line); background: var(--bd-recessed); }
+.bd-app .rv-proj-note { margin: 12px 16px 0; font-size: 14px; }
+.bd-app .rv-proj-note .tw-ico { flex: none; }
+.bd-app .rv-proj-note-body { min-width: 0; }
+.bd-app .rv-skips { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }

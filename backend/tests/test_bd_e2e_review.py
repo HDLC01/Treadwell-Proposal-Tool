@@ -152,8 +152,10 @@ def test_to_review_shows_a_box_per_proposal_newest_sent_first_with_each_persons_
     assert "buildingconnected" not in pg.locator("#rv-body").inner_text(), "a relay address"
     assert p.asked == ["GET " + ROUTE], "one load, no query string"
     assert pg.locator("#rv-body button:not([data-act=edit]):not([data-act=add]):not([data-act=set-aside])"
-                      ":not([data-act=add-maintenance]), #rv-body a").count() == 0, (
-        "Edit (#1026), Add to BD (#1027), Not a BD contact (#1028) and Add as maintenance (#1091) only")
+                      ":not([data-act=add-maintenance]):not([data-act=add-all]):not([data-act=add-all-maintenance]),"
+                      " #rv-body a").count() == 0, (
+        "Edit (#1026), Add to BD (#1027), Not a BD contact (#1028), Add as maintenance (#1091) and a box's Add all"
+        " (#1094) only")
 
 
 def test_the_other_tabs_are_empty_until_people_are_decided(page_as, expect):

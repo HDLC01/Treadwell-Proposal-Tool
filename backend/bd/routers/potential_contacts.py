@@ -13,6 +13,11 @@
                                           as_maintenance?} (#1091: Add as maintenance, for a company not in
                                           BD yet); 201 with the card (now Added), the new Contact and its
                                           possible duplicates
+    POST /api/bd/review/candidates/add-all   the same roles (#1094): a project box's Add all to BD / Add
+                                          all as maintenance. Body {project_id, emails, owner_id?,
+                                          as_maintenance?}; 200 with `added` (emails), `skipped` ({email,
+                                          name, reason}), `items` (each person's card now) and
+                                          `possible_duplicates` (how many were flagged)
     POST /api/bd/review/candidates/set-aside   the same roles (#1028): Not a BD contact. Body {email}; the
                                           card, now on Not added for good (until Move back)
     POST /api/bd/review/candidates/move-back   the same roles (#1028): Move back. Body {email}; the card, back
@@ -45,6 +50,7 @@ ONE_EMAIL = "Use one email address."
 NOTHING_TO_SAVE = "Send a name, a company or a phone to save."
 TRUE_OR_FALSE = "Use true or false."
 A_PROJECT = "Use a project id."
+SOME_EMAILS = "Send the people's emails, 1 to %d of them."
 _PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 # The longest name and company Add contact takes (Add to BD, #1027, writes them), and a phone.
 LIMITS = {"name": contacts_service.NAME_MAX, "company": contacts_service.NAME_MAX, "phone": 40}
@@ -146,6 +152,49 @@ def add_potential_contact(body: Any = Body(None),
     card, contact, dups = potential_contacts.add(key, user, body.get("owner_id"), project_id=project_id,
                                                  as_maintenance=as_maintenance is True)
     return {"ok": True, "item": serialize.potential_contact(card), "contact": contact, "possible_duplicates": dups}
+
+
+@router.post("/api/bd/review/candidates/add-all")
+def add_all_potential_contacts(body: Any = Body(None),
+                               user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    """Add all to BD and Add all as maintenance on one project box (#1094): `project_id` is the box's
+    proposal, `emails` the people the page shows To review in it (each once, at most MAX_BOX). The server
+    checks who may, the owner, and each person again (potential_contacts.add_all holds the rules); a person
+    who cannot be added is skipped with the reason, never the whole box. With the proposal list offline it
+    is 503 and nobody is added."""
+    body = paging.json_object(body)
+    fields: dict = {}
+    project_id = body.get("project_id")
+    if not isinstance(project_id, str) or not _PROJECT_ID.fullmatch(project_id):
+        fields["project_id"] = A_PROJECT
+    keys = _people_in(body.get("emails"))
+    if keys is None:
+        fields["emails"] = SOME_EMAILS % potential_contacts.MAX_BOX
+    as_maintenance = body.get("as_maintenance")
+    if as_maintenance is not None and not isinstance(as_maintenance, bool):
+        fields["as_maintenance"] = TRUE_OR_FALSE
+    if fields:
+        raise errors.bad_request("Some fields need fixing.", fields)
+    out = potential_contacts.add_all(project_id, keys, user, body.get("owner_id"),
+                                     as_maintenance=as_maintenance is True)
+    return {"ok": True, "added": out["added"], "skipped": out["skipped"],
+            "items": [serialize.potential_contact(p) for p in out["items"]],
+            "possible_duplicates": out["possible_duplicates"]}
+
+
+def _people_in(v: Any) -> Optional[list]:
+    """The body's `emails` as person keys, each once in the order sent, or None when it is not a list of
+    1 to MAX_BOX single addresses."""
+    if not isinstance(v, list) or not 0 < len(v) <= potential_contacts.MAX_BOX:
+        return None
+    keys: list = []
+    for e in v:
+        key = potential_contacts.person_key(e) if isinstance(e, str) else None
+        if key is None:
+            return None
+        if key not in keys:
+            keys.append(key)
+    return keys
 
 
 @router.post("/api/bd/review/candidates/set-aside")
