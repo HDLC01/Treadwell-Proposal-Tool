@@ -26,7 +26,7 @@ import pytest
 
 from _bd_browser import DESKTOP, Page, browser, live_app_db, require_playwright, reseed, run_sql
 from test_bd_e2e_admin_help import TouchBrowser
-from test_bd_e2e_week import post_status, reload_week, wait_week
+from test_bd_e2e_week import post_status, reload_week, settled, wait_week
 
 AVERY = "avery.quill@example.com"         # salesperson
 DEVON = "devon.hale@example.com"          # manager
@@ -166,11 +166,18 @@ def one_line(value):
 
 
 def below(upper, lower):
-    assert upper.bounding_box()["y"] + upper.bounding_box()["height"] <= lower.bounding_box()["y"] + 1
+    settled(upper.page)
+    u = upper.bounding_box()
+    assert u["y"] + u["height"] <= lower.bounding_box()["y"] + 1
 
 
 def inside(outer, inner):
-    """`inner` sits inside `outer`'s box (it does not run over the next column or the screen's edge)."""
+    """`inner` sits inside `outer`'s box (it does not run over the next column or the screen's edge).
+
+    Read once the layout has settled: the rows can land inside the 200ms slide of <body>'s margin-left that
+    auth.js plays when it draws the sidebar, every column moving as it goes, and the two boxes are read a
+    few ms apart (CI once read the cell before the slide's last frames and the value after them)."""
+    settled(outer.page)
     o, i = outer.bounding_box(), inner.bounding_box()
     assert i["x"] >= o["x"] - 1 and i["x"] + i["width"] <= o["x"] + o["width"] + 1, (o, i)
 
