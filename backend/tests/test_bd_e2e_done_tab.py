@@ -247,3 +247,25 @@ def test_on_a_tablet_the_four_tabs_fit_in_their_bar(page_as, width):
     assert sideways(pg) <= 1
     if width == TABLET["width"]:
         shot(pg, "done-tab-tablet-820.png")
+
+
+# ── #995: a BD account held off after its round's email ─────────────────────────────────────────────
+PRAIRIE, PRAIRIE_TASK = 10, 302
+
+
+@pytest.mark.parametrize("viewport, name", [(DESKTOP, "desktop-1280"), (PHONE_375, "phone-375")])
+def test_a_bd_account_held_off_after_its_email_reads_the_hold_offs_end(page_as, env, expect, viewport, name):
+    """Avery's own "I sent it" email to Dana on Wed Nov 4 is Prairie Ridge's round's email (release day Nov 3), so the
+    account is held off until Feb 3, 2027 (quarterly: 91 days). Marked Done, its line reads that date, the later of it
+    and Dana's cadence date (Jan 19, 2027), and never "Due, waiting for a spot on the 10"."""
+    _, url, _ = env
+    run_sql(url, "insert into bd.settings (key, value) values ('no_answer_tries_from', to_jsonb('2026-11-03'::text))"
+                 " on conflict (key) do update set value = excluded.value")
+    _, pg = contacts_page(page_as, AVERY)
+    assert pg.evaluate("async () => (await BDApi.post(BDApi.path('contacts', 21, 'interactions'),"
+                       " {kind: 'email', direction: 'out'})).ok") is True
+    assert done_by_api(pg, PRAIRIE_TASK) is True
+    _, pg = contacts_page(page_as, AVERY, "?tab=done", viewport)
+    expect(line(pg, PRAIRIE).locator(".ct-back")).to_have_text("Due again from Feb 3, 2027")
+    expect(line(pg, PRAIRIE)).not_to_contain_text("waiting for a spot")
+    shot(pg, "done-tab-held-off-%s.png" % name)

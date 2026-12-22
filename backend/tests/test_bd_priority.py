@@ -129,6 +129,12 @@ TABLE = [
      row(40, ["Never contacted"], True, "tried in the last 3 days")),
     ("due_but_on_the_list", contact(1, 3, category="maintenance", maintenance_due=True), {"has_open_task": True},
      TODAY, row(40, ["Never contacted"], True, "already in this week's list")),
+    # Held off after the account's round's email (#995): out of new picks until the day it ends, still scored.
+    ("held_off", contact(1), {"held_off_until": "2026-11-05"}, TODAY,
+     row(40, ["Never contacted"], True, "held off after its round's email")),
+    ("held_off_ends_today", contact(1), {"held_off_until": TODAY}, TODAY, row(40, ["Never contacted"])),
+    ("tried_recently_beats_held_off", contact(1, last_attempt_at=at("2026-11-02")), {"held_off_until": "2027-02-03"},
+     TODAY, row(40, ["Never contacted"], True, "tried in the last 3 days")),
     # The cooling-off counts Central days: 23:30 CST on Nov 1 is Nov 2 in UTC but Nov 1 here.
     ("cooling_off_central_day", contact(1, last_attempt_at="2026-11-02T05:30:00Z"), {}, TODAY,
      row(40, ["Never contacted"])),
@@ -166,7 +172,8 @@ def test_the_table_covers_every_factor_and_exclusion():
                   "Next step due", "Recent quote activity", "Key account", "since the last live talk", CONFIRM):
         assert words in reasons, words
     assert {t[4]["exclude_reason"] for t in TABLE} == {None, "archived", "already in this week's list",
-                                                       "tried in the last 3 days", "maintenance, not due yet"}
+                                                       "tried in the last 3 days", "maintenance, not due yet",
+                                                       "held off after its round's email"}
     assert len(TABLE) >= 20
 
 
