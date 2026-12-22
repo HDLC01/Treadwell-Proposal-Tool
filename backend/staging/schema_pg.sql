@@ -7318,9 +7318,9 @@ set local search_path = bd, pg_catalog;
 --
 -- ADDITIVE AND SAFE ON A LIVE DATABASE: one index dropped (a rule relaxed, no row touched), one nullable column
 -- (every run already there reads null), one check every existing row passes. It keeps every row and rewrites
--- none. grants.sql walks the catalog, so bd_app's privileges need no change.
--- tests/test_bd_migrate_034_nightly_retry.py.
-drop index find_runs_one_automatic_idx;
+-- none. grants.sql walks the catalog, so bd_app's privileges need no change. "if exists", so a hand re-run on prod
+-- at promotion is harmless. tests/test_bd_migrate_034_nightly_retry.py.
+drop index if exists find_runs_one_automatic_idx;
 
 alter table find_runs
   add column wanted text[],

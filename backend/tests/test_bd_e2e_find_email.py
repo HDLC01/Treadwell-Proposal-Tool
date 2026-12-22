@@ -282,6 +282,22 @@ def test_each_field_names_its_own_date_when_they_differ_and_results_waiting_show
     expect(pg.locator("#cd-find .cd-find-next")).to_have_count(0)
 
 
+def test_failed_tries_alone_name_the_date_without_nothing_found_and_a_passed_date_reads_coming_nights(page_as,
+                                                                                                     expect):
+    """Marisa: 3 failed automatic tries, the last on Oct 3 (Jan 1, 2027), and no finished search. Wes: a search on
+    Jul 1 found nothing, and its 90 days are long past while he waits his turn."""
+    open_, url = page_as
+    for day in ("2026-10-01", "2026-10-02", "2026-10-03"):
+        finished_search(url, MARISA, state="failed", finished=day + " 15:00:00+00", failure="Claude couldn't search the web just now.",
+                        automatic=True)
+    pg = open_(MARISA, AVERY)
+    expect(pg.locator("#cd-find .cd-find-next")).to_have_text("The nightly search looks again after Jan 1, 2027.")
+    finished_search(url, WES, finished="2026-07-01 15:00:00+00", automatic=True)
+    pg = open_(WES, AVERY)
+    expect(pg.locator("#cd-find .cd-find-next")).to_have_text(
+        "Nothing found yet. The nightly search looks again on one of the coming nights.")
+
+
 # ── the action row's shape, now without Find ─────────────────────────────────────────────────────
 ROW_SHAPE = """() => {
   const row = document.querySelector('.cd-head-actions');

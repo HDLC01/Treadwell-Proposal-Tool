@@ -202,7 +202,8 @@ def test_an_old_search_keeps_its_searched_on_date_and_carries_no_older_than_90_d
     assert got["searched_on"] == "2026-11-04"
     assert "older_than_90_days" not in got
     assert set(got) == {"run", "open", "searched_on", "details", "results_waiting_email",
-                        "results_waiting_phone", "looks_again_email", "looks_again_phone"}
+                        "results_waiting_phone", "looks_again_email", "looks_again_phone", "nothing_found_email",
+                        "nothing_found_phone"}
 
 
 # ── the server checks every result ───────────────────────────────────────────────────────────────

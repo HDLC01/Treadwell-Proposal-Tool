@@ -445,6 +445,49 @@ def test_email_filled_and_phone_found_nothing_the_phone_alone_is_searched_again_
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "filled"), ("phone", "+18165550142", "filled")]
 
 
+def test_each_field_keeps_its_own_90_days_a_search_for_one_field_never_moves_the_other(night, bd_db, at, bd_as_user):
+    """Per field (S3). The email is filled on Nov 5 and removed as wrong on Dec 15 (due after Mar 15); the phone found
+    nothing (due after Feb 3). The phone's retry on Feb 4 searches only the phone, so it leaves the email's wait."""
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", MARISA)
+    search_night(night, FakeClaude({"results": [page_email()]}))
+    at("2026-12-15T10:00:00-06:00")
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "remove-value")))
+    phone_only = FakeClaude(NOTHING)
+    assert search_night(at(central("2027-02-04")), phone_only) == [MARISA]
+    assert missing_line(phone_only) == ["Missing: phone number"]
+    assert search_night(at(central("2027-03-15"))) == []
+    email_only = FakeClaude(NOTHING)
+    assert search_night(at(central("2027-03-16")), email_only) == [MARISA]
+    assert missing_line(email_only) == ["Missing: email address"]
+
+
+def test_failed_tries_for_one_field_never_hold_back_the_other(night, bd_db, at):
+    """3 failed phone-only tries wait 90 days for the phone, not for an email nobody has searched for yet."""
+    blank(bd_db, "phone", MARISA)
+    broken = FakeClaude(RuntimeError("the CLI fell over"))
+    for day in ("2026-11-05", "2026-11-06", "2026-11-07"):
+        assert search_night(at(central(day)), broken) == [MARISA], day
+    blank(bd_db, "email", MARISA)
+    claude = FakeClaude(NOTHING)
+    assert search_night(at(central("2026-11-08")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: email address"]
+
+
+def test_a_field_no_search_looked_for_has_no_wait(night, bd_db, at, bd_as_user):
+    """The Nov 5 search looked only for the email (her phone was there). A phone cleared on Nov 10 was never
+    searched for, so it is searched the next night, and the box names no date for it."""
+    blank(bd_db, "email", MARISA)
+    assert search_night(night) == [MARISA]
+    at("2026-11-10T10:00:00-06:00")
+    blank(bd_db, "phone", MARISA)
+    st = find_state(bd_as_user(AVERY), MARISA)
+    assert (st["looks_again_email"], st["looks_again_phone"]) == ("2027-02-03", None)
+    claude = FakeClaude(NOTHING)
+    assert search_night(at(central("2026-11-11")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: phone number"]
+
+
 def test_a_field_with_results_waiting_is_not_searched(night, bd_db, at):
     """A generic address the fill passed over waits for a person to pick (Results waiting, #1104)."""
     blank(bd_db, "email", RORY)
@@ -596,6 +639,45 @@ def test_the_date_follows_a_wrong_remove_and_3_failed_tries_and_is_gone_while_re
     for day in ("2027-03-16", "2027-03-17", "2027-03-18"):
         assert search_night(at(central(day)), broken) == [MARISA], day
     assert find_state(avery, MARISA)["looks_again_email"] == "2027-06-16"    # 90 days after the 3rd failed try
+    assert find_state(avery, MARISA)["nothing_found_email"] is True          # what was found was all wrong
+
+
+def test_nothing_found_only_when_a_finished_search_found_nothing_for_the_field(night, bd_db, at, bd_as_user):
+    """The foot's "Nothing found yet" (nothing_found_*): a finished search found nothing for the field. Not after
+    failed tries alone (nothing finished), and not for a value the search found that a person then cleared."""
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    search_night(night)
+    st = find_state(avery, MARISA)
+    assert (st["looks_again_email"], st["nothing_found_email"]) == ("2027-02-03", True)
+    assert (st["looks_again_phone"], st["nothing_found_phone"]) == (None, False)
+    blank(bd_db, "email", THEO)                                  # Blair's: only failed tries, Nov 6 to Nov 8
+    broken = FakeClaude(RuntimeError("the CLI fell over"))
+    for day in ("2026-11-06", "2026-11-07", "2026-11-08"):
+        assert search_night(at(central(day)), broken) == [THEO], day
+    st = find_state(bd_as_user(BLAIR), THEO)
+    assert (st["looks_again_email"], st["nothing_found_email"]) == ("2027-02-06", False)
+    blank(bd_db, "phone", DANA)                                  # found on Nov 9, then cleared by a person
+    search_night(at(central("2026-11-09")), FakeClaude({"results": [page_phone("816-555-0177")]}))
+    assert contact_row(bd_db, DANA)["phone"] == "816-555-0177"
+    blank(bd_db, "phone", DANA)
+    st = find_state(avery, DANA)
+    assert (st["looks_again_phone"], st["nothing_found_phone"]) == ("2027-02-07", False)
+
+
+def test_no_date_for_an_archived_account_or_a_possible_duplicate(night, bd_db, bd_as_user):
+    """The Nightly search never looks at either, so the box promises no next look."""
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    search_night(night)
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-02-03"
+    bd_db.execute("update bd.contacts set duplicate_of = %s where id = %s", (DANA, MARISA))
+    assert find_state(avery, MARISA)["looks_again_email"] is None
+    bd_db.execute("update bd.contacts set duplicate_of = null where id = %s", (MARISA,))
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-02-03"
+    bd_db.execute("update bd.companies set archived_at = now() where id = (select company_id from bd.contacts"
+                  " where id = %s)", (MARISA,))
+    assert find_state(avery, MARISA)["looks_again_email"] is None
 
 
 def test_a_run_stopped_by_a_restart_does_not_use_up_the_search(night, bd_db, at):

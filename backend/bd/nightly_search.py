@@ -5,7 +5,7 @@ email or a phone, and its best result goes into each still-empty field as an Unc
     from bd import nightly_search
     nightly_search.Worker(clock=...).tick()        # one look: queue the next automatic run, or nothing
     nightly_search.queue_next(conn, now, owners)   # the look's step, inside one transaction
-    nightly_search.looks_again(conn, contact_id)   # when it looks again for a field it found nothing for (#1105)
+    nightly_search.looks_again(conn, contact_id)   # when it looks again for an empty field (#1105)
 
 THIS MODULE ONLY QUEUES. Each look records at most one automatic find run (find_runs.automatic, no starter,
 migration 027; find_runs.wanted, the fields it is for, migration 034), and Find email's worker
@@ -27,12 +27,13 @@ two processes take turns, so two looks at the same moment still make one run.
 WHO (decision 1, settled questions 2, 3 and 15; #1105, spec #1102 S3; _PICK and due_sql below). The rule is per
 field. A field is due when it is blank (empty or only spaces, Find email's own test), no found detail of its kind is
 still shown (that is Results waiting, #1104: it waits for a person to pick), and the night is past its wait
-(next_look_sql): RETRY_DAYS (90) after the Central date of the contact's latest finished automatic search, or of a
-later Wrong, remove of that field, and, after every FAILED_TRIES (3) failed automatic tries in a row since that
-search, 90 days after the last of them. A contact no automatic search has finished on, with fewer than 3 failed
-tries, has no wait. So a field the search filled is never due while it holds the value (it is not blank), a filled
-value removed as wrong with no other result of its kind left waits 90 days from the removal, and a failed or
-stopped try does not use up the search. Only automatic runs count: a person's searches from before #1103 start no
+(next_look_sql): RETRY_DAYS (90) after the Central date of the latest finished automatic search that looked for the
+field, or of a later Wrong, remove of that field, and, after every FAILED_TRIES (3) failed automatic tries for the
+field in a row since that search, 90 days after the last of them. A run looks for a field when its find_runs.wanted
+lists it (a run from before 034 looked for every empty field), so a phone-only retry never moves the email's wait.
+A field no automatic search has finished on, with fewer than 3 failed tries, has no wait. So a field the search
+filled is never due while it holds the value (it is not blank), a filled value removed as wrong with no other result
+of its kind left waits 90 days from the removal, and a failed or stopped try does not use up the search. Only automatic runs count: a person's searches from before #1103 start no
 wait (settled question 3 (b)). The run records the due fields (find_runs.wanted), and Find email's worker asks
 Claude only for those and fills only those, so a field with results waiting keeps them for a person.
 
@@ -116,59 +117,91 @@ def tonight(now: Any) -> _dt.date | None:
 
 
 # ── who is due (#1105, spec #1102 S3) ────────────────────────────────────────────────────────────
-# SQL fragments of the contact alias `c` (a constant of this module's own queries) and a kind ("email" or "phone",
-# never a value from outside). Time zone and event kinds are this code's own constants.
+# SQL of the contact alias `c` (this module's own queries) and a kind from KINDS, never a value from outside. Time
+# zone and event kinds are this code's own constants. Everything is PER FIELD: a run counts for a field only when it
+# looked for it (_searched_for), so a phone-only retry never moves the email's wait.
 _TZ = bizdate.BIZ_TZ_NAME
-_LAST_DONE = ("(select max(coalesce(r.finished_at, r.created_at)) from find_runs r where r.contact_id = {c}.id"
-              " and r.automatic and r.state = 'done')")
-_WRONG = "(select max(e.at) from events e where e.contact_id = {c}.id and e.kind = '{event}')"
-_FAILS = ("(select count(*) from find_runs r where r.contact_id = {c}.id and r.automatic and r.state = 'failed'"
-          " and r.id > coalesce((select max(d.id) from find_runs d where d.contact_id = {c}.id and d.automatic"
-          " and d.state = 'done'), 0))")
-_LAST_FAIL = ("(select max(r.created_at) from find_runs r where r.contact_id = {c}.id and r.automatic"
-              " and r.state = 'failed')")
+KINDS = ("email", "phone")
 
 
-def field_open_sql(c: str, kind: str) -> str:
+def _searched_for(kind: str) -> str:
+    """SQL, true for a find_runs row `r` that looked for `kind`: its wanted lists it, or it is from before 034
+    (wanted null), when a run looked for every empty field."""
+    return "(r.wanted is null or '" + kind + "' = any(r.wanted))"
+
+
+def _per_kind(template: str) -> str:
+    return ", ".join(template.format(k=k, s=_searched_for(k)) for k in KINDS)
+
+
+# The laterals each due/next-look expression reads, worked out once per contact:
+#   rd.done_id_<kind>, rd.done_at_<kind>  its latest finished automatic search that looked for the field
+#   rf.fails_<kind>                       failed automatic tries for the field since that search
+#   rf.last_fail_<kind>                   the last failed automatic try for the field
+#   rw.wrong_<kind>                       its latest Wrong, remove of the field
+_RUNS = (
+    " cross join lateral (select "
+    + _per_kind("max(r.id) filter (where r.state = 'done' and {s}) as done_id_{k},"
+                " max(coalesce(r.finished_at, r.created_at)) filter (where r.state = 'done' and {s}) as done_at_{k}")
+    + " from find_runs r where r.contact_id = c.id and r.automatic) rd"
+    " cross join lateral (select "
+    + _per_kind("count(*) filter (where r.state = 'failed' and {s} and r.id > coalesce(rd.done_id_{k}, 0))"
+                " as fails_{k}, max(r.created_at) filter (where r.state = 'failed' and {s}) as last_fail_{k}")
+    + " from find_runs r where r.contact_id = c.id and r.automatic) rf"
+    " cross join lateral (select "
+    + ", ".join("max(e.at) filter (where e.kind = '" + find_email.WRONG_EVENT[k] + "') as wrong_" + k for k in KINDS)
+    + " from events e where e.contact_id = c.id and e.kind in ("
+    + ", ".join("'" + find_email.WRONG_EVENT[k] + "'" for k in KINDS) + ")) rw"
+)
+
+
+def field_open_sql(kind: str) -> str:
     """SQL, true while contact `c`'s field is one a search may look for: empty (only spaces counts as empty, Find
     email's own test), with no found detail of that kind still shown (that would be Results waiting, #1104)."""
-    return ("(btrim(coalesce(" + c + "." + kind + ", '')) = '' and not exists (select 1 from found_details fdo"
-            " where fdo.contact_id = " + c + ".id and fdo.kind = '" + kind + "' and fdo.status = 'shown'))")
+    return ("(btrim(coalesce(c." + kind + ", '')) = '' and not exists (select 1 from found_details fdo"
+            " where fdo.contact_id = c.id and fdo.kind = '" + kind + "' and fdo.status = 'shown'))")
 
 
-def next_look_sql(c: str, kind: str) -> str:
-    """SQL, the Central date the field waits out before the Nightly search looks for it again, or null when it
-    need not wait. The later of: RETRY_DAYS after the contact's latest finished automatic search, or after a
-    later Wrong, remove of this field (settled #1105 question 1); and, after every FAILED_TRIES failed automatic
-    tries since that search, RETRY_DAYS after the last of them (question 2). Only automatic runs count: a
-    person's search from before #1103 starts no wait. A date, so "looks again after <date>" holds: the search
-    looks on a night later than it."""
-    days = str(int(RETRY_DAYS))
-    done = _LAST_DONE.format(c=c)
-    wrong = _WRONG.format(c=c, event=find_email.WRONG_EVENT[kind])
-    fails = _FAILS.format(c=c)
-    return ("greatest(case when " + done + " is not null then (greatest(" + done + ", " + wrong + ") at time zone '"
-            + _TZ + "')::date + " + days + " end, case when " + fails + " > 0 and mod(" + fails + ", "
-            + str(int(FAILED_TRIES)) + ") = 0 then (" + _LAST_FAIL.format(c=c) + " at time zone '" + _TZ
-            + "')::date + " + days + " end)")
+def next_look_sql(kind: str) -> str:
+    """SQL (reads _RUNS), the Central date the field waits out before the Nightly search looks for it again, or
+    null when it need not wait. The later of: RETRY_DAYS after the latest finished automatic search that looked
+    for the field, or after a later Wrong, remove of it (settled #1105 question 1); and, after every FAILED_TRIES
+    failed automatic tries for it since that search, RETRY_DAYS after the last of them (question 2). Only
+    automatic runs count: a person's search from before #1103 starts no wait. A date, so "looks again after
+    <date>" holds: the search looks on a night later than it."""
+    days, tries = str(int(RETRY_DAYS)), str(int(FAILED_TRIES))
+    return ("greatest("
+            "case when rd.done_at_{k} is not null then (greatest(rd.done_at_{k}, rw.wrong_{k}) at time zone '{tz}')"
+            "::date + {days} end, "
+            "case when rf.fails_{k} > 0 and mod(rf.fails_{k}, {tries}) = 0 then (rf.last_fail_{k} at time zone"
+            " '{tz}')::date + {days} end)").format(k=kind, tz=_TZ, days=days, tries=tries)
 
 
-def due_sql(c: str, kind: str, night: str) -> str:
+def nothing_found_sql(kind: str) -> str:
+    """SQL (reads _RUNS), true when a finished automatic search looked for the field and no value of that kind
+    found by any search is in use or waiting for Confirmed (found_details used / filled): the foot's "Nothing found
+    yet". False after failed tries alone, and for a found value a person then cleared."""
+    return ("(rd.done_id_" + kind + " is not null and not exists (select 1 from found_details fdn"
+            " where fdn.contact_id = c.id and fdn.kind = '" + kind + "' and fdn.status in ('used', 'filled')))")
+
+
+def due_sql(kind: str, night: str) -> str:
     """SQL, true when the field is due on `night` (a SQL date expression, a placeholder of the caller's)."""
-    return "(" + field_open_sql(c, kind) + " and coalesce(" + next_look_sql(c, kind) + " < " + night + ", true))"
+    return "(" + field_open_sql(kind) + " and coalesce(" + next_look_sql(kind) + " < " + night + ", true))"
 
 
 _PICK = (
     "select x.id, x.due_email, x.due_phone from ("
     " select c.id, c.category, c.created_at,"
-    " " + due_sql("c", "email", "%(night)s::date") + " as due_email,"
-    " " + due_sql("c", "phone", "%(night)s::date") + " as due_phone,"
-    " exists (select 1 from find_runs r where r.contact_id = c.id and r.automatic and r.state = 'done') as retry,"
+    " " + due_sql("email", "%(night)s::date") + " as due_email,"
+    " " + due_sql("phone", "%(night)s::date") + " as due_phone,"
+    " (rd.done_id_email is not null or rd.done_id_phone is not null) as retry,"
     " exists (select 1 from tasks t join task_batches b on b.id = t.batch_id"
     "         where t.contact_id = c.id and b.week_start = %(week)s) as this_week"
     " from contacts c"
     " join companies co on co.id = c.company_id"
     " left join users u on u.id = c.owner_id"
+    + _RUNS +
     " where (btrim(coalesce(c.email, '')) = '' or btrim(coalesce(c.phone, '')) = '')"
     " and co.archived_at is null"
     " and c.duplicate_of is null"
@@ -182,25 +215,33 @@ _PICK = (
 )
 
 
+_LOOKS_AGAIN = (
+    "select " + _per_kind("case when " + field_open_sql("{k}") + " then " + next_look_sql("{k}") + " end as after_{k},"
+                          " " + nothing_found_sql("{k}") + " as nothing_{k}")
+    + " from contacts c join companies co on co.id = c.company_id left join users u on u.id = c.owner_id" + _RUNS
+    + " where c.id = %(id)s and co.archived_at is null and c.duplicate_of is null"
+    " and (%(everyone)s or lower(u.email) = any(%(owners)s::text[]))"
+)
+
+
 def looks_again(conn, contact_id: int) -> dict:
-    """{"email": date | None, "phone": date | None}: for each field the search found nothing for (empty, nothing of
-    that kind left to pick), the Central date after which the Nightly search looks for it again (the results box's
-    foot, "Nothing found yet. The nightly search looks again after <date>."). None for a field with no wait (never
-    searched by the Nightly search, or found something), and both None whenever the Nightly search would not look:
-    switched off, the contact's owner not allowed, its account archived, or a Possible duplicate."""
+    """{"email": {"after": date, "nothing_found": bool} | None, "phone": the same}: for each empty field with nothing
+    of its kind left to pick that waits (next_look_sql), the Central date after which the Nightly search looks for
+    it again (the results box's foot), and whether a finished search found nothing for it (nothing_found_sql: the
+    foot's "Nothing found yet"). None for a field with no wait (no automatic search looked for it, or it holds a
+    value, or results wait), and both None whenever the Nightly search would not look: switched off, the contact's
+    owner not allowed, its account archived, or a Possible duplicate."""
     none = {"email": None, "phone": None}
     owners = allowed_owners() if enabled() else None
     if owners is None:
         return none
     everyone = owners == EVERYONE
-    row = conn.execute(
-        "select case when " + field_open_sql("c", "email") + " then " + next_look_sql("c", "email") + " end as email,"
-        " case when " + field_open_sql("c", "phone") + " then " + next_look_sql("c", "phone") + " end as phone"
-        " from contacts c join companies co on co.id = c.company_id left join users u on u.id = c.owner_id"
-        " where c.id = %(id)s and co.archived_at is null and c.duplicate_of is null"
-        " and (%(everyone)s or lower(u.email) = any(%(owners)s::text[]))",
-        {"id": contact_id, "everyone": everyone, "owners": [] if everyone else sorted(owners)}).fetchone()
-    return {"email": row["email"], "phone": row["phone"]} if row else none
+    row = conn.execute(_LOOKS_AGAIN, {"id": contact_id, "everyone": everyone,
+                                      "owners": [] if everyone else sorted(owners)}).fetchone()
+    if row is None:
+        return none
+    return {k: ({"after": row["after_" + k], "nothing_found": bool(row["nothing_" + k])}
+                if row["after_" + k] is not None else None) for k in KINDS}
 
 
 # ── a look ───────────────────────────────────────────────────────────────────────────────────────

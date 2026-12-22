@@ -79,8 +79,9 @@ contact is locked and re-read, and each field that is STILL empty (a person may 
 overwritten) gets the best candidate: the first found on a page, else (emails only, settled question 6) the first
 guess, in Claude's order (settled question 5). Only the fields the run was queued for (find_runs.wanted, #1105) are
 asked for and filled; a run from before #1105 (wanted null) does every empty field. The candidates are this run's
-results in Claude's order, then the contact's other shown found details oldest first (settled question 3 (b)); used
-and Not them ones never are. Skipped, and left as found details (settled question 16): a generic email (info@,
+results in Claude's order, then the contact's other shown found details oldest first (settled question 3 (b); since
+#1105 only a run from before it meets one, because a field with a shown detail of its kind is Results waiting and
+is not queued); used and Not them ones never are. Skipped, and left as found details (settled question 16): a generic email (info@,
 office@, ..., GENERIC_LOCAL_PARTS), a phone a co-worker at the same BD account already holds, and a phone Claude's
 reason calls a company line (company_line(): the "Company line:" mark the prompt asks for, or a main, company or
 front-desk line, never one it calls the person's own direct or cell line). Nothing is filled when the account was
@@ -478,8 +479,11 @@ def state(conn, contact_id: int) -> dict:
     date of the latest search that finished, "details": what was found, oldest first, without the ones
     marked Not them, "results_waiting_email" / "results_waiting_phone": whether the field is empty with a
     shown detail of that kind left to pick (#1104, serialize.results_waiting_sql, the contact shapes' test),
-    "looks_again_email" / "looks_again_phone": for a field the search found nothing for, the Central date after
-    which the Nightly search looks again (#1105, nightly_search.looks_again), else null}.
+    "looks_again_email" / "looks_again_phone": for an empty field with nothing left to pick that waits, the Central
+    date after which the Nightly search looks again (#1105, nightly_search.looks_again), else null,
+    "nothing_found_email" / "nothing_found_phone": true when that date comes after a finished search found nothing
+    for the field (the foot's "Nothing found yet"), false after failed tries alone, for a found value a person
+    cleared, and whenever the date is null}.
     The "older than 90 days" mark went with Search again (#1103)."""
     from . import nightly_search                     # it imports this module
     latest = conn.execute(_RUN_SQL + " order by r.id desc limit 1", (contact_id,)).fetchone()
@@ -500,8 +504,10 @@ def state(conn, contact_id: int) -> dict:
         "details": [_detail(r, own.get(r["kind"])) for r in details],
         "results_waiting_email": bool(own.get("rw_email")),
         "results_waiting_phone": bool(own.get("rw_phone")),
-        "looks_again_email": bizdate.iso_date(again["email"]),
-        "looks_again_phone": bizdate.iso_date(again["phone"]),
+        "looks_again_email": bizdate.iso_date(again["email"]["after"]) if again["email"] else None,
+        "looks_again_phone": bizdate.iso_date(again["phone"]["after"]) if again["phone"] else None,
+        "nothing_found_email": bool(again["email"] and again["email"]["nothing_found"]),
+        "nothing_found_phone": bool(again["phone"] and again["phone"]["nothing_found"]),
     }
 
 
