@@ -150,13 +150,37 @@ def run_once(now: Optional[datetime] = None) -> Dict[str, Any]:
     save_state(state)
     # Sunday's run reads every date of the span (#929): the other mornings read only the time
     # cards changed since the last read, and a weekly full read heals anything those missed.
-    body = plan_vs_actual.refresh_for_daily_run(full_read=biz_now(now).weekday() == 6)
+    day = biz_now(now).date().isoformat()
+    try:
+        body = plan_vs_actual.refresh_for_daily_run(full_read=biz_now(now).weekday() == 6)
+    except Exception:
+        _tell_admin(day, now, "The morning refresh stopped with an error.")
+        raise
     raken = body.get("raken") or {}
+    raken_state = str(raken.get("state") or "")
+    if raken_state in ("expired", "unreachable") or (
+            raken.get("stale") and raken_state not in ("not_connected", "not_provisioned")):
+        # Raken was not read fresh this morning: Project Analytics shows an earlier read (#977).
+        # A Raken never connected on this server is not a failure.
+        _tell_admin(day, now, "Raken could not be read this morning: Project Analytics shows the "
+                              "numbers from an earlier read.")
     # Literal text and counts only: nothing read from Raken or Google reaches the log.
     log.info("pva refresh: daily run done, %d project(s) listed, Raken numbers %s",
              len(body.get("projects") or []),
              "kept from an earlier read" if raken.get("stale") else "as read")
     return body
+
+
+def _tell_admin(day: str, now: Optional[datetime], line: str) -> None:
+    """A Normal item for the System alerts list (#977, story 70): the 7:30 AM refresh failed. Once a
+    day. Never raises."""
+    try:
+        import system_alerts
+        system_alerts.note("raken_refresh_failed", "raken_refresh", "raken_refresh:" + day,
+                           "Morning Raken refresh failed", line, now=now,
+                           link="/project-calendar.html")
+    except Exception as exc:  # noqa: BLE001 - the refresh outcome stands either way
+        log.warning("pva refresh: the admin was not told (%s)", type(exc).__name__)
 
 
 # ── the thread ────────────────────────────────────────────────────────────────

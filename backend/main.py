@@ -29,7 +29,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -5209,6 +5209,16 @@ def _cli_env() -> Dict[str, str]:
     }
 
 
+def _claude_ran(returncode: int, out: str, err: str) -> None:
+    """The Claude sign-in's System alert for the admin (#977, system_alerts.claude_ran): a refused
+    sign-in raises it, a run that worked ends it. Never raises."""
+    try:
+        import system_alerts
+        system_alerts.claude_ran(returncode, out, err)
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the request
+        log.warning("system alert claude not noted (%s)", type(exc).__name__)
+
+
 def _autofill_via_cli(user_input: str,
                       system_prompt: str = _AUTOFILL_SYSTEM_PROMPT, *,
                       model: Optional[str] = None, timeout: int = 60,
@@ -5303,6 +5313,9 @@ def _autofill_via_cli(user_input: str,
         log.info("Claude CLI returncode=%s, stdout %s chars, stderr %s chars",
                  proc.returncode, len(out), len(err))
 
+    # A refused sign-in stops every Claude feature until a new token is set: one System alert for
+    # the admin per outage (#977); a run that worked ends it.
+    _claude_ran(proc.returncode, out, err)
     if proc.returncode != 0:
         raise RuntimeError(
             f"claude CLI exited with code {proc.returncode}. "
@@ -11107,6 +11120,37 @@ def api_to_dropbox(payload: ToDropboxIn, request: Request) -> Dict[str, Any]:
 
 
 # ─── Identity + admin (Supabase profiles / roles) ─────────────────────
+# A new staff account's first sign-in (#977, story 71, decision 16): a Normal item for the System alerts
+# list. "New" is a profile made within the last day, so the accounts that already exist are never
+# announced on the day this ships; the bell records it once per account (its key is the account),
+# and this process asks once per account.
+_FIRST_SIGN_IN_WITHIN = timedelta(days=1)
+_SIGN_INS_NOTED: set = set()
+
+
+def _note_first_sign_in(user_id: str, prof: Optional[Dict[str, Any]]) -> None:
+    if not user_id or user_id in _SIGN_INS_NOTED or not prof:
+        return
+    _SIGN_INS_NOTED.add(user_id)
+    try:
+        # A row ensure_profile has just inserted carries no created_at at all: new. A stored row
+        # is new when it was made within the last day; one with no time is not judged new.
+        if "created_at" in prof:
+            made = prof.get("created_at")
+            when = datetime.fromisoformat(str(made).replace("Z", "+00:00")) if made else None
+            if when is None or when.tzinfo is None or \
+                    project_facts.now_utc() - when > _FIRST_SIGN_IN_WITHIN:
+                return
+        import system_alerts
+        mail = str(prof.get("email") or "")
+        system_alerts.note("first_sign_in", "accounts", "first_sign_in:" + str(user_id),
+                           "New account signed in",
+                           "%s signed in for the first time (%s)." % (
+                               bell.person_name(mail), mail or "no email"))
+    except Exception as exc:  # noqa: BLE001 - the sign-in is not worth the item
+        log.warning("first sign-in not noted (%s)", type(exc).__name__)
+
+
 @app.get("/api/me")
 def api_me(request: Request) -> Dict[str, Any]:
     """Current signed-in user (drives the login indicator + Admin link).
@@ -11120,6 +11164,7 @@ def api_me(request: Request) -> Dict[str, Any]:
         name = meta.get("full_name") or meta.get("name")
         if claims.get("sub"):
             prof = profiles.ensure_profile(claims["sub"], email or claims.get("email"), name)
+            _note_first_sign_in(claims["sub"], prof)
         else:
             prof = profiles.get_by_email(email)
     except Exception as exc:  # noqa: BLE001

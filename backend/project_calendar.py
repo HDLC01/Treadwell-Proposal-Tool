@@ -313,6 +313,20 @@ def _google_error(resp: Any) -> Tuple[str, FrozenSet[str]]:
     return "", frozenset(reasons)
 
 
+def _system_alert(refused: bool) -> None:
+    """The admin's System alert for the Google calendar sign-in (#977): raised when Google refuses
+    it, ended when a token is minted again. Called with the mint lock released (_access_token): the
+    bell's store write never holds up a mint. Never raises."""
+    try:
+        import system_alerts
+        if refused:
+            system_alerts.trouble("google")
+        else:
+            system_alerts.ok("google")
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
+        log.warning("calendar: the system alert was not kept (%s)", type(exc).__name__)
+
+
 class _GoogleSource:
     """What every real source shares: read ONE calendar's events, read-only by scope.
 
@@ -376,6 +390,7 @@ class _GoogleSource:
             return token
         if not self._mint_lock.acquire(timeout=_CONNECT_TIMEOUT_S + _READ_TIMEOUT_S):
             raise CalendarError(REASON_UPSTREAM, "token mint still in progress")
+        signed_in: Optional[bool] = None          # the mint's word on the sign-in, if it had one
         try:
             if time.time() < self._backoff_until:
                 raise self._backing_off()
@@ -383,12 +398,18 @@ class _GoogleSource:
             if token:
                 return token
             try:
-                return self._mint(client)
+                token = self._mint(client)
             except Exception as exc:
+                if isinstance(exc, CalendarError) and exc.reason == REASON_SIGNIN:
+                    signed_in = False
                 self._note_failure(exc)
                 raise
+            signed_in = True
+            return token
         finally:
             self._mint_lock.release()
+            if signed_in is not None:
+                _system_alert(not signed_in)      # the admin's System alert (#977), lock released
 
     def _mint(self, client) -> str:
         resp = client.post(self._token_uri, data=self._grant_form())
