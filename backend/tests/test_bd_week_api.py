@@ -273,8 +273,9 @@ def test_before_the_first_batch_the_week_is_empty(team, bd_as_user, bd_db):
     assert week["touches_this_week"] == 0
     assert week["due_count"] == 0
     assert week["rows"] == []
+    assert week["calls_to_check"] == []
     assert set(week) == {"week_start", "week_end", "owner", "batch", "batches", "tasks", "rows", "done_count",
-                         "total", "due_count", "pace", "weekly_meetings", "touches_this_week"}
+                         "total", "due_count", "pace", "weekly_meetings", "touches_this_week", "calls_to_check"}
 
 
 def test_the_week_follows_central_time(team, bd_as_user, bd_today):

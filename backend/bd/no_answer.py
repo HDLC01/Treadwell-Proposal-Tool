@@ -17,36 +17,47 @@ deleted can never leave them wrong. Only what a person did is stored (no_answer_
 the pop-up was shown and that the email was saved.
 
 THE COUNT, for the whole account (every person at the company, whoever owns them), dated on or before today
-(Central). An Unanswered try (UNANSWERED_SQL) is a call nobody answered, a voicemail WE left, or an email or text
-logged as "I sent it" (#992): never one they left or sent us, nor a call they made to us (direction 'in'). A
-note never counts, nor anything the company sent us. A call the Call recorder files counts like a logged one.
-A Record a Call recording counts only once its outcome is CONFIRMED (#993, CONFIRMED_SQL): the transcript decided
-it (call_recordings.transcribed_at) or a person picked it (outcome_picked_at, set by recordings.mark_picked when
-PATCH changes its outcome, from History or the after-a-call box). Until then it is filed as No answer only because
-nobody knows yet, so it is no try. Every other entry counts as confirmed. The count starts after the latest of:
-  * the company's last Real conversation (REAL_SQL, the Last connection's rule: a live talk, a meeting, a
-    hosted event, or an email or text they sent us), anywhere at the company;
-  * the company's last saved round's email (a No-answer email or a header Draft email, both kept in
-    no_answer_emails): a try counts after it only when it was LOGGED after the save
-    (interactions.created_at) and is dated from the save's second on. An entry may be dated any time today,
-    so a try dated late tonight but logged before the save was answered by that save and never counts again;
-    nor does yesterday's miss logged after it (the email already said we tried);
-  * the company's last OWN round's email: an email logged as "I sent it" that was itself the Unanswered try
-    that reached the count (#992, answer 1). It is worked out from the interactions as the tries are walked
-    in order (_rounds), never stored, so editing or deleting that entry undoes it;
-  * the day the account was last restored from archive (companies.cadence_from, #1018);
-  * release day (settings.no_answer_tries_from, which migration 031 writes on the day it runs). With no such
-    row nothing counts at all: the email stays asleep rather than flood the owner with old history.
+(Central), is ONE walk in SQL: bd_no_answer_walk (migration 036), which contacts_summary also reads for the
+Maintenance clock, so the count and the clock can never disagree. An Unanswered try is a call nobody answered, a
+voicemail WE left, or an email or text logged as "I sent it" (#992): never one they left or sent us, nor a call
+they made to us (direction 'in'). A note never counts, nor anything the company sent us. A call the Call recorder
+files counts like a logged one. A Record a Call recording counts only once its outcome is CONFIRMED (#993): the
+transcript decided it (call_recordings.transcribed_at) or a person picked it (outcome_picked_at, set by
+recordings.mark_picked when PATCH changes its outcome, from History or the after-a-call box). Until then it is
+filed as No answer only because nobody knows yet, so it is no try. Every other entry counts as confirmed. The
+walk goes through the company's history in time order, and the count starts again at each of:
+  * a Real conversation (the Last connection's rule: a live talk, a meeting, a hosted event, or an email or
+    text they sent us), with anyone at the company;
+  * a saved round's email (a No-answer email or a header Draft email, both kept in no_answer_emails): a try
+    counts after it only when it was LOGGED after the save (interactions.created_at) and is dated from the
+    save's second on. An entry may be dated any time today, so a try dated late tonight but logged before the
+    save was answered by that save and never counts again; nor does yesterday's miss logged after it (the
+    email already said we tried);
+  * an OWN round's email: an email logged as "I sent it" that was itself the Unanswered try that reached the
+    count (#992, answer 1). It is worked out from the interactions by the walk, never stored, so editing or
+    deleting that entry undoes it;
+  * the day the account was last restored from archive (companies.cadence_from, #1018): no try dated before it
+    counts.
+Nothing dated before release day counts (settings.no_answer_tries_from, which migration 031 writes on the day
+it runs). With no such row nothing counts at all: the email stays asleep rather than flood the owner with old
+history.
 
-WHICH ACCOUNTS (this ticket). A BD account needs NEEDED_BD Unanswered tries (1). A Maintenance account (any
-person there in the maintenance category) has no email yet: #994 brings its 2 tries and the BD Admin
-setting. While the account is archived nothing is due, and preview and save answer 409 "Restore <Company>
-first.", as every BD email draft at an archived company does.
+WHICH ACCOUNTS AND HOW MANY (#994). A BD account needs settings.tries_before_email.bd Unanswered tries (1 by
+default), a Maintenance account (anyone there in the maintenance category) settings.tries_before_email.maintenance
+(2), and the tries may fall in different weeks. A BD admin sets both on the BD Admin page (1 to 5); a change
+holds for every account at once, read through SQL bd_tries_needed. At a Maintenance account a maintenance
+person's try counts only when it is on or after that person's due date at that moment (Hanz, 2026-12-14, answer
+17; no exception, now account stars are gone): the latest of their clock + 120 days, the restore day + 120 days
+and the Start week. Their clock is contacts_summary.maintenance_clock_at: their last Real conversation, the last
+round's email To them, and before release day only their last follow-up of any kind. So between tries a row
+reads "1 of 2 tries" (`tries`) with no email due, and RJ's own voicemail no longer restarts the 120 days. While
+the account is archived nothing is due, and preview and save answer 409 "Restore <Company> first.", as every BD
+email draft at an archived company does.
 
 THE SENT EMAIL IS NO TRY (#992, answer 3). After a saved round's email, the first email logged as "I sent it"
 To the person it went To, before any other Unanswered try, is that email being sent: it is not a try and
-starts nothing. A later one counts. Only while the save is still the latest boundary (_latest_boundary): a Real
-conversation dated after it, or a restore after its day, starts a new round, and that email then counts.
+starts nothing. A later one counts. Only while the save is still the latest boundary: a Real conversation dated
+after it, or a restore after its day, starts a new round, and that email then counts.
 
 THE ROUND'S EMAIL, in its three kinds (GLOSSARY.md "No-answer email"), each ending the round the same way:
   * no_answer     the No-answer email, saved (save below);
@@ -94,7 +105,6 @@ drafts' runner with their limit of 10 previews a minute per person (bd/gmail_dra
 """
 from __future__ import annotations
 
-import datetime as _dt
 import logging
 import re
 from typing import Any
@@ -107,8 +117,6 @@ from .paging import as_id
 
 log = logging.getLogger("bd.no_answer")
 
-NEEDED_BD = 1                       # Unanswered tries before the email at a BD account (#994: a BD Admin setting)
-RELEASE_KEY = "no_answer_tries_from"
 HISTORY_IN_PROMPT = 5               # the person's last few logged entries with words that Claude reads
 
 NOT_YOURS = "This email is %s's to write. It goes out from their Gmail."
@@ -123,19 +131,7 @@ BLOCKED = ("GMAIL_OFF", "NO_EMAIL", "BAD_EMAIL", "UNCONFIRMED_EMAIL", "GMAIL_NOT
 NO_CONTACT = gd.NO_CONTACT
 PICK_CONTACT = "Pick the contact the email is for."
 
-# A confirmed outcome (#993), over interactions `i`: every entry but a Record a Call recording nobody has heard yet.
-# Record a Call files its call as No answer before anyone knows how it went; it is confirmed once the transcript
-# decided it (call_recordings.transcribed_at, #885) or a person picked it (outcome_picked_at, recordings.mark_picked).
-# Every other entry, the Call recorder's included, has no recording row and counts as confirmed.
-CONFIRMED_SQL = ("not exists (select 1 from call_recordings r where r.interaction_id = i.id"
-                 " and r.transcribed_at is null and r.outcome_picked_at is null)")
-# An Unanswered try (spec #988), over interactions `i`: a call nobody answered, a voicemail, or an email or text
-# logged as "I sent it" (#992), that WE made, with its outcome confirmed (#993).
-UNANSWERED_SQL = ("((i.kind = 'call' and i.outcome = 'no_answer') or i.kind in ('voicemail', 'email', 'sms'))"
-                  " and i.direction is distinct from 'in' and " + CONFIRMED_SQL)
 OWN_EMAIL = "own_email"
-# A Real conversation, over interactions `i`: what moves the Last connection (migration 010).
-REAL_SQL = "(i.counts_as_touch or (i.kind in ('email', 'sms') and i.direction = 'in'))"
 
 NO_ANSWER_PROMPT = (
     "You write a very short email that a Treadwell salesperson sends after trying to reach a contact who did "
@@ -161,29 +157,18 @@ NO_ANSWER_PROMPT = (
 
 
 # ── the count, worked out on read ───────────────────────────────────────────────────────────────
-def release_day(conn) -> _dt.date | None:
-    """settings.no_answer_tries_from (migration 031), or None when the database has none."""
-    row = conn.execute("select value from settings where key = %s", (RELEASE_KEY,)).fetchone()
-    if row is None:
-        return None
-    try:
-        return _dt.date.fromisoformat(str(row["value"]))
-    except (TypeError, ValueError):
-        log.warning("no_answer: settings.%s is not a date; nothing counts", RELEASE_KEY)
-        return None
-
-
 def _companies(conn, ids: list) -> dict:
+    """{company_id: {id, archived_at, maintenance, needed}}: a Maintenance account has anyone there in the
+    maintenance category; `needed` is its number of Unanswered tries before the email (bd_tries_needed)."""
     return {r["id"]: r for r in conn.execute(
-        "select co.id, co.archived_at, co.cadence_from,"
-        " coalesce(bool_or(c.category = 'maintenance'), false) as maintenance,"
-        " (select max(i.occurred_at) from contacts c2 join interactions i on i.contact_id = c2.id"
-        "   where c2.company_id = co.id and " + REAL_SQL + " and bd_date(i.occurred_at) <= bd_today()) as last_real"
+        "select x.*, bd_tries_needed(x.maintenance) as needed from ("
+        " select co.id, co.archived_at, coalesce(bool_or(c.category = 'maintenance'), false) as maintenance"
         " from companies co left join contacts c on c.company_id = co.id"
-        " where co.id = any(%s) group by co.id", (ids,)).fetchall()}
+        " where co.id = any(%s) group by co.id) x", (ids,)).fetchall()}
 
 
 # A save over no_answer_emails `e`: saved, and Gmail answered or the claim is still waiting on it (THE SAVE).
+# bd_no_answer_walk and contacts_summary.maintenance_clock_at (migration 036) read saves by the same rule.
 SAVED_SQL = ("(e.saved_at is not null and (e.gmail_draft_id is not null"
              " or e.saved_at > bd_now() - make_interval(mins => %d)))" % CLAIM_GIVEN_BACK_AFTER_MIN)
 
@@ -197,67 +182,24 @@ def _last_saved(conn, ids: list) -> dict:
         " order by e.company_id, e.saved_at desc, e.id desc", (ids,)).fetchall()}
 
 
-def _tries(conn, ids: list, since: _dt.date) -> dict:
-    """{company_id: [Unanswered tries dated from `since` to today, oldest first]}, with the person and owner."""
-    out: dict = {}
+def _walk(conn, ids: list) -> dict:
+    """{company_id: (this round's counted tries oldest first, the own round's email this round started from or
+    None)} from bd_no_answer_walk (migration 036, THE WALK), each try with the person and their owner."""
+    out: dict = {cid: ([], None) for cid in ids}
     for r in conn.execute(
-            "select i.id, i.kind, i.contact_id, i.occurred_at, i.created_at, c.company_id, c.name as to_name,"
-            " c.email as to_email, c.owner_id, u.name as owner_name"
-            " from interactions i join contacts c on c.id = i.contact_id left join users u on u.id = c.owner_id"
-            " where c.company_id = any(%s) and " + UNANSWERED_SQL +
-            " and bd_date(i.occurred_at) <= bd_today() and bd_date(i.occurred_at) >= %s"
-            " order by c.company_id, i.occurred_at, i.id", (ids, since)).fetchall():
-        out.setdefault(r["company_id"], []).append(r)
+            "select x.cid as company_id, w.counted, w.current_own, i.id, i.kind, i.contact_id, i.occurred_at,"
+            " i.created_at, c.name as to_name, c.email as to_email, c.owner_id, u.name as owner_name"
+            " from unnest(%s::bigint[]) as x(cid) cross join lateral bd_no_answer_walk(x.cid) w"
+            " join interactions i on i.id = w.try_id join contacts c on c.id = i.contact_id"
+            " left join users u on u.id = c.owner_id"
+            " where w.counted or w.current_own order by x.cid, i.occurred_at, i.id", (ids,)).fetchall():
+        counted, own = out[r["company_id"]]
+        if r["counted"]:
+            counted.append(r)
+        if r["current_own"]:
+            own = r
+        out[r["company_id"]] = (counted, own)
     return out
-
-
-def _after_save(t: dict, last: Any) -> bool:
-    """Whether try `t` starts a new round after the saved email `last`: LOGGED after the save (created_at; a
-    pinned test clock gives both one moment, so then logged after the try the save answered: a higher id) and
-    dated from the save's second on (an entry's time is to the second, interactions_service)."""
-    if last is None:
-        return True
-    saved = last["saved_at"]
-    logged_after = t["created_at"] > saved or (t["created_at"] == saved and t["id"] > last["try_interaction_id"])
-    return logged_after and t["occurred_at"] >= saved.replace(microsecond=0)
-
-
-def _after_boundaries(co: dict, last: Any, tries: Any) -> list:
-    """The tries after the company's last Real conversation, after its last saved round's email (`last`,
-    _after_save) and from its restore day on, oldest first."""
-    return [t for t in tries
-            if (co["last_real"] is None or t["occurred_at"] > co["last_real"])
-            and _after_save(t, last)
-            and (co["cadence_from"] is None or bizdate.biz_date(t["occurred_at"]) >= co["cadence_from"])]
-
-
-def _latest_boundary(co: dict, last: Any) -> bool:
-    """Whether the saved round's email `last` is still the company's latest boundary: no Real conversation dated
-    after it and no restore day after its business day. Either starts a new round, and then the first "I sent
-    it" email To that person is a try like any other (THE SENT EMAIL IS NO TRY only follows the save itself)."""
-    if last is None:
-        return False
-    saved = last["saved_at"]
-    return ((co["last_real"] is None or co["last_real"] < saved)
-            and (co["cadence_from"] is None or co["cadence_from"] <= bizdate.biz_date(saved)))
-
-
-def _rounds(co: dict, last: Any, tries: Any, needed: int) -> tuple:
-    """(the tries that count now, the company's last own round's email or None), walking the tries after the
-    stored boundaries (_after_boundaries) in order: the first "I sent it" email To the person a saved round's
-    email went To, before any other try, is that email being sent and is skipped (THE SENT EMAIL IS NO TRY);
-    an "I sent it" email that is the needed-th try of its round is the round's email (own_email) and starts the
-    count again."""
-    after = _after_boundaries(co, last, tries)
-    if (after and _latest_boundary(co, last) and after[0]["kind"] == "email"
-            and after[0]["contact_id"] == last["contact_id"]):
-        after = after[1:]
-    counted, own = [], None
-    for t in after:
-        counted.append(t)
-        if len(counted) == needed and t["kind"] == "email":
-            own, counted = t, []
-    return counted, own
 
 
 def _email(r: dict, company_id: int, tries: int, needed: int, state: str, kind: Any, me_id: Any) -> dict:
@@ -321,8 +263,7 @@ def blocked(r: Any, off: bool) -> str | None:
 
 def load(conn, company_ids: Any, me_id: Any = None) -> dict:
     """{company_id: {"tries": {"count", "needed"} | None, "email": NoAnswer | None}} for these companies, as
-    of the session's bd_today(). `tries` is None where this ticket counts nothing (a Maintenance account, an
-    Archived account); `for_me` is true for `me_id` alone when it owns the email."""
+    of the session's bd_today(). `tries` is None where nothing is counted (an Archived account); `for_me` is true for `me_id` alone when it owns the email."""
     return {cid: {"tries": v["tries"], "email": v["email"]} for cid, v in _load(conn, company_ids, me_id).items()}
 
 
@@ -331,24 +272,23 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
     ids = sorted({int(i) for i in (company_ids or []) if i is not None})
     if not ids:
         return {}
-    since = release_day(conn)
     week = bizdate.week_start(bizdate.today_central())
     companies = _companies(conn, ids)
     saved = _last_saved(conn, ids)
-    tries = _tries(conn, ids, since) if since is not None else {}
+    walked = _walk(conn, ids)
     shown = _shown(conn, ids)
     out = {}
     for cid in ids:
         co = companies.get(cid)
-        if co is None or co["archived_at"] is not None or co["maintenance"]:
+        if co is None or co["archived_at"] is not None:
             out[cid] = {"tries": None, "email": None, "counted": []}
             continue
         last = saved.get(cid)
-        needed = NEEDED_BD
-        after, own = _rounds(co, last, tries.get(cid, ()), needed)
+        needed = co["needed"]
+        after, own = walked.get(cid, ([], None))
         n = len(after)
         # The company's week is used by any round's email this week (answer 20): a saved one, or an own email
-        # dated this week (it always comes after the last saved one: only tries after it are walked).
+        # dated this week (the walk answers only the one this round started from: after the last saved one).
         own_week = own is not None and bizdate.week_start(bizdate.biz_date(own["occurred_at"])) == week
         this_week = own_week or (last is not None and last["week_start"] == week)
         email = None

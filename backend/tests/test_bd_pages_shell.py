@@ -45,8 +45,9 @@ BD_SHELL = ["/bd/js/bd-api.js", "/bd/js/bd-shared.js", "/bd/js/bd-core.js"]
 # Each BD page's own scripts after the BD shell, listed explicitly: a page missing here fails
 # test_script_order (no silent default). A ticket that moves a page adds its row.
 PAGE_SCRIPT = {
-    # This Week (#807): the after-a-call sheet, the draft pop-up (#989), then the page.
-    "bd/index.html": ["/bd/js/bd-call.js", "/bd/js/bd-draft.js", "/bd/js/bd-week.js"],
+    # This Week (#807): the after-a-call sheet, the check box of Calls to check (#1099: it uses the sheet's step
+    # editor), the draft pop-up (#989), then the page.
+    "bd/index.html": ["/bd/js/bd-call.js", "/bd/js/bd-check.js", "/bd/js/bd-draft.js", "/bd/js/bd-week.js"],
     # Contacts (#810).
     "bd/contacts.html": ["/bd/js/bd-contacts.js"],
     # One contact (#808): This Week's call sheet (the one copy), the draft pop-up (#989, This Week's too),

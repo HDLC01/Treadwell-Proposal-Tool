@@ -413,6 +413,11 @@ DOORS = [
     # /api/bd/review/candidates/edit route; "edit" is the route key, it opens neither the spreadsheet nor the intake.
     ("js/bd-drawer-add.js", '"edit"', 1, NOT_A_DOOR,
      "the drawer's Add to BD pop-up names the Potential BD Contacts edit route, not the intake's ?edit"),
+    # #1099: a Recorded call's check box (This Week's Calls to check) has an Edit button per part (summary,
+    # next step, transcript): a data-chk name under /bd/ that opens a text box in place. It opens neither
+    # the spreadsheet nor the intake.
+    ("bd/js/bd-check.js", '"edit"', 3, NOT_A_DOOR,
+     "a Recorded call's check box Edit buttons (summary, next step, transcript), not the intake's ?edit"),
 ]
 
 
