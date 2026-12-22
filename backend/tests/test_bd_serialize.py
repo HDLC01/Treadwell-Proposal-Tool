@@ -133,7 +133,7 @@ INTERACTION_SPEC = {
 }
 CHECK_SPEC = {"state": is_str, "accepted_at": opt(is_ts), "accepted_by": opt(is_dict), "edited_at": opt(is_ts),
               "edited_by": opt(is_dict), "first_transcript": opt(is_str), "can_check": is_bool, "held_step": opt(is_dict),
-              "summary_coming": is_bool}
+              "summary_coming": is_bool, "redoing": is_bool, "can_redo": is_bool}
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
@@ -818,7 +818,8 @@ def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its
     avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
     out = check_shape(serialize.interaction(row, avery)["check"], CHECK_SPEC)
     assert out == {"state": "waiting", "accepted_at": None, "accepted_by": None, "edited_at": None, "edited_by": None,
-                   "first_transcript": None, "can_check": True, "held_step": None, "summary_coming": True}
+                   "first_transcript": None, "can_check": True, "held_step": None, "summary_coming": True,
+                   "redoing": False, "can_redo": False}
     assert serialize.interaction(row, blair)["check"]["can_check"] is False
     assert serialize.interaction(row)["check"]["can_check"] is False, "no viewer: nobody may"
     for role in ("admin", "super_admin"):
@@ -846,6 +847,29 @@ def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its
             "2026-11-04T11:05:00-06:00", {"id": 5, "name": "Emery Stoll"}, "Avery: Hi, J Hawk.")
     empty = dict(edited, check_first_transcript="")
     assert serialize.interaction(empty, avery)["check"]["first_transcript"] is None, "kept, but there was none"
+
+
+def test_redo_summary_shows_to_who_may_edit_once_the_transcript_changed_and_says_when_a_new_summary_is_coming():
+    """#1098: `can_redo` (the viewer may edit the call, and its transcript changed since the summary worker last
+    finished with it) and `redoing` (the summary still to be written was asked for with Redo summary)."""
+    avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
+    base = interaction_row(id=1112, provider="record-a-call", user_id=1, summary="Wants the spec sheet.",
+                           transcript="Hi, J Hawk.", check_id=1112, check_accepted_at=None, check_accepted_by=None,
+                           held_id=None, summary_done_at=utc(2026, 11, 4, 16, 31), check_transcript_changed=False,
+                           check_redo_at=None)
+    out = serialize.interaction(base, avery)["check"]
+    assert (out["can_redo"], out["redoing"], out["summary_coming"]) == (False, False, False)
+    changed = dict(base, check_transcript_changed=True)
+    assert serialize.interaction(changed, avery)["check"]["can_redo"] is True
+    assert serialize.interaction(changed, {"id": 5, "role": "admin"})["check"]["can_redo"] is True
+    assert serialize.interaction(changed, blair)["check"]["can_redo"] is False, "may not edit the call"
+    assert serialize.interaction(changed, None)["check"]["can_redo"] is False
+    assert serialize.interaction(dict(changed, transcript=" "), avery)["check"]["can_redo"] is False, "no words"
+    redone = dict(changed, summary=None, summary_done_at=None, check_redo_at=utc(2026, 11, 4, 17, 0))
+    out = check_shape(serialize.interaction(redone, avery)["check"], CHECK_SPEC)
+    assert (out["summary_coming"], out["redoing"], out["can_redo"]) == (True, True, False), "queued: no second Redo"
+    first = dict(redone, check_redo_at=None)
+    assert serialize.interaction(first, avery)["check"]["redoing"] is False, "the first summary is not a new one"
 
 
 def test_a_call_made_with_record_a_call_carries_its_recording():

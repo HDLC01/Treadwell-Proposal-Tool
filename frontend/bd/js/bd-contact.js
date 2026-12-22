@@ -81,6 +81,14 @@
  * anything was edited, everyone reading the call sees "Edited by <name>" and when, and the first transcript under
  * a First transcript toggle in the transcript.
  *
+ * REDO SUMMARY (#1098, GLOSSARY.md "Redo summary"). Once a person fixed the transcript since Claude last wrote the
+ * summary (i.check.can_redo: the person who may edit the call), the call has Redo summary: beside Accept in the
+ * check box, or under an accepted call. It asks the server to have Claude write the summary and next step again
+ * (POST /api/bd/interactions/{id}/redo-summary); the summary worker does it, so the call says "Claude is writing a
+ * new summary." (i.check.redoing) until it lands. Meanwhile the page reads History again every few seconds, for a
+ * few minutes, and draws only the entries that changed, never one being edited (watchRedo). The new summary waits
+ * for Accept like the first one.
+ *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
@@ -1273,7 +1281,8 @@
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
-      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : ""))) +
+      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>"
+        : (i.check && i.check.redoing ? '<p class="cd-tl-note" data-redoing>Claude is writing a new summary.</p>' : "")))) +
       editedHtml(i) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
@@ -1330,7 +1339,8 @@
     var summary = part === "summary" ? partEditorHtml(i, "summary")
       : (i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
         : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
-          : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call.")) + "</p>");
+          : (c.redoing ? "Claude is writing a new summary." : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call."))) +
+          "</p>");
     var step = part === "step" && held ? '<div class="cd-check-stepedit" data-check-step-editor></div>'
       : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
         (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
@@ -1348,7 +1358,15 @@
       partHeadHtml(i, "step", !part && !!held) + step + tx +
       (part ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
         '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
-        '">Accept</button></div>') + "</div>";
+        '">Accept</button>' + (c.can_redo ? redoButtonHtml(i, "btn btn-tertiary cd-check-redo") : "") + "</div>") + "</div>";
+  }
+
+  /** Redo summary (#1098): a button that names the call for a screen reader (its name starts with the words shown). */
+  function redoButtonHtml(i, cls) {
+    var day = dayWord(i.occurred_at);
+    var label = day === "Today" ? "Redo summary of today's call" : (day ? "Redo summary of the call on " + day : "Redo summary");
+    return '<button type="button" class="' + cls + '" data-act="redo-summary" data-entry="' + esc(i.id) + '" aria-label="' +
+      esc(label) + '">' + ico("refresh", cls.indexOf("btn-link") === -1 ? 18 : 16) + "Redo summary</button>";
   }
 
   var EDIT_PART = { summary: "Edit the call summary", step: "Edit the suggested next step", transcript: "Edit the transcript" };
@@ -1458,6 +1476,73 @@
       fail(e);
       if (e && e.status === 409) reload().then(null, function () {});
     });
+  }
+
+  /** Redo summary (#1098): one click. Claude's summary and held step are cleared and the summary worker writes new
+   *  ones from the transcript as it is now; the call waits for Accept again. The page is read again and watches for
+   *  the new summary. Pressed while it is already being written, nothing changes. */
+  function redoSummary(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    setBusy(btn, true);
+    Api.post(Api.path("interactions", id, "redo-summary")).then(function (d) {
+      var said = function () {
+        focusOn('#cd-history li[data-interaction="' + id + '"] [data-check-summary]',
+          '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(d && d.changed === false ? "Claude is already writing a new summary."
+          : "Claude is writing a new summary. Check it when it comes.", { kind: "ok" });
+        watchRedo(true);
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload().then(null, function () {});
+    });
+  }
+
+  var REDO_POLL_MS = 8000, REDO_POLLS = 40;      // every 8 seconds for about five minutes
+  var redoWatch = { timer: null, left: 0 };
+
+  function redoingIds() {
+    return (S.items || []).filter(function (it) { return it.interaction && it.interaction.check && it.interaction.check.redoing; })
+      .map(function (it) { return it.interaction.id; });
+  }
+
+  /** While a call on the page waits for its new summary, read History again in a few seconds (watchRedo(true)
+   *  starts a new round of polls). A hidden tab waits without using a poll. */
+  function watchRedo(fresh) {
+    if (fresh) redoWatch.left = REDO_POLLS;
+    if (redoWatch.timer || redoWatch.left <= 0 || !redoingIds().length) return;
+    redoWatch.timer = setTimeout(pollRedo, REDO_POLL_MS);
+  }
+
+  /** History read again (GET .../interactions only: nothing else on the page changes when a summary lands on a call
+   *  that waits for its check). Only entries that changed are drawn again, never one being edited; focus inside one
+   *  goes to the same entry. */
+  function pollRedo() {
+    redoWatch.timer = null;
+    if (document.hidden) { watchRedo(); return; }
+    redoWatch.left -= 1;
+    var waiting = redoingIds(), before = {};
+    S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
+    Api.get(Api.path("contacts", S.id, "interactions")).then(function (r) {
+      S.items = r.items || [];
+      var landed = [];
+      S.items.forEach(function (it) {
+        var i = it.interaction;
+        if (!i || !(i.id in before) || before[i.id] === JSON.stringify(i)) return;
+        if (waiting.indexOf(i.id) !== -1 && !(i.check && i.check.redoing)) landed.push(i.id);
+        if (i.id === S.editing) return;
+        var li = root.querySelector('#cd-history li[data-interaction="' + i.id + '"]');
+        if (!li) return;
+        var had = li.contains(document.activeElement);
+        li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
+        if (had) focusOn('#cd-history li[data-interaction="' + i.id + '"] [data-check-summary]', '#cd-history li[data-interaction="' + i.id + '"]');
+      });
+      if (landed.length) BD.toast(landed.length > 1 ? "Claude wrote the new summaries. Check them, then accept."
+        : "Claude wrote a new summary. Check it, then accept.", { kind: "ok" });
+      watchRedo();
+    }, function () { watchRedo(); });
   }
 
   function acceptedWords(d) {
@@ -1576,6 +1661,8 @@
       acts += '<button type="button" class="btn-link cd-tl-act" data-act="entry-edit" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Edit: " + words) + '">' + ico("pencil", 16) + "Edit</button>";
     }
+    // A Recorded call already checked whose transcript was fixed since (#1098): Redo summary (the check box has its own).
+    if (!checking && i.check && i.check.can_redo) acts += redoButtonHtml(i, "btn-link cd-tl-act");
     if (S.canManage) {
       acts += '<button type="button" class="btn-link cd-tl-act cd-tl-del" data-act="entry-delete" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Delete: " + words) + '">' + ico("trash", 16) + "Delete</button>";
@@ -2977,6 +3064,7 @@
       case "pick-outcome": pickOutcome(btn); break;
       case "check-accept": acceptCall(btn); break;
       case "check-edit": openCheckEdit(btn); break;
+      case "redo-summary": redoSummary(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;

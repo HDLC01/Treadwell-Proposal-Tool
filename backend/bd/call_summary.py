@@ -54,6 +54,18 @@ before Accept; the step is the person's from then (decided_by set), so Accept ap
 Recorded call never replaces it. A summary a person edited is their words: due_call() never picks a call that has
 one, and _write() leaves one written while Claude ran.
 
+REDO SUMMARY (#1098, spec #1095; GLOSSARY.md "Redo summary"). redo() (POST /api/bd/interactions/{id}/redo-summary)
+clears the call's summary and its held step and resets its call_summary_runs row (no attempts, no retry time, not
+done), so run_one asks Claude again at the next tick from the transcript as it is now: the same runner, model,
+prompt, timeout, retry and backoff as the first summary. It never calls Claude itself. It is allowed once a person
+edited the transcript since the worker last finished with the call (call_checks.transcript_changed, set by the edit
+and cleared by _mark_done and _close_answered: Hanz, open question 7) and changes nothing while the call is still
+queued (a transcript, no summary, a run not done). On
+an accepted call it puts the call back to waiting (Hanz, open question 6): Claude's new words are unchecked, so the
+new step is held until Accept like the first one. A person who types a summary while it waits keeps their words:
+run_one first marks done, unchanged, every queued run whose call has a summary now (_close_answered). A reply to
+a transcript a person changed while Claude ran is not written: the call is asked about again from the new one.
+
 THE BELL (#979, spec #967). A suggestion left PENDING (a person's own step is still ahead) is an Info
 item for that salesperson (spec #967): the contact's salesperson, whose contact the suggestion sits
 under, whoever logged the call (an assistant's call on Avery's contact is Avery's to confirm); for a
@@ -226,6 +238,18 @@ def due_call(conn) -> dict | None:
     return conn.execute(_DUE_SQL, (list(PROVIDERS),)).fetchone()
 
 
+def _close_answered(conn) -> None:
+    """A run still queued whose call has a summary now (a person typed one while Redo summary, or a retry, waited):
+    marked done, unchanged (its attempts as they were). Their words win and Claude is not asked (#1098), and Redo
+    summary waits for the next transcript edit."""
+    conn.execute(
+        "with closed as (update call_summary_runs r set done_at = bd_now(), next_at = null, updated_at = bd_now()"
+        " from interactions i where i.id = r.interaction_id and r.done_at is null"
+        " and btrim(coalesce(i.summary, '')) <> '' returning r.interaction_id)"
+        " update call_checks cc set transcript_changed = false from closed"
+        " where cc.interaction_id = closed.interaction_id and cc.transcript_changed")
+
+
 def _record_failure(conn, call: dict, kind: str) -> int:
     """Count one failed attempt and set when to try again. Returns the wait in minutes."""
     attempts = int(call["attempts"]) + 1
@@ -240,12 +264,16 @@ def _record_failure(conn, call: dict, kind: str) -> int:
 
 
 def _mark_done(conn, call: dict) -> None:
+    """The worker is done with the call. Its transcript, as it is now, has been read (or a person's words kept), so
+    Redo summary waits for the next transcript edit (#1098)."""
     conn.execute(
         "insert into call_summary_runs (interaction_id, attempts, done_at, updated_at)"
         " values (%s, %s, bd_now(), bd_now())"
         " on conflict (interaction_id) do update set attempts = excluded.attempts, next_at = null,"
         " done_at = excluded.done_at, updated_at = excluded.updated_at",
         (call["id"], int(call["attempts"]) + 1))
+    conn.execute("update call_checks set transcript_changed = false where interaction_id = %s and transcript_changed",
+                 (call["id"],))
 
 
 def _persons_step_ahead(conn, contact: dict, today: _dt.date) -> bool:
@@ -308,15 +336,19 @@ def _apply_step(conn, contact_id, interaction_id, step: dict, today: _dt.date, h
 
 def _write(conn, call: dict, reply: dict, today: _dt.date) -> dict:
     """Write the summary and the next step in the caller's transaction. Returns
-    {"result": "summarized" | "skipped", "step": "confirmed" | "pending" | "held" | None}. On a call that waits
+    {"result": "summarized" | "skipped" | "stale", "step": "confirmed" | "pending" | "held" | None}. On a call that waits
     for its check (#1096) the step is held on the call and nothing reaches the contact; else Option B."""
-    row = conn.execute("select id, contact_id, summary from interactions where id = %s for update",
+    row = conn.execute("select id, contact_id, summary, transcript from interactions where id = %s for update",
                        (call["id"],)).fetchone()
     if row is None:                       # deleted while Claude ran (its run row went with it)
         return {"result": "skipped", "step": None}
     if (row["summary"] or "").strip():    # a person's words got there first: theirs stay
         _mark_done(conn, call)
         return {"result": "skipped", "step": None}
+    if (row["transcript"] or "") != (call["transcript"] or ""):
+        # A person fixed the transcript while Claude ran (#1098): the reply is about the old words. Nothing is
+        # written and the run stays queued, so the call is asked about again from the transcript as it is now.
+        return {"result": "stale", "step": None}
     held = call_check.waiting(conn, row["id"])
     conn.execute("update interactions set summary = %s where id = %s", (reply["summary"], row["id"]))
     step, status = reply["next_step"], None
@@ -460,13 +492,56 @@ def accept(conn, interaction_id, person: dict, today: _dt.date, seen_step_id=Non
     return {"changed": True, "step": status, "bell": bell}
 
 
+# ── Redo summary (#1098) ─────────────────────────────────────────────────────────────────────────
+class NothingToRedo(Exception):
+    """The transcript was not edited since the summary worker last finished with the call (or the call has no
+    transcript): Claude would read the same words again."""
+
+
+def redo(conn, interaction_id, person: dict) -> bool:
+    """Redo summary, in the caller's transaction (the route has checked who may): Claude's summary and the held step
+    are cleared and the call's summary run is reset (no attempts, no retry time, not done), so the summary worker
+    asks Claude at its next tick from the transcript as it is now. The call waits for its check again (an accepted
+    one too: Claude's new words are unchecked), and redo_at says Claude is writing a new summary. Never calls Claude,
+    never changes the outcome, the transcript, the contact's step or an Unanswered try. Returns whether anything
+    changed: False while the call is still queued. NothingToCheck when it has no check, NothingToRedo when the
+    transcript was not edited since the worker last finished with the call."""
+    row = conn.execute(
+        "select i.id, i.contact_id, i.transcript, i.summary, cc.accepted_at, cc.transcript_changed, r.done_at"
+        " from interactions i join call_checks cc on cc.interaction_id = i.id"
+        " left join call_summary_runs r on r.interaction_id = i.id where i.id = %s for update of cc",
+        (interaction_id,)).fetchone()
+    if row is None:
+        raise NothingToCheck()
+    state = call_check.redo_state(row["transcript"], row["summary"], row["done_at"], row["transcript_changed"])
+    if state == "queued":
+        return False
+    if state != "ready":
+        raise NothingToRedo()
+    conn.execute("update interactions set summary = null where id = %s", (row["id"],))
+    conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
+                 " where interaction_id = %s and status = 'held'", (row["id"],))
+    conn.execute(
+        "insert into call_summary_runs (interaction_id, attempts, updated_at) values (%s, 0, bd_now())"
+        " on conflict (interaction_id) do update set attempts = 0, next_at = null, done_at = null,"
+        " last_error = null, updated_at = excluded.updated_at", (row["id"],))
+    conn.execute("update call_checks set accepted_at = null, accepted_by = null, redo_at = bd_now()"
+                 " where interaction_id = %s", (row["id"],))
+    # An audit row with no contact_id, so it never shows on the contact's timeline; no word of the call.
+    log_event(conn, "call_summary_redone", actor=person, contact_id=None,
+              data={"interaction_id": row["id"], "contact_id": row["contact_id"],
+                    "was_checked": row["accepted_at"] is not None})
+    return True
+
+
 # ── one call ─────────────────────────────────────────────────────────────────────────────────────
 def run_one(runner: Callable[..., Any], model: str, connect: Callable[[], Any] | None = None) -> dict | None:
     """Summarise the oldest waiting recorded call. None when nothing waits; else
-    {"interaction_id", "result": "summarized" | "skipped" | "failed", "step", "error"}. Claude runs
+    {"interaction_id", "result": "summarized" | "skipped" | "stale" | "failed", "step", "error"}. Claude runs
     with no database connection held. Raises only when the database fails."""
     connect = connect or db.connect
     with connect() as conn:
+        _close_answered(conn)
         call = due_call(conn)
     if call is None:
         return None
@@ -494,6 +569,9 @@ def run_one(runner: Callable[..., Any], model: str, connect: Callable[[], Any] |
         log.warning("call summary: interaction %s was not written (%s), attempt %s; trying again in %s min",
                     iid, error, int(call["attempts"]) + 1, wait)
         return {"interaction_id": iid, "result": "failed", "step": None, "error": error}
+    if done["result"] == "stale":
+        log.info("call summary: interaction %s changed while Claude ran; asking again", iid)
+        return {"interaction_id": iid, "result": "stale", "step": None, "error": None}
     if done["step"] == "pending":
         # Committed, and the connection closed: only now the bell.
         notify.send("next_step_pending", contact_id=call["contact_id"], contact_name=call.get("contact_name"),

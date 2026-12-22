@@ -315,7 +315,8 @@ TOOL_ONLY_TABLES: tuple = (
         ("updated_at", TS)), key=("interaction_id",), identity=False),
     Table("", "call_checks", (
         ("interaction_id", BIGINT), ("accepted_at", TS), ("accepted_by", BIGINT), ("edited_at", TS),
-        ("edited_by", BIGINT), ("first_transcript", TEXT), ("created_at", TS)), key=("interaction_id",), identity=False),
+        ("edited_by", BIGINT), ("first_transcript", TEXT), ("created_at", TS), ("transcript_changed", BOOL),
+        ("redo_at", TS)), key=("interaction_id",), identity=False),
     Table("", "call_recordings", (
         ("interaction_id", BIGINT), ("file_name", TEXT), ("format", TEXT), ("size_bytes", BIGINT),
         ("duration_s", INT), ("created_at", TS), ("dropbox_path", TEXT), ("dropbox_copied_at", TS),

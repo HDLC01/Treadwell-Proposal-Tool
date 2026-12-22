@@ -266,7 +266,7 @@ newest first.
 | `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at", "outcome_picked_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech), and `outcome_picked_at` when a person picked how it went (#993; `null` until then). With both `null` its outcome is not confirmed: it is no Unanswered try, and History offers "How did it go?"; `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
-| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
+| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming", "redoing", "can_redo" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call). `redoing` (#1098): that summary was asked for with Redo summary, so the call says Claude is writing a new summary. `can_redo` (#1098, GLOSSARY.md "Redo summary"): may the signed-in user press Redo summary now: they may edit the call (`can_check`'s rule) and a person changed its transcript since the summary worker last finished with it (`summary_coming` is then false) |
 
 ### Task, TaskBatch
 
@@ -1157,7 +1157,8 @@ against its route, person by person):
   contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
   `edit_contact` (the manager) gets the cadence sheet alone.
-- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
+- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged (and, by
+  the same rule, Accept and Redo summary on a Recorded call somebody else logged, #1096, #1098).
   Each logged entry's Delete, and its Edit when it is not this person's own.
 - `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
   deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
@@ -1490,6 +1491,29 @@ step; no word of the call). Answers `{ "ok": true, "changed": bool, "step": "con
 null, "interaction": Interaction, "contact": Contact }`; `step` is `null` when there was no held step (Claude has
 not written the summary yet, or suggested none) or nothing changed. Accepted before Claude's summary arrives,
 the call is checked with no summary, and the summary's step is applied by Option B as soon as it is written.
+
+#### `POST /api/bd/interactions/{id}/redo-summary` (whoever logged it; admin)
+
+**Redo summary** on a Recorded call (#1098, GLOSSARY.md "Redo summary"): Claude writes the Call summary and the
+next step again from the transcript as it is now. No body. Someone else's call is 403 `"Only the person who logged
+this can change it."` (`PATCH`'s rule: the person who logged it, or an admin); an entry with no check (anything that
+is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. It is allowed only once a
+person changed the transcript (`PATCH` `transcript`) since the summary worker last finished with the call
+(`check.can_redo`): otherwise 409 `"Fix the transcript first. Redo summary writes the summary again from the fixed
+transcript."`, and nothing changes.
+
+The route never calls Claude. It clears the call's `summary` and sets Claude's held step to `dismissed`, and resets
+the call's summary run (no attempts, no retry time, not done), so the call summary worker (see "The call summary"
+below) asks Claude at its next tick, with the first summary's runner, model, prompt, timeout, retry and backoff;
+until the reply lands the call has `check.summary_coming` and `check.redoing` true. The call waits for its check
+again, an accepted one too (`accepted_at` and `accepted_by` cleared): Claude's new words are unchecked, so its new
+step is held until Accept, like the first one. A step already on the contact stays until that Accept. Pressed again
+while the call is still queued (a transcript, no summary, the worker not done with it), nothing changes:
+`"changed": false`. A summary a person types meanwhile (`PATCH` `summary`) wins: Claude is not asked and the run is
+marked done unchanged. Redo never changes the call's outcome or transcript, never counts or uncounts an Unanswered
+try and never opens or closes a This Week row. It logs one `call_summary_redone` audit row with no contact (who,
+which call, which contact, whether it was checked; no word of the call). Answers `{ "ok": true, "changed": bool,
+"interaction": Interaction }`.
 
 ### Contacts (#807, #808)
 
@@ -2634,7 +2658,10 @@ What is written, in one transaction:
 On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
 JSON above, or writing the reply fails) nothing is written on the call or the contact: the transcript stays, and the call is tried
 again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
-008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
+008). A person's words written while Claude ran win, and a call whose run is still queued when a person writes
+its summary is marked done unchanged without asking Claude (#1098). A reply to a transcript a person changed while
+Claude ran is not written: the call is asked about again from the transcript as it is now (#1098). Redo summary
+(`POST /api/bd/interactions/{id}/redo-summary`) puts a call back in this queue. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
 
 ### Record a Call (#884)

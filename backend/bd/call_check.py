@@ -7,6 +7,9 @@ call filed from now on waits for its salesperson's check, and Claude's next step
     call_check.waiting(conn, interaction_id)              # does it wait? (locks its row)
     call_check.record_edit(conn, interaction_id, person, first_transcript=old)   # Edited by (#1097)
 
+REDO SUMMARY (#1098) is call_summary.redo's: it puts a call (even an accepted one) back to waiting and stamps
+redo_at, once the transcript was edited (transcript_changed) since the summary worker last finished with the call.
+
 THE STATE lives in call_checks (migration 032), one row per Recorded call, deleted with it. A call WAITS while
 its accepted_at is null and is CHECKED once it is set; accepted_by is who pressed Accept, null when nobody did
 (the migration's rows for the calls already in the CRM, a recording with no speech, a call whose summary a
@@ -61,14 +64,31 @@ def record_edit(conn, interaction_id, person: dict, *, first_transcript: str | N
     """A person edited the call's summary, its held step or its transcript (#1097, PATCH /api/bd/interactions/{id}):
     they are its last editor, now ("Edited by <name>"). `first_transcript` is the transcript as it was before a
     transcript edit (None when the transcript did not change); it is kept the first time only and never
-    overwritten ('' when the call had none). Editing never accepts the call (spec #1095 open question 6) and never
-    touches its outcome. A call with no check (not a Recorded call) records nothing: returns False."""
+    overwritten ('' when the call had none). A transcript edit also marks the transcript changed (transcript_changed,
+    migration 035) until the summary worker next finishes with the call: Redo summary shows meanwhile (#1098). Editing never
+    accepts the call (spec #1095 open question 6) and never touches its outcome. A call with no check (not a
+    Recorded call) records nothing: returns False."""
+    heard = first_transcript is not None
     row = conn.execute(
         "update call_checks set edited_at = bd_now(), edited_by = %s,"
-        " first_transcript = case when %s then coalesce(first_transcript, %s) else first_transcript end"
+        " first_transcript = case when %s then coalesce(first_transcript, %s) else first_transcript end,"
+        " transcript_changed = transcript_changed or %s"
         " where interaction_id = %s returning interaction_id",
-        (person["id"], first_transcript is not None, first_transcript or "", interaction_id)).fetchone()
+        (person["id"], heard, first_transcript or "", heard, interaction_id)).fetchone()
     return row is not None
+
+
+def redo_state(transcript, summary, done_at, transcript_changed) -> str:
+    """Where a Recorded call stands for Redo summary (#1098), from its transcript, its summary, its summary run's
+    done_at and its check's transcript_changed: "queued" (a transcript, no summary, and the summary worker not done
+    with it: Claude is writing a summary), "ready" (a person edited the transcript since the worker last finished
+    with the call: Claude summarised it, or left a person's words alone; Hanz, spec #1095 open question 7) or "no"
+    (nothing new for Claude to read). Pure: serialize.call_check and call_summary.redo both read it."""
+    if not (transcript or "").strip():
+        return "no"
+    if not (summary or "").strip() and done_at is None:
+        return "queued"
+    return "ready" if transcript_changed else "no"
 
 
 def has_check(conn, interaction_id) -> bool:

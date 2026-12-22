@@ -1,6 +1,6 @@
 """Interactions: GET/POST /api/bd/contacts/{id}/interactions (the timeline and logging),
-PATCH/DELETE /api/bd/interactions/{id}, POST /api/bd/interactions/{id}/accept (docs/bd/api-contract.md
-"Interactions").
+PATCH/DELETE /api/bd/interactions/{id}, POST /api/bd/interactions/{id}/accept and /redo-summary
+(docs/bd/api-contract.md "Interactions").
 
 BD's interactions routes, moved under /api/bd/ (#807) with the same checks, answers and words. This
 Week's call dialog logs calls through them. The rules live in bd/interactions_service.py (shared
@@ -17,6 +17,11 @@ Who:
     POST .../accept  the user who logged it, or an admin (PATCH's rule, NOT_YOURS when refused): a Recorded
            call's check (#1096). The body names the held step the page showed ({"held_step_id": id or null});
            409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands
+    POST .../redo-summary  the same rule: Redo summary (#1098, GLOSSARY.md "Redo summary"). Clears Claude's summary
+           and held step and resets the call's summary run so the summary worker asks Claude again at once, from
+           the transcript as it is now. Allowed once the transcript was edited since Claude last summarised the call
+           (409 EDIT_FIRST otherwise); pressed again while the call is queued, it changes nothing (changed false).
+           An accepted call goes back to waiting: Claude's new words are unchecked
 
 PATCH on a Recorded call (#1097, GLOSSARY.md "Edited by"): a change to its `summary` or `transcript`, or to its held
 step (`held_step` {id, action, due_date, promised?}: before Accept only, 409 HELD_GONE after it and 409
@@ -64,6 +69,7 @@ HELD_GONE = "This call is already checked. Change its next step on the contact."
 HELD_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again."
 TRANSCRIPT_EMPTY = "The transcript can't be empty."
 HELD_SHAPE = "Send the step as {id, action, due_date}."
+EDIT_FIRST = "Fix the transcript first. Redo summary writes the summary again from the fixed transcript."
 HELD_ACTION_MAX = 500      # the contact's next_step (contacts_service.TEXT_MAX), as the suggestion's Confirm
 
 
@@ -331,3 +337,27 @@ def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.curre
         notify.send("next_step_pending", **out["bell"])
     return {"ok": True, "changed": out["changed"], "step": out["step"],
             "interaction": serialize.interaction(irow, user), "contact": serialize.contact(crow)}
+
+
+@router.post("/api/bd/interactions/{id}/redo-summary")
+def redo_summary(id: str, user: dict = Depends(auth.current_user)):
+    """Redo summary (#1098): Claude writes the Call summary and the next step again from the transcript as it is
+    now. The route never calls Claude: it clears Claude's summary and the held step and puts the call back in the
+    summary worker's queue (call_summary.redo), so the worker asks at its next tick with the first summary's runner,
+    model, prompt, timeout, retry and backoff. A call still queued changes nothing ("changed": false). The call
+    waits for its check again, and its new step is held until Accept."""
+    iid = paging.path_id(id, NO_INTERACTION)
+    with db.connect() as conn:
+        row = conn.execute("select id, user_id from interactions where id = %s for update", (iid,)).fetchone()
+        if row is None:
+            raise errors.not_found(NO_INTERACTION)
+        if not auth.may_change_entry(user, row["user_id"]):
+            raise errors.forbidden(NOT_YOURS)
+        try:
+            changed = call_summary.redo(conn, iid, user)
+        except call_summary.NothingToCheck:
+            raise errors.conflict(NOTHING_TO_CHECK) from None
+        except call_summary.NothingToRedo:
+            raise errors.conflict(EDIT_FIRST) from None
+        irow = svc.fetch_interaction_row(conn, iid)
+    return {"ok": True, "changed": changed, "interaction": serialize.interaction(irow, user)}
