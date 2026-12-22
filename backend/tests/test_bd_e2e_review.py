@@ -1,5 +1,9 @@
 """Potential BD Contacts (/bd/review.html, #1024, spec #1022) in a real Chromium against the live app.
 
+Since #1092 (spec #1089) the page is grouped by project: a box per sent proposal, newest sent first, with
+the cards of the people it went to under it, so a person on two proposals has a card under each box
+(test_bd_e2e_review_projects.py tests the grouping itself). NAMES below is the cards in page order.
+
 The live app runs on the fixture seed (Wed 2026-11-04, so the 90 days open on Thu 2026-08-06) with the
 sent-proposal people provider faked at the one hook BD reads (tests/_bd_e2e_server.py): each test writes
 what the proposal side "sent" with set_sent_proposals, and BD does the rest for real (one card per
@@ -54,6 +58,18 @@ ROWS = [
     line(ANN, "2026-09-20T15:00:00+00:00", "p-5", "Clinic Annex", pipeline="gc", bid=12000.0),
     line("dana.whitlow@prairieridge.example.com", "2026-10-20T15:00:00+00:00", "p-6", "Dock Floor"),
     line("team@buildingconnected.com", "2026-10-20T15:00:00+00:00", "p-7", "Dock Floor"),
+]
+
+
+# The cards in page order (#1092): Tasting Room Floor (Eli), Warehouse 2 Sealer (Mia), Clinic Lobby (Ann),
+# Clinic Annex (Ann), Shop Floor (Mia). Three people, five cards.
+NAMES = ["Eli Marchetti", "Mia Thornton", "No name yet", "No name yet", "Mia Thornton"]
+HEADS = [
+    "Tasting Room Floor GC $21,300 Sent Oct 30, 2026 Lost",
+    "Warehouse 2 Sealer · Office Direct $42,800 Sent Oct 16, 2026 Won",
+    "Clinic Lobby Direct $9,800 Sent Oct 1, 2026 Waiting",
+    "Clinic Annex GC $12,000 Sent Sep 20, 2026 Waiting",
+    "Shop Floor Direct $18,450 Sent Sep 2, 2026 Waiting",
 ]
 
 
@@ -122,26 +138,24 @@ def test_the_page_says_what_it_lists_and_names_its_three_tabs(page_as, expect):
     assert tabs(pg) == ["To review 3", "Added 0", "Not added 0"]
 
 
-def test_to_review_shows_one_card_per_person_with_their_proposals_newest_first(page_as, expect):
+def test_to_review_shows_a_box_per_proposal_newest_sent_first_with_each_persons_card_under_it(page_as, expect):
     p, pg = page_as()
-    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "No name yet"], "newest proposal first"
-    mia = pg.locator('#rv-body .rv-card[data-email="%s"]' % MIA)
+    assert words(pg.locator("#rv-body .rv-proj-head")) == HEADS, "newest sent first (#1092)"
+    assert names(pg) == NAMES
+    mia = card_of(pg, MIA)
     expect(mia.locator(".rv-reach")).to_have_text(MIA + " · 816-555-0182")
-    expect(mia.locator(".rv-count")).to_have_text("2 proposals")
-    assert words(mia.locator(".rv-prop")) == [
-        "Warehouse 2 Sealer · Office Direct $42,800 Sent Oct 16, 2026 Won",
-        "Shop Floor Direct $18,450 Sent Sep 2, 2026 Waiting",
-    ]
-    eli = pg.locator('#rv-body .rv-card[data-email="%s"]' % ELI)
-    expect(eli.locator(".rv-count")).to_have_text("1 proposal")
-    assert words(eli.locator(".rv-prop")) == ["Tasting Room Floor GC $21,300 Sent Oct 30, 2026 Lost"]
-    ann = pg.locator('#rv-body .rv-card[data-email="%s"]' % ANN)
+    # a card no longer repeats its proposals: the box's head carries them
+    expect(pg.locator("#rv-body .rv-card .rv-prop, #rv-body .rv-card .rv-count")).to_have_count(0)
+    ann = card_of(pg, ANN)
     expect(ann.locator(".rv-reach")).to_have_text(ANN)
     assert pg.locator("#rv-body").inner_text().count("dana.whitlow") == 0, "already in BD"
     assert "buildingconnected" not in pg.locator("#rv-body").inner_text(), "a relay address"
     assert p.asked == ["GET " + ROUTE], "one load, no query string"
-    assert pg.locator("#rv-body button:not([data-act=edit]):not([data-act=add]):not([data-act=set-aside]),"
-                      " #rv-body a").count() == 0, "Edit (#1026), Add to BD (#1027) and Not a BD contact (#1028) only"
+    assert pg.locator("#rv-body button:not([data-act=edit]):not([data-act=add]):not([data-act=set-aside])"
+                      ":not([data-act=add-maintenance]):not([data-act=add-all]):not([data-act=add-all-maintenance]),"
+                      " #rv-body a").count() == 0, (
+        "Edit (#1026), Add to BD (#1027), Not a BD contact (#1028), Add as maintenance (#1091) and a box's Add all"
+        " (#1094) only")
 
 
 def test_the_other_tabs_are_empty_until_people_are_decided(page_as, expect):
@@ -152,28 +166,28 @@ def test_the_other_tabs_are_empty_until_people_are_decided(page_as, expect):
     expect(pg.locator("#rv-body .rv-empty")).to_have_text("No one set aside.")
     assert "show=not_a_bd_contact" in pg.url
     pg.click('#rv-views [data-view="to_review"]')
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(5)
 
 
 @pytest.mark.parametrize("email", [CASEY, DEVON, EMERY], ids=["assistant", "manager", "admin"])
 def test_every_bd_role_reads_the_same_list(page_as, expect, email):
     _, pg = page_as(email)
-    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "No name yet"]
+    assert names(pg) == NAMES
 
 
 # ── search and the pipeline filter, in the browser ───────────────────────────────────────────────
 def test_search_by_name_or_email_narrows_the_list_and_asks_nothing(page_as, expect):
     p, pg = page_as()
     pg.fill("#rv-q", "thornton")
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(1)
-    assert names(pg) == ["Mia Thornton"]
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(2)            # under both her boxes
+    assert names(pg) == ["Mia Thornton", "Mia Thornton"]
     assert tabs(pg) == ["To review 3", "Added 0", "Not added 0"], "a count is everyone left, not the matches"
     pg.fill("#rv-q", "KAWRIVER.example")
-    assert names(pg) == ["No name yet"]
+    assert names(pg) == ["No name yet", "No name yet"]
     pg.fill("#rv-q", "nobody at all")
     expect(pg.locator("#rv-body .rv-empty")).to_have_text("No one matches.")
     pg.fill("#rv-q", "")
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(5)
     assert p.asked == ["GET " + ROUTE], "searching sends nothing"
     assert "thornton" not in pg.url.lower(), "a search never goes in the address"
 
@@ -189,14 +203,14 @@ def test_search_by_company_narrows_the_list(page_as, expect):
 # ── the company (#1025) ───────────────────────────────────────────────────────────────────────────
 def test_a_card_shows_its_company_and_says_when_the_company_is_already_in_bd(page_as, expect):
     _, pg = page_as(rows=COMPANY_ROWS)
-    jo = pg.locator('#rv-body .rv-card[data-email="%s"]' % JO)
+    jo = card_of(pg, JO)
     expect(jo.locator(".rv-company")).to_have_text("Bluestem Logistics")
     expect(jo.locator(".rv-company-note")).to_be_visible()
     expect(jo.locator(".rv-company-note")).to_have_text("Bluestem Logistics is already in BD")
-    mia = pg.locator('#rv-body .rv-card[data-email="%s"]' % MIA)
+    mia = card_of(pg, MIA)
     expect(mia.locator(".rv-company")).to_have_text("Switchgrass")         # a name from the email: BD has none
     expect(mia.locator(".rv-company-note")).to_have_count(0)
-    sam = pg.locator('#rv-body .rv-card[data-email="%s"]' % SAM)
+    sam = card_of(pg, SAM)
     expect(sam.locator(".rv-name")).to_have_text("Sam Owner")
     expect(sam.locator(".rv-company, .rv-company-note")).to_have_count(0)  # free mail never guesses
 
@@ -225,18 +239,19 @@ def test_a_card_shows_the_projects_company_box_and_the_edit_says_where_it_came_f
     expect(form.locator(".field-hint")).to_have_text("From the project's Company box.")
 
 
-def test_the_pipeline_filter_shows_the_people_with_a_proposal_on_it(page_as, expect):
+def test_the_pipeline_filter_shows_the_boxes_on_it(page_as, expect):
+    """#1092: the filter goes by the box's proposal, not by any proposal the person has."""
     p, pg = page_as()
     pg.click('#rv-pipes [data-pipe="gc"]')
     expect(pg.locator('#rv-pipes [data-pipe="gc"]')).to_have_attribute("aria-pressed", "true")
     assert names(pg) == ["Eli Marchetti", "No name yet"] and tabs(pg)[0] == "To review 3"
     pg.click('#rv-pipes [data-pipe="direct"]')
-    assert names(pg) == ["Mia Thornton", "No name yet"]
+    assert names(pg) == ["Mia Thornton", "No name yet", "Mia Thornton"]
     pg.fill("#rv-q", "mia")
-    assert names(pg) == ["Mia Thornton"], "the search and the filter work together"
+    assert names(pg) == ["Mia Thornton", "Mia Thornton"], "the search and the filter work together"
     pg.click('#rv-pipes [data-pipe="all"]')
     pg.fill("#rv-q", "")
-    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "No name yet"]
+    assert names(pg) == NAMES
     assert p.asked == ["GET " + ROUTE], "filtering sends nothing"
 
 
@@ -246,7 +261,7 @@ def test_a_stale_list_says_it_may_be_out_of_date(page_as, expect):
     expect(pg.locator("#rv-note .rv-fresh")).to_be_visible()
     expect(pg.locator("#rv-note")).to_have_text(
         "The proposal list can't be reached right now, so this list may be out of date.")
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(5)
 
 
 def test_an_offline_list_says_the_proposals_cannot_be_reached(page_as, expect):
@@ -284,7 +299,7 @@ def test_on_a_phone_it_fits_and_every_control_is_big_enough(page_as, expect):
 
 def test_on_a_phone_the_phone_number_gets_its_own_line_with_no_stray_dot(page_as, expect):
     _, pg = page_as(viewport=PHONE)
-    mia = pg.locator('#rv-body .rv-card[data-email="%s"]' % MIA)
+    mia = card_of(pg, MIA)
     expect(mia.locator(".rv-sep")).to_be_hidden()
     expect(mia.locator(".rv-phone")).to_have_text("816-555-0182", use_inner_text=True)
     phone, reach = mia.locator(".rv-phone").bounding_box(), mia.locator(".rv-reach").bounding_box()
@@ -293,7 +308,9 @@ def test_on_a_phone_the_phone_number_gets_its_own_line_with_no_stray_dot(page_as
 
 # ── correcting a card (#1026) ────────────────────────────────────────────────────────────────────
 def card_of(pg, email):
-    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+    """The person's card in the first project box they are under (#1092: a person on two proposals has a
+    card under each box; test_bd_e2e_review_projects.py checks both)."""
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email).first
 
 
 def test_a_correction_shows_on_another_fixture_users_page_after_reload(page_as, expect):
@@ -335,7 +352,7 @@ def test_the_name_and_phone_are_corrected_the_same_way(page_as, expect):
     form.get_by_label("Phone").press("Enter")
     expect(ann.locator(".rv-name")).to_have_text("Ann Roe")
     expect(ann.locator(".rv-reach")).to_have_text(ANN + " · 785-555-0144")
-    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "Ann Roe"]
+    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "Ann Roe", "Ann Roe", "Mia Thornton"], "under both her boxes"
 
 
 def test_cancel_and_escape_leave_the_card_as_it_was(page_as, expect):
@@ -373,10 +390,10 @@ def test_a_search_while_editing_keeps_what_was_typed(page_as, expect):
 
 def test_a_manager_sees_no_edit_control(page_as, expect):
     _, pg = page_as(DEVON)
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(5)
     assert pg.locator("#rv-body button, #rv-body form, #rv-body input").count() == 0
     _, sales = page_as(AVERY)
-    expect(sales.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3)
+    expect(sales.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(5)
 
 
 @pytest.mark.parametrize("email,may", [(AVERY, False), (DEVON, True)], ids=["salesperson-without", "manager-with"])
@@ -389,8 +406,8 @@ def test_the_edit_control_follows_review_potential(page_as, expect, email, may):
             route.fulfill(status=200, json=body)
         page.route("**/api/bd/me", answer)
     _, pg = page_as(email, before=flip)
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
-    expect(pg.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3 if may else 0)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(5)
+    expect(pg.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(5 if may else 0)
 
 
 def set_aside(env, email):

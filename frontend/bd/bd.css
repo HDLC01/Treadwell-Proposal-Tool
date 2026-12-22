@@ -1261,7 +1261,9 @@
 /* ── the after-a-call sheet (bd-call.js) ────────────────────────────────────────────────── */
 .bd-app .call-head .who { min-width: 0; }
 .bd-app .call-name { font-size: 17px; font-weight: 600; line-height: 1.3; }
-.bd-app .call-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The margin and padding: room for the focus ring of an Unconfirmed phone's sign (Part of #1064), which the
+   overflow would cut; the text stays where it was. */
+.bd-app .call-meta { margin: -3px; padding: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-app .call-q { margin: 8px 0 16px; font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
 .bd-app .call-tiles .call-tile { align-items: center; justify-content: center; text-align: center; }
 .bd-app .call-err { margin-top: 10px; }
@@ -1302,7 +1304,9 @@
 .bd-app .call-fu-done { display: flex; align-items: center; gap: 6px; color: var(--bd-ok); font-weight: 600; }
 .bd-app .call-draft { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .bd-app .call-draft-tag { gap: 8px 12px; }
-.bd-app .call-draft-to { font-size: 13px; color: var(--bd-ink); overflow-wrap: anywhere; }
+/* flex: the label sits centred on a 44px Unconfirmed chip (Part of #1064) */
+.bd-app .call-draft-to { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--bd-ink); overflow-wrap: anywhere; }
+.bd-app .call-draft-to-v { min-width: 0; }
 .bd-app .call-draft-to-k { font-weight: 600; color: var(--bd-ink-2); }
 .bd-app .call-foot { font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .call-nrp { display: flex; flex-direction: column; gap: 10px; }
@@ -2107,7 +2111,8 @@
   .bd-app .ad-imports-cards { display: block; }
 }
 
-/* ── Potential BD Contacts (#1024: one card per person, their proposals inside; #1026 Edit) ────────── */
+/* ── Potential BD Contacts (#1024 one card per person; #1026 Edit; #1092 a box per project, its people's
+   cards under it) ──────────────────────────────────────────────────────────────────────────────────── */
 .bd-app .rv-views { margin-bottom: 14px; }
 .bd-app .rv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
 .bd-app .rv-tools[hidden] { display: none; }
@@ -2116,21 +2121,20 @@
 .bd-app .rv-fresh { margin-bottom: 14px; }
 .bd-app .rv-list { display: flex; flex-direction: column; gap: 10px; container: rv-list / inline-size; }
 .bd-app .rv-note { margin-top: 4px; }
-.bd-app .rv-card { padding: 16px; }
-.bd-app .rv-card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
+.bd-app .rv-proj { padding: 0; }
+.bd-app .rv-proj-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
+  padding: 14px 16px; border-bottom: 1px solid var(--bd-line); }
+.bd-app .rv-proj-name { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--bd-ink); overflow-wrap: anywhere; min-width: 0; }
+.bd-app .rv-card { padding: 14px 16px; }
+.bd-app .rv-card + .rv-card { border-top: 1px solid var(--bd-line); }
+.bd-app .rv-card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
 .bd-app .rv-who { min-width: 0; }
 .bd-app .rv-name { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .rv-company { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink); }
 .bd-app .rv-company-note { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-info); }
 .bd-app .rv-reach { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .rv-phone { white-space: nowrap; }
-.bd-app .rv-count { font-size: 13px; font-weight: 600; line-height: 26px; color: var(--bd-ink-2); white-space: nowrap; }
-.bd-app .rv-props { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--bd-line); }
-.bd-app .rv-prop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
-  padding: 10px 0 10px 52px; border-bottom: 1px solid var(--bd-line); }
-.bd-app .rv-prop:last-child { border-bottom: 0; padding-bottom: 0; }
 .bd-app .rv-prop-what { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; flex: 1 1 240px; }
-.bd-app .rv-project { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .rv-scope { font-weight: 400; color: var(--bd-ink-2); }
 .bd-app .rv-prop-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .bd-app .rv-money { font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--bd-ink); font-variant-numeric: tabular-nums; }
@@ -2140,8 +2144,7 @@
   background: var(--bd-ok-bg); color: var(--bd-ok); }
 .bd-app .rv-empty-ico.is-quiet { background: var(--bd-neutral-bg); color: var(--bd-neutral); }
 .bd-app .rv-empty-title { flex: 1 1 200px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
-.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 12px;
-  border-top: 1px solid var(--bd-line); }
+.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .bd-app .rv-edit-btn { gap: 6px; }
 /* #1026: the card's details, corrected in place (bd-review.js editHtml) */
 .bd-app .rv-edit { margin: 14px 0 0 52px; }
@@ -2176,6 +2179,24 @@
 .bd-app .rv-restore { gap: 6px; min-width: 0; max-width: 100%; white-space: normal; text-align: center;
   padding-top: 6px; padding-bottom: 6px; }
 .bd-app .rv-restore > span { min-width: 0; overflow-wrap: anywhere; }
+/* #1091: Add as maintenance beside Add to BD, or one "Add to <Company>" with the note naming the account's
+   kind (bd-review.js addBtnsHtml). A long company name wraps inside the button, as Restore's does. */
+.bd-app .rv-actions > .rv-add-btn { min-width: 0; max-width: 100%; white-space: normal; text-align: center;
+  padding-top: 6px; padding-bottom: 6px; }
+.bd-app .rv-add-btn > span { min-width: 0; overflow-wrap: anywhere; }
+.bd-app .rv-kind { align-self: center; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); }
+/* #1092: the person's form is open under another project; this card's Add and Not a BD contact wait for it
+   (bd-review.js reviewFootHtml) */
+.bd-app .rv-held { flex: 1 1 100%; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+/* #1094: a To review box's Owner picker and Add all buttons, under its head, and the note of who its last Add
+   all skipped and why (bd-review.js boxBarHtml, boxNoteHtml). On a narrow list the picker and each button take
+   a row of their own (the .rv-owner and .rv-actions rules below). */
+.bd-app .rv-proj-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px;
+  border-bottom: 1px solid var(--bd-line); background: var(--bd-recessed); }
+.bd-app .rv-proj-note { margin: 12px 16px 0; font-size: 14px; }
+.bd-app .rv-proj-note .tw-ico { flex: none; }
+.bd-app .rv-proj-note-body { min-width: 0; }
+.bd-app .rv-skips { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2184,9 +2205,6 @@
   .bd-app .rv-pipes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
 }
 @container rv-list (max-width: 520px) {
-  .bd-app .rv-card-head { grid-template-columns: 40px minmax(0, 1fr); }
-  .bd-app .rv-count { grid-column: 2; line-height: 1.45; }
-  .bd-app .rv-prop { padding-left: 0; }
   .bd-app .rv-phone { display: block; }
   .bd-app .rv-sep { display: none; }
   .bd-app .rv-edit { margin-left: 0; }
@@ -2198,6 +2216,9 @@
   .bd-app .rv-actions > .btn { flex: 1 1 0; }
   .bd-app .rv-added-foot > .btn, .bd-app .rv-aside-foot > .btn { flex: 1 1 100%; }
   .bd-app .rv-actions > .rv-restore { flex: 1 1 100%; }
+  /* each Add button on its own row under Edit and Not a BD contact, the kind's note above it */
+  .bd-app .rv-actions > .rv-add-btn { flex: 1 1 100%; }
+  .bd-app .rv-kind { flex: 1 1 100%; text-align: center; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

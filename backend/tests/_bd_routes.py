@@ -177,6 +177,7 @@ ROUTE_ROLES = {
     ("GET", "/api/bd/review/candidates"): ANY,
     ("POST", "/api/bd/review/candidates/edit"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/review/candidates/add"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/add-all"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/review/candidates/set-aside"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/review/candidates/move-back"): _open("salesperson", "assistant"),
     # Analytics (not built yet)

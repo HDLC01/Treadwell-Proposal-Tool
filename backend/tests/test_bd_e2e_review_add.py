@@ -102,7 +102,15 @@ def tabs(pg):
 
 
 def card_of(pg, email):
-    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+    """The person's card in the first project box they are under (#1092: a person on two proposals has a
+    card under each box; test_bd_e2e_review_projects.py checks both)."""
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email).first
+
+
+def projects_of(pg, email):
+    """The headings of the project boxes a person's card is under, in page order (#1092: the box's head
+    carries the proposal; the card no longer lists it)."""
+    return words(pg.locator("#rv-body .rv-proj").filter(has=pg.locator('.rv-card[data-email="%s"]' % email)).locator("h2"))
 
 
 def shot(pg, name):
@@ -141,7 +149,7 @@ def test_add_moves_the_card_to_added_with_who_and_a_link_to_the_new_contact(env,
     pg.locator('#rv-views button[data-view="added"]').click()
     expect(pg.locator('#rv-views button[data-view="added"]')).to_have_attribute("aria-pressed", "true")
     added = card_of(pg, MIA)
-    expect(added.locator(".rv-added")).to_contain_text("Added by Avery Quill · ")
+    expect(added.locator(".rv-added")).to_contain_text("Added to BD by Avery Quill · ")    # #1091 names the kind
     expect(added.locator("button")).to_have_count(0)
     link = added.get_by_role("link", name="Open contact Mia Thornton")
     assert link.get_attribute("href") == "/bd/contact.html?id=%d" % made["id"]
@@ -159,8 +167,8 @@ def test_the_added_card_shows_after_a_reload_for_everyone_and_with_the_proposal_
     assert tabs(other) == ["To review 0", "Added 1", "Not added 0"]
     other.locator('#rv-views button[data-view="added"]').click()
     eli = card_of(other, ELI)
-    expect(eli.locator(".rv-added")).to_contain_text("Added by Avery Quill")
-    expect(eli.locator(".rv-prop")).to_contain_text("Tasting Room Floor")
+    expect(eli.locator(".rv-added")).to_contain_text("Added to BD by Avery Quill")
+    assert projects_of(other, ELI) == ["Tasting Room Floor"]
 
 
 def test_a_blank_company_opens_the_form_with_add_contacts_words(env, page_as, expect):
@@ -183,20 +191,109 @@ def test_a_blank_company_opens_the_form_with_add_contacts_words(env, page_as, ex
 # ── who sees what ────────────────────────────────────────────────────────────────────────────────
 def test_a_manager_sees_no_add(page_as, expect):
     _, pg = page_as(DEVON)
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(4)   # Mia under each of her two boxes (#1092)
     assert pg.locator("#rv-body button, #rv-body select").count() == 0
 
 
-def test_an_admins_owner_picker_starts_on_the_admin(env, page_as, expect):
+@pytest.fixture
+def logins_off(env):
+    """Turns BD logins off for one test (fixture users only, on the test database) and back on after."""
+    off = []
+
+    def _off(ids):
+        run_sql(env[1], "update bd.users set active = false where id = any(%s)", (list(ids),))
+        off.extend(ids)
+    yield _off
+    if off:
+        run_sql(env[1], "update bd.users set active = true where id = any(%s)", (off,))
+
+
+def test_an_admins_owner_picker_starts_on_the_first_salesperson(env, page_as, expect):
+    """#1090: an admin's picker starts on the first active salesperson by id (RJ on the real list), as an
+    assistant's does; "Me" is still the first choice."""
     p, pg = page_as(EMERY)
     pick = card_of(pg, MIA).get_by_label("Owner")
-    expect(pick).to_have_value("5")
+    expect(pick).to_have_value("1")
     assert words(pick.locator("option")) == ["Me (Emery Stoll)", "Avery Quill", "Blair Fenn"], "active salespeople"
+    for email in (ELI, SAM):
+        expect(card_of(pg, email).get_by_label("Owner", exact=True)).to_have_value("1")
     shot(pg, "review-owner-picker-admin-desktop.png")
     card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD").click()
     expect(card_of(pg, MIA)).to_have_count(0)
-    assert p.posted == [{"email": MIA, "owner_id": 5}]
-    assert contact_of(env, MIA)["owner_id"] == 5
+    assert p.posted == [{"email": MIA, "owner_id": 1}]
+    assert contact_of(env, MIA)["owner_id"] == 1
+
+
+@pytest.mark.parametrize("email,choices", [
+    (EMERY, ["Me (Emery Stoll)", "Blair Fenn"]),
+    (CASEY, ["Blair Fenn"]),
+], ids=["admin", "assistant"])
+def test_with_the_first_salespersons_login_off_the_picker_starts_on_the_next(env, page_as, expect, logins_off,
+                                                                             email, choices):
+    logins_off([1])
+    p, pg = page_as(email)
+    pick = card_of(pg, ELI).get_by_label("Owner")
+    expect(pick).to_have_value("2")
+    assert words(pick.locator("option")) == choices
+    card_of(pg, ELI).get_by_role("button", name="Add Eli Marchetti to BD").click()
+    expect(card_of(pg, ELI)).to_have_count(0)
+    assert p.posted == [{"email": ELI, "owner_id": 2}]
+    assert contact_of(env, ELI)["owner_id"] == 2
+
+
+def test_an_admins_pick_survives_a_search_a_tab_change_and_another_cards_add(env, page_as, expect):
+    p, pg = page_as(EMERY)
+    card_of(pg, MIA).get_by_label("Owner").select_option(label="Me (Emery Stoll)")
+    card_of(pg, ELI).get_by_label("Owner").select_option(label="Blair Fenn")
+    pg.fill("#rv-q", "mia")                                         # a search
+    expect(card_of(pg, ELI)).to_have_count(0)
+    expect(card_of(pg, MIA).get_by_label("Owner")).to_have_value("5")
+    pg.fill("#rv-q", "")
+    pg.locator('#rv-views button[data-view="added"]').click()       # a tab change
+    expect(pg.locator('#rv-views button[data-view="added"]')).to_have_attribute("aria-pressed", "true")
+    pg.locator('#rv-views button[data-view="to_review"]').click()
+    expect(card_of(pg, MIA).get_by_label("Owner")).to_have_value("5")
+    expect(card_of(pg, ELI).get_by_label("Owner")).to_have_value("2")
+    expect(card_of(pg, SAM).get_by_label("Owner", exact=True)).to_have_value("1")
+    card_of(pg, ELI).get_by_role("button", name="Add Eli Marchetti to BD").click()     # another card's action
+    expect(card_of(pg, ELI)).to_have_count(0)
+    expect(card_of(pg, MIA).get_by_label("Owner")).to_have_value("5")
+    card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD").click()
+    expect(card_of(pg, MIA)).to_have_count(0)
+    assert p.posted == [{"email": ELI, "owner_id": 2}, {"email": MIA, "owner_id": 5}]
+    assert (contact_of(env, ELI)["owner_id"], contact_of(env, MIA)["owner_id"]) == (2, 5)
+
+
+def test_with_no_active_salesperson_add_stays_off_for_an_assistant(env, page_as, expect, logins_off):
+    logins_off([1, 2])
+    p, pg = page_as(CASEY)
+    eli = card_of(pg, ELI)
+    expect(eli.get_by_label("Owner")).to_have_value("")
+    assert words(eli.get_by_label("Owner").locator("option")) == ["No salesperson"]
+    expect(eli.get_by_role("button", name="Add Eli Marchetti to BD")).to_be_disabled()
+    assert p.posted == []
+
+
+def test_with_no_active_salesperson_an_admins_add_stays_off_until_they_pick_themselves(env, page_as, expect,
+                                                                                    logins_off):
+    """The picker never shows "Me" as picked when nobody was: it says there is no salesperson, and Add is
+    off until the admin picks themselves on purpose."""
+    logins_off([1, 2])
+    p, pg = page_as(EMERY)
+    eli = card_of(pg, ELI)
+    pick = eli.get_by_label("Owner")
+    expect(pick).to_have_value("")
+    assert words(pick.locator("option")) == ["No salesperson", "Me (Emery Stoll)"]
+    expect(eli.get_by_role("button", name="Add Eli Marchetti to BD")).to_be_disabled()
+    expect(card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD")).to_be_disabled()
+    shot(pg, "review-owner-picker-admin-no-salesperson-desktop.png")
+    pick.select_option(label="Me (Emery Stoll)")
+    expect(eli.get_by_role("button", name="Add Eli Marchetti to BD")).to_be_enabled()
+    expect(card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD")).to_be_disabled()
+    eli.get_by_role("button", name="Add Eli Marchetti to BD").click()
+    expect(card_of(pg, ELI)).to_have_count(0)
+    assert p.posted == [{"email": ELI, "owner_id": 5}]
+    assert contact_of(env, ELI)["owner_id"] == 5
 
 
 def test_an_assistants_owner_picker_starts_on_the_first_salesperson_and_any_can_be_picked(env, page_as, expect):
@@ -252,6 +349,21 @@ def test_an_assistant_whose_salespeople_did_not_load_cannot_add_to_an_owner_they
     p.http.clear()
 
 
+def test_an_admin_whose_salespeople_did_not_load_starts_on_nobody_and_cannot_add(env, page_as, expect):
+    """#1090: an admin's picker no longer falls back to "Me" as if picked; it says the salespeople did not
+    load, and Add is off until the admin picks themselves on purpose."""
+    def fail_users(page):
+        page.route("**/api/bd/users", lambda r: r.fulfill(status=500, content_type="application/json",
+                                                         body='{"ok": false, "error": "down"}'))
+    p, pg = page_as(EMERY, setup=fail_users)
+    pick = card_of(pg, ELI).get_by_label("Owner")
+    expect(pick).to_have_value("")
+    assert words(pick.locator("option")) == ["Couldn't load salespeople", "Me (Emery Stoll)"]
+    expect(card_of(pg, ELI).get_by_role("button", name="Add Eli Marchetti to BD")).to_be_disabled()
+    assert p.posted == [] and contact_of(env, ELI) is None
+    p.http.clear()
+
+
 def test_a_card_someone_else_added_first_reloads_and_keeps_the_keyboard_on_the_page(env, page_as, expect):
     """Avery's page still shows Mia when Emery adds her: Avery's Add is told "Already added to BD.", the
     list reloads, and focus goes to the heading rather than falling to the page's body."""
@@ -274,7 +386,9 @@ def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expec
     pg.evaluate("() => document.fonts.ready.then(() => true)")
     assert sideways(pg) <= 1
     controls = pg.locator("#rv-body .rv-card-foot button, #rv-body .rv-card-foot select")
-    assert controls.count() == (12 if email == EMERY else 9)       # Edit, Not a BD contact (#1028), Add; a picker
+    # Edit, Not a BD contact (#1028), Add as maintenance (#1091: none of the three companies is in BD) and
+    # Add to BD; a picker. Four cards: Mia's under each of her two boxes (#1092)
+    assert controls.count() == (20 if email == EMERY else 16)
     for i in range(controls.count()):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)
