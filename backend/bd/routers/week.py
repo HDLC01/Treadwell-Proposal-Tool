@@ -268,6 +268,21 @@ def owner_pace(conn, owner_id) -> dict:
     return pacemod.pace(tasks, row["today"], row["pace_start"], row["done_before_crm"])
 
 
+def calls_to_check(conn, owner_id, me: dict | None = None) -> list:
+    """Calls to check (#1099, spec #1095; GLOSSARY.md "Calls to check"): every Recorded call `owner_id` logged
+    that still waits for its check (call_checks.accepted_at is null), from any week and with no time limit,
+    oldest first, as Interactions whose `check` says whether `me` may Accept it (auth.may_change_entry: the
+    person who logged it, or a BD admin; a BD manager may not). An Archived account's calls are left out while it
+    is archived (spec #1095 open question 9, its recommended answer): they still wait, and come back on Restore.
+    A call leaves the list once accepted or deleted (its check row goes with it). Never a row: nothing here is
+    counted in "N of 10 done", the total, Due now or the pace."""
+    rows = conn.execute(
+        serialize.INTERACTION_SELECT +
+        " where cc.interaction_id is not null and cc.accepted_at is null and i.user_id = %s and co.archived_at is null"
+        " order by i.occurred_at, i.id", (owner_id,)).fetchall()
+    return [serialize.interaction(r, me) for r in rows]
+
+
 def week_view(conn, owner: dict, week_start: _dt.date, me: dict | None = None) -> dict:
     """The WeekView (docs/bd/api-contract.md) of `owner` for the week starting `week_start`, as `me` sees it
     (the rows' No-answer email is `for_me` only for its owner)."""
@@ -321,6 +336,8 @@ def week_view(conn, owner: dict, week_start: _dt.date, me: dict | None = None) -
             "goal": settings.get("weekly_meeting_goal"),
         },
         "touches_this_week": int(counts["touches"]),
+        # Calls to check (#1099): the week's person's waiting Recorded calls, any week. Not a row.
+        "calls_to_check": calls_to_check(conn, owner["id"], me),
     }
 
 
