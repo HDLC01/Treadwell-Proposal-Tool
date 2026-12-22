@@ -493,7 +493,7 @@ def recording(row: Row) -> dict | None:
     transcribed_at (when its transcript was made, #885; null until then, and the page offers Make
     transcript), outcome_picked_at (when a person picked how it went, #993; null until then)}, or None for a
     call with no recording (every other entry). With both times null its outcome is not confirmed yet, so it is
-    no Unanswered try (no_answer.CONFIRMED_SQL) and History offers the pick."""
+    no Unanswered try (bd_no_answer_walk, migration 036) and History offers the pick."""
     if not row.get("recording_format"):
         return None
     return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),

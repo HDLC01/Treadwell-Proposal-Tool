@@ -232,12 +232,13 @@ def test_a_voicemail_they_left_us_is_not_a_real_conversation(released, bd_as_use
     assert got["no_answer_email"]["id"] == iid and got["no_answer_email"]["state"] == "due"
 
 
-def test_a_maintenance_account_has_no_email_yet(released, bd_as_user):
-    """#994 brings Maintenance accounts (2 tries); until then this ticket is BD accounts only."""
+def test_a_maintenance_account_needs_2_tries_made_while_the_person_is_due(released, bd_as_user):
+    """#994 (tests/test_bd_no_answer_maintenance.py has the rules): Hal is not due until Dec 18, so a miss at him
+    counts nothing, and the account needs 2."""
     avery = bd_as_user(AVERY)
     assert log(avery, cid=HAL)["no_answer_email"] is None
     r = row(week(avery), KAW_VALLEY)
-    assert r["tries"] is None and r["no_answer_email"] is None
+    assert r["tries"] == {"count": 0, "needed": 2} and r["no_answer_email"] is None
 
 
 def test_an_archived_account_has_no_email_due(on, released, bd_as_user):

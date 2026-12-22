@@ -33,9 +33,11 @@ The rules worth knowing before changing anything here:
     one (an admin a plain admin made could never be changed again). Nobody changes their OWN role
     or sign-in (`active`); their own name is fine. Both rules are bd/auth.py's refuse_new_login and
     refuse_login_change (Q29).
-  * PUT /api/bd/admin/settings merges `weekly` and `default_frequency` key by key into what is
-    stored (`bd_cadence` is one of weekly | monthly | quarterly; `default_frequency.bd` is retired
-    and ignored), checks the WHOLE result, and keeps nothing when anything is wrong. Read-only keys
+  * PUT /api/bd/admin/settings merges `weekly`, `default_frequency` and `tries_before_email` key by key
+    into what is stored (`bd_cadence` is one of weekly | monthly | quarterly; `default_frequency.bd` is
+    retired and ignored; `tries_before_email.bd` and `.maintenance` are each a whole number from 1 to 5,
+    else 400 "Use a whole number from 1 to 5.", #994), checks the WHOLE result, and keeps nothing when
+    anything is wrong. Read-only keys
     (the counting rule and the clock) are ignored. GET /api/bd/settings reads the same store through
     appsettings.load, and so does the Friday worker (weekly.run_due), so a saved run day or hour moves
     the next Friday batch at once.
@@ -85,6 +87,10 @@ WEEKLY_KEYS = ("new_count", "followup_count", "run_day", "run_hour", "enabled")
 # default_frequency.bd is retired (the BD cadence is settings.bd_cadence): a client may still send it,
 # and it is ignored.
 FREQUENCY_KEYS = ("maintenance",)
+# Unanswered tries before the No-answer email (#994): a BD account's and a Maintenance account's.
+TRIES_KEYS = ("bd", "maintenance")
+TRIES_MIN, TRIES_MAX = 1, 5
+TRIES_SENTENCE = "Use a whole number from 1 to 5."
 
 USER_COLUMNS = "id, email, name, role, active, last_seen_at, pace_start, done_before_crm"
 PACE_START_SENTENCE = "Use a real date like 2026-12-07, or leave it empty."
@@ -267,7 +273,7 @@ def merge_settings(current: dict, body: dict):
         if key in appsettings.READ_ONLY_KEYS or key not in nxt:
             continue
         if key in appsettings.MERGED_KEYS and isinstance(value, dict) and isinstance(nxt.get(key), dict):
-            allowed = WEEKLY_KEYS if key == "weekly" else FREQUENCY_KEYS
+            allowed = {"weekly": WEEKLY_KEYS, "tries_before_email": TRIES_KEYS}.get(key, FREQUENCY_KEYS)
             for sub, subval in value.items():
                 if sub in allowed:
                     nxt[key][sub] = copy.deepcopy(subval)
@@ -308,6 +314,13 @@ def validate_settings(s: dict) -> dict:
     else:
         f.pop("bd", None)
         f["maintenance"] = mt
+
+    raw_t = s.get("tries_before_email")
+    tries = {k: _whole(raw_t.get(k), TRIES_MIN, TRIES_MAX) for k in TRIES_KEYS} if isinstance(raw_t, dict) else {}
+    if not isinstance(raw_t, dict) or any(v is None for v in tries.values()):
+        fields["tries_before_email"] = TRIES_SENTENCE
+    else:
+        s["tries_before_email"] = tries
 
     goal = _whole(s.get("weekly_meeting_goal"), 0, 50)
     if goal is None:

@@ -215,7 +215,8 @@ def test_every_function_pins_its_search_path_and_public_cannot_run_it(bd_migrate
             " from pg_proc p where p.pronamespace = 'bd'::regnamespace order by 1").fetchall()
     assert {r[0] for r in rows} == {"bd_today", "bd_now", "bd_date", "bd_e164", "bd_cadence_frequency",
                                     "contacts_default_frequency", "bd_list_week",
-                                    "gmail_email_from_login"}
+                                    "gmail_email_from_login", "bd_tries_needed", "bd_no_answer_release",
+                                    "bd_no_answer_walk"}
     for name, config, default_acl, public_runs in rows:
         assert config == ["search_path=bd, pg_catalog"], name
         assert not default_acl, "%s keeps the default ACL, which lets public run it" % name
