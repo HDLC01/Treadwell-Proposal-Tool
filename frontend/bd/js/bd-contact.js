@@ -81,6 +81,16 @@
  * anything was edited, everyone reading the call sees "Edited by <name>" and when, and the first transcript under
  * a First transcript toggle in the transcript.
  *
+ * REDO SUMMARY (#1098, GLOSSARY.md "Redo summary"). Once a person fixed the transcript since Claude last wrote the
+ * summary (i.check.can_redo: the person who may edit the call), the call has Redo summary: beside Accept in the
+ * check box, or under an accepted call. It asks the server to have Claude write the summary and next step again
+ * (POST /api/bd/interactions/{id}/redo-summary); the summary worker does it, so the call says "Claude is writing a
+ * new summary." (i.check.redoing) until it lands, and has no Accept meanwhile (the server refuses one: nothing new
+ * to check yet). While any call on the page says so (pressed here, in another tab, or by someone else) the page
+ * reads History again every few seconds for a few minutes, then once a minute for most of an hour (Claude's retry
+ * waits), and draws only the entries that changed, never one being edited (watchRedo). The new summary waits for
+ * Accept like the first one.
+ *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
@@ -169,6 +179,11 @@
  * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
  * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
  * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
+ * PICK THE OUTCOME (#993, spec #988). Until a transcript decides how a recorded call went, or a person picks it, its
+ * No answer is a placeholder and does not count as an Unanswered try (Interaction recording.transcribed_at and
+ * outcome_picked_at both null). Under it, for the person who may change the entry, "Not confirmed yet. How did it
+ * go?" offers Talked | Voicemail | No answer: one PATCH of the outcome, the person's pick, after which it counts (a
+ * No answer or Voicemail) and the No-answer email it makes due for me opens once.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -176,9 +191,20 @@
  * After every change the page re-reads the contact and its timeline, so what is on screen is what
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
+ * CUSTOM CADENCE AND THE RETURN WEEK (#1107, #1108; GLOSSARY.md "Custom cadence", "Return week"). The header's
+ * Custom cadence button (bronze, beside Done; it replaced Not this week) opens This Week's picker
+ * (BD.customCadence). On an open row this week, for whom the task routes let act on it, it takes the row off
+ * as This Week's button does (POST /api/bd/tasks/{id}/snooze); with no open row it sets the company's return
+ * week on the contact's owner's list (PUT /api/bd/contacts/accounts/{id}/return-week), for that salesperson
+ * or a BD admin (the contact's may_set_return_week), and only while none is set. While one is set (the
+ * contact's return_week) a line says "Back on This Week the week of Jan 11." with Change (the same picker)
+ * and Clear for those allowed, the line alone for anyone else. Clear reopens nothing. A row taken off reads
+ * "Taken off this week. Back the week of <date>." with Undo that week, as before.
+ *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
+ * PUT /api/bd/contacts/accounts/{id}/return-week,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings,
  * POST /api/bd/contacts/{id}/found-details/{id}/use | not-them | confirm-value | remove-value; the call
@@ -204,6 +230,8 @@
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, "Not the right person"
     account: null,        // GET's `account` (#1017): its id, name, owner, people count and archive
+    rw: null,             // GET's `return_week` (#1108): the company's return week on the contact's owner's list
+    maySetRw: false,      // GET's `may_set_return_week` (#1108): may set, change or clear it there
     canClearDup: false, canAdd: false, canFreq: false,
     cadenceOnly: false,   // cadence and not edit_contact (the manager): only the cadence sheet
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
@@ -275,6 +303,8 @@
       S.c = d.contact;
       S.account = d.account || null;
       S.task = d.open_task || null;
+      S.rw = d.return_week || null;
+      S.maySetRw = d.may_set_return_week === true;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
       S.na = d.no_answer_email || null;           // the company's No-answer email (#991)
@@ -289,7 +319,7 @@
     S.editing = null;
     S.editPart = null;
     S.stale = false;
-    return fetchContact().then(render);
+    return fetchContact().then(render).then(function () { watchRedo(true); });
   }
 
   /** Is the person in the middle of something on the page that a redraw would throw away: an entry,
@@ -440,8 +470,7 @@
       out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
-    // A maintenance row too (#1011: only Done closes a row, so nothing else would take it off).
-    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Custom cadence", icon: "clock" });
+    // Custom cadence is the header's own button (#1108, mayCadence), never a second copy in this menu.
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -459,6 +488,21 @@
     return mayActOnTask() && !archived() && taskOpen();
   }
 
+  /** The header's Custom cadence (#1107, #1108): on an open row for whom the task routes let act on it (a
+   *  maintenance row too, #1011), else with no return week set for whom may set one (the contact's
+   *  may_set_return_week). Never at an archived company. */
+  function mayCadence() {
+    if (archived()) return false;
+    if (mayActOnTask() && taskOpen()) return true;
+    return !S.rw && S.maySetRw;
+  }
+
+  function cadenceButton() {
+    return '<button type="button" class="btn btn-warn cd-cadence-btn" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName()) +
+      '" title="Pick when the company comes back on This Week. It does not count as done.">' + ico("clock", 18) +
+      "<span>Custom cadence</span></button>";
+  }
+
   function doneButton() {
     var co = (S.c.company && S.c.company.name) || S.c.name;
     return '<button type="button" class="btn btn-ok cd-done-btn" data-act="done" aria-label="' + esc("Done for " + co) +
@@ -470,6 +514,7 @@
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayCadence()) actions += cadenceButton();
     if (mayMarkDone()) actions += doneButton();
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
@@ -644,10 +689,53 @@
     return S.canSend && mayEditEntry(i);
   }
 
+  /** Under a recorded call: what its transcript says (txStateHtml), then, while its outcome is not confirmed yet,
+   *  "How did it go?" (pickHtml, #993). */
+  function transcriptStateHtml(i) {
+    return txStateHtml(i) + pickHtml(i);
+  }
+
+  /** "Not confirmed yet. How did it go?" Talked | Voicemail | No answer, under a Record a Call recording whose
+   *  outcome nobody has confirmed (#993, spec #988 story 14): no transcript decided it (recording.transcribed_at)
+   *  and nobody picked it (recording.outcome_picked_at), so its No answer is only a placeholder and does not count
+   *  as an Unanswered try. For the person who may change the entry (mayTranscribe: the one who recorded it, or a BD
+   *  admin, with can.send) on a company that is not archived. A press is the person's pick (pickOutcome). */
+  var PICKS = [["answered", "Talked"], ["voicemail", "Voicemail"], ["no_answer", "No answer"]];
+  function pickHtml(i) {
+    var r = i.recording;
+    if (!r || r.transcribed_at || r.outcome_picked_at || i.kind === "note" || !mayTranscribe(i) || archived()) return "";
+    var hid = "cd-pick-h-" + i.id;
+    return '<div class="cd-tl-pick" data-pick="' + esc(i.id) + '"><p class="cd-tl-pick-q" id="' + esc(hid) + '">' +
+      "Not confirmed yet. How did it go?</p>" +
+      '<div class="seg cd-pick-seg" role="group" aria-labelledby="' + esc(hid) + '">' +
+      PICKS.map(function (p) {
+        return '<button type="button" data-act="pick-outcome" data-entry="' + esc(i.id) + '" data-outcome="' + p[0] + '">' +
+          esc(p[1]) + "</button>";
+      }).join("") + "</div></div>";
+  }
+
+  /** The person's pick of how a recorded call went (#993): one PATCH of its outcome, which the server records as a
+   *  pick (recordings.mark_picked), so a No answer or Voicemail now counts as an Unanswered try. When that try made
+   *  the company's No-answer email due for me, its pop-up opens once, as after the after-a-call box. */
+  var PICK_WORDS = { answered: "Talked", voicemail: "Voicemail", no_answer: "No answer" };
+  function pickOutcome(btn) {
+    var id = Number(btn.getAttribute("data-entry")), outcome = btn.getAttribute("data-outcome");
+    if (!PICK_WORDS[outcome]) return;
+    setBusy(btn, true);
+    Api.patch(Api.path("interactions", id), { kind: "call", outcome: outcome }).then(function (ans) {
+      var na = noAnswerFor({ noAnswer: ans && ans.no_answer_email, iid: id });
+      return reload().then(function () {
+        focusOn('[data-act="play"][data-entry="' + id + '"]', '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast("Saved: " + PICK_WORDS[outcome] + ".", { kind: "ok" });
+        if (na) openNoAnswer(na, false);
+      });
+    }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
   /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
    *  it is made, "No speech in the recording." once it was made with nothing in it, or, when the
    *  server no longer has the audio (the 90-day cleanup, or a file lost), that no transcript can be made. */
-  function transcriptStateHtml(i) {
+  function txStateHtml(i) {
     var r = i.recording;
     if (!r || i.kind === "note") return "";
     if (r.transcribed_at) {
@@ -716,17 +804,44 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back the week of Dec 28."
-   *  for a row Custom cadence took off (#1107, the task's custom_cadence and snoozed_until), "Taken off this
-   *  week." for one an old Not this week took off. Undo only for who may put the row back (mayActOnTask:
-   *  the reopen route answers 403 to another salesperson). The contact page's own return-week line and
-   *  its change and clear are #1108's. */
+  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back on This Week the week of
+   *  Dec 28." for a row Custom cadence took off while its company has a return week (#1108: this one line
+   *  then carries the return week's Change and Clear too, rwButtons), "Taken off this week. Back the week of
+   *  Dec 28." with only the task's snoozed_until (#1107), and "Taken off this week." for one an old Not this
+   *  week took off or whose return week was cleared. Undo only for who may put the row back (mayActOnTask:
+   *  the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
-    var words = "Taken off this week." +
-      (S.task.custom_cadence && S.task.snoozed_until ? " " + BD.backWords(S.task.snoozed_until, S.today) + "." : "");
+    var rw = rwOnOffLine();
+    var back = rw ? BD.backOnWords(S.rw.week_start, S.today)
+      : S.task.custom_cadence && S.task.snoozed_until ? BD.backWords(S.task.snoozed_until, S.today) : "";
+    var words = "Taken off this week." + (back ? " " + back + "." : "");
     return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>' + esc(words) + "</span>" +
-      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") +
+      (rw ? rwButtons() : "") + "</div>";
+  }
+
+  /** Does the Taken off line say the return week (a row Custom cadence took off, while one is set)? Then it is
+   *  the one line about it, and returnWeekHtml draws nothing. */
+  function rwOnOffLine() {
+    return !!(S.rw && S.task && S.task.status === "snoozed" && S.task.custom_cadence && S.canSend && !archived());
+  }
+
+  /** The company's return week on the contact's owner's list (#1108): "Back on This Week the week of Jan 11.",
+   *  with Change and Clear for that salesperson or a BD admin (may_set_return_week), the line alone for anyone
+   *  else. Another salesperson's return week at the company is theirs, and not shown here. */
+  function returnWeekHtml() {
+    if (!S.rw || archived() || rwOnOffLine()) return "";
+    return '<div class="cd-off cd-rw" id="cd-rw"><span class="cd-off-text">' + ico("clock", 16) +
+      esc(BD.backOnWords(S.rw.week_start, S.today) + ".") + "</span>" + rwButtons() + "</div>";
+  }
+
+  /** The return week's Change and Clear, named for the company, for whom may change it (may_set_return_week). */
+  function rwButtons() {
+    if (!S.maySetRw) return "";
+    var co = companyName();
+    return '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-change" aria-label="' + esc("Change when " + co + " comes back") + '">Change</button>' +
+      '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-clear" aria-label="' + esc("Clear when " + co + " comes back") + '">Clear</button>';
   }
 
   /** This week's row is done, here or on This Week (#1011): "Done by Avery Quill · Mon, Nov 30" (who
@@ -1161,8 +1276,9 @@
 
   function kindWord(i) {
     var inn = i.direction === "in";
-    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
+    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885) or a person's
+    // pick (#993).
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at && !i.recording.outcome_picked_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -1224,7 +1340,8 @@
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
-      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : ""))) +
+      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>"
+        : (i.check && i.check.redoing ? '<p class="cd-tl-note" data-redoing>Claude is writing a new summary.</p>' : "")))) +
       editedHtml(i) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
@@ -1281,7 +1398,8 @@
     var summary = part === "summary" ? partEditorHtml(i, "summary")
       : (i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
         : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
-          : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call.")) + "</p>");
+          : (c.redoing ? "Claude is writing a new summary." : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call."))) +
+          "</p>");
     var step = part === "step" && held ? '<div class="cd-check-stepedit" data-check-step-editor></div>'
       : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
         (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
@@ -1297,9 +1415,17 @@
       '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
       partHeadHtml(i, "summary", !part) + summary +
       partHeadHtml(i, "step", !part && !!held) + step + tx +
-      (part ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
+      (part || c.redoing ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
         '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
-        '">Accept</button></div>') + "</div>";
+        '">Accept</button>' + (c.can_redo ? redoButtonHtml(i, "btn btn-tertiary cd-check-redo") : "") + "</div>") + "</div>";
+  }
+
+  /** Redo summary (#1098): a button that names the call for a screen reader (its name starts with the words shown). */
+  function redoButtonHtml(i, cls) {
+    var day = dayWord(i.occurred_at);
+    var label = day === "Today" ? "Redo summary of today's call" : (day ? "Redo summary of the call on " + day : "Redo summary");
+    return '<button type="button" class="' + cls + '" data-act="redo-summary" data-entry="' + esc(i.id) + '" aria-label="' +
+      esc(label) + '">' + ico("refresh", cls.indexOf("btn-link") === -1 ? 18 : 16) + "Redo summary</button>";
   }
 
   var EDIT_PART = { summary: "Edit the call summary", step: "Edit the suggested next step", transcript: "Edit the transcript" };
@@ -1409,6 +1535,74 @@
       fail(e);
       if (e && e.status === 409) reload().then(null, function () {});
     });
+  }
+
+  /** Redo summary (#1098): one click. Claude's summary and held step are cleared and the summary worker writes new
+   *  ones from the transcript as it is now; the call waits for Accept again. The page is read again and watches for
+   *  the new summary. Pressed while it is already being written, nothing changes. */
+  function redoSummary(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    setBusy(btn, true);
+    Api.post(Api.path("interactions", id, "redo-summary")).then(function (d) {
+      var said = function () {
+        focusOn('#cd-history li[data-interaction="' + id + '"] [data-check-summary]',
+          '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(d && d.changed === false ? "Claude is already writing a new summary."
+          : "Claude is writing a new summary. Check it when it comes.", { kind: "ok" });
+        watchRedo(true);
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload().then(null, function () {});
+    });
+  }
+
+  var REDO_POLL_MS = 8000, REDO_POLLS = 40;           // every 8 seconds for about five minutes,
+  var REDO_SLOW_MS = 60000, REDO_SLOW_POLLS = 45;     // then once a minute while Claude's retries wait
+  var redoWatch = { timer: null, left: 0, slow: 0 };
+
+  function redoingIds() {
+    return (S.items || []).filter(function (it) { return it.interaction && it.interaction.check && it.interaction.check.redoing; })
+      .map(function (it) { return it.interaction.id; });
+  }
+
+  /** While a call on the page waits for its new summary, read History again in a few seconds, later once a minute
+   *  (watchRedo(true) starts a new round of polls). A hidden tab waits without using a poll. */
+  function watchRedo(fresh) {
+    if (fresh) { redoWatch.left = REDO_POLLS; redoWatch.slow = REDO_SLOW_POLLS; }
+    if (redoWatch.timer || (redoWatch.left <= 0 && redoWatch.slow <= 0) || !redoingIds().length) return;
+    redoWatch.timer = setTimeout(pollRedo, redoWatch.left > 0 ? REDO_POLL_MS : REDO_SLOW_MS);
+  }
+
+  /** History read again (GET .../interactions only: nothing else on the page changes when a summary lands on a call
+   *  that waits for its check). Only entries that changed are drawn again, never one being edited; focus inside one
+   *  goes to the same entry. */
+  function pollRedo() {
+    redoWatch.timer = null;
+    if (document.hidden) { watchRedo(); return; }
+    if (redoWatch.left > 0) redoWatch.left -= 1; else redoWatch.slow -= 1;
+    var waiting = redoingIds(), before = {};
+    S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
+    Api.get(Api.path("contacts", S.id, "interactions")).then(function (r) {
+      S.items = r.items || [];
+      var landed = [];
+      S.items.forEach(function (it) {
+        var i = it.interaction;
+        if (!i || !(i.id in before) || before[i.id] === JSON.stringify(i)) return;
+        if (waiting.indexOf(i.id) !== -1 && !(i.check && i.check.redoing)) landed.push(i.id);
+        if (i.id === S.editing) return;
+        var li = root.querySelector('#cd-history li[data-interaction="' + i.id + '"]');
+        if (!li) return;
+        var had = li.contains(document.activeElement);
+        li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
+        if (had) focusOn('#cd-history li[data-interaction="' + i.id + '"] [data-check-summary]', '#cd-history li[data-interaction="' + i.id + '"]');
+      });
+      if (landed.length) BD.toast(landed.length > 1 ? "Claude wrote the new summaries. Check them, then accept."
+        : "Claude wrote a new summary. Check it, then accept.", { kind: "ok" });
+      watchRedo();
+    }, function () { watchRedo(); });
   }
 
   function acceptedWords(d) {
@@ -1527,6 +1721,8 @@
       acts += '<button type="button" class="btn-link cd-tl-act" data-act="entry-edit" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Edit: " + words) + '">' + ico("pencil", 16) + "Edit</button>";
     }
+    // A Recorded call already checked whose transcript was fixed since (#1098): Redo summary (the check box has its own).
+    if (!checking && i.check && i.check.can_redo) acts += redoButtonHtml(i, "btn-link cd-tl-act");
     if (S.canManage) {
       acts += '<button type="button" class="btn-link cd-tl-act cd-tl-del" data-act="entry-delete" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Delete: " + words) + '">' + ico("trash", 16) + "Delete</button>";
@@ -2298,7 +2494,7 @@
     document.body.classList.toggle("cd-has-callbar", !!bar);
     root.removeAttribute("aria-busy");
     root.innerHTML = backHtml() + headHtml(c) +
-      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + noticesHtml(c) +
+      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + returnWeekHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
       '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
@@ -2362,7 +2558,6 @@
       case "log-message": openCall("message", { logPast: true }); break;
       case "nrp": openCall("nrp"); break;
       case "log-note": startNote(); break;
-      case "snooze": snooze(); break;
       default: break;
     }
   }
@@ -2377,10 +2572,12 @@
   /** Custom cadence (#1107): the same picker as This Week (BD.customCadence, named for the company), then
    *  the company's row comes off this week with the return week it named. Cancel changes nothing. While the
    *  choice is being saved and the page read again, a second press does nothing (S.snoozing), so it never
-   *  answers "Only an open task can be skipped." for the press that is still on its way. */
+   *  answers "Only an open task can be skipped." for the press that is still on its way. With no open row it
+   *  may act on (#1108), it sets the company's return week on the contact's owner's list instead (setReturnWeek). */
   function snooze() {
     var t = S.task;
-    if (!t || S.snoozing) return;
+    if (S.snoozing) return;
+    if (!t || !taskOpen() || !mayActOnTask()) { setReturnWeek(false); return; }
     var co = companyName();
     BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today }).then(function (pick) {
       if (!pick || S.snoozing) return;
@@ -2394,6 +2591,54 @@
         });
       }, function (e) { S.snoozing = false; fail(e); }).catch(function () { S.snoozing = false; });
     });
+  }
+
+  /** Set (no row to take off) or Change the company's return week on the contact's owner's list (#1108): the
+   *  same picker, then PUT .../accounts/{id}/return-week naming the contact, so its history gets the line. A
+   *  week whose Friday batch is built puts the company on that list at once (`placed`). The server takes off
+   *  any open row of the company on that list, a Change too, and from the Friday batch to Monday the open copy
+   *  of a carried row: the picker says "It comes off this week's list now" when this page's row is open or
+   *  carried, and the toast says what came off (BD.returnWeekWords). */
+  function setReturnWeek(change) {
+    var c = S.c, co = companyName();
+    var owner = change && S.rw ? S.rw.owner : c && c.owner;
+    if (!c || !c.company || !owner || owner.id == null || S.snoozing) return;
+    var offNow = taskOpen() || !!(S.task && S.task.status === "carried");
+    BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today,
+      text: offNow ? "" : "When should " + co + " come back on This Week? It does not count as done." }).then(function (pick) {
+      if (!pick || S.snoozing) return;
+      S.snoozing = true;
+      Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+        { return_week: pick.return_week, owner: owner.id, contact_id: c.id }).then(function (r) {
+        var words = BD.returnWeekWords(co, r, S.today);
+        return reload().then(function () {
+          S.snoozing = false;
+          focusOn('[data-act="rw-change"]', '[data-act="snooze-undo"]', "#cd-title");
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        });
+      }, function (e) { S.snoozing = false; fail(e); if (e && e.status === 409) reload(); }).catch(function () { S.snoozing = false; });
+    });
+  }
+
+  /** Clear (#1108): the return week goes, and nothing reopens; the company comes up as usual again. While a
+   *  Custom cadence or Change is still being saved, or this Clear is, a press does nothing (S.snoozing), so the
+   *  last write never quietly wins. */
+  function clearReturnWeek(btn) {
+    var c = S.c, co = companyName();
+    if (!c || !c.company || !S.rw || S.snoozing) return;
+    S.snoozing = true;
+    setBusy(btn, true);
+    Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+      { return_week: null, owner: S.rw.owner.id, contact_id: c.id }).then(function () {
+      var words = co + " has no return week now. It comes up on This Week as usual.";
+      return reload().then(function () {
+        S.snoozing = false;
+        focusOn('[data-act="snooze"]', "#cd-title");
+        BD.toast(words, { kind: "ok" });
+        BD.announce(words);
+      });
+    }, function (e) { S.snoozing = false; setBusy(btn, false); fail(e); }).catch(function () { S.snoozing = false; });
   }
 
   function unsnooze(btn) {
@@ -2900,6 +3145,9 @@
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
       case "snooze-undo": unsnooze(btn); break;
+      case "snooze": snooze(); break;
+      case "rw-change": setReturnWeek(true); break;
+      case "rw-clear": clearReturnWeek(btn); break;
       case "done": markDone(btn); break;
       case "done-undo": undoDone(btn); break;
       case "step-change":
@@ -2925,8 +3173,10 @@
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
       case "make-transcript": makeTranscript(btn); break;
+      case "pick-outcome": pickOutcome(btn); break;
       case "check-accept": acceptCall(btn); break;
       case "check-edit": openCheckEdit(btn); break;
+      case "redo-summary": redoSummary(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -3047,6 +3297,7 @@
       S.settings = r[0];
       S.gmail = r[2];
       render();
+      watchRedo(true);      // a call already waiting for Redo summary's new summary (#1098)
       landOnFind();
       var back = S.canSend ? BD.gmail.takeReturn() : null;
       if (S.canSend) resumeDraft(back);

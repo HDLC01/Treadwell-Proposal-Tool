@@ -263,10 +263,10 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
-| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at", "outcome_picked_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech), and `outcome_picked_at` when a person picked how it went (#993; `null` until then). With both `null` its outcome is not confirmed: it is no Unanswered try, and History offers "How did it go?"; `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
-| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
+| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming", "redoing", "can_redo" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call). `redoing` (#1098): that summary was asked for with Redo summary, so the call says Claude is writing a new summary. `can_redo` (#1098, GLOSSARY.md "Redo summary"): may the signed-in user press Redo summary now: they may edit the call (`can_check`'s rule) and a person changed its transcript since the summary worker last finished with it (`summary_coming` is then false) |
 
 ### Task, TaskBatch
 
@@ -674,10 +674,12 @@ week built before it can hold two people at one company, and they are one row al
   `closed_by_archive`), else `"custom_cadence"` on a `snoozed` row taken off with Custom cadence (#1107: a
   snoozed task with `custom_cadence`), else `null` (an old "Not this week" row, which the page still reads
   as "Not this week"). The page lists an archived row under "Taken off this week" as "Archived", with no
-  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo. The
-  row stays in `total` and is never done, so "N of 10 done" does not move.
+  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo (just
+  "Taken off this week" once its return week was cleared, #1108). The row stays in `total` and is never done,
+  so "N of 10 done" does not move.
 - `return_week` (#1107): on a row `taken_off` `"custom_cadence"`, the Monday of the week it comes back
-  (`YYYY-MM-DD`, its task's `snoozed_until`), else `null`.
+  (`YYYY-MM-DD`, its task's `snoozed_until`, which a Change on the contact page or the Contacts list moves,
+  #1108), else `null` (also after a Clear).
 - `misses` and `last_live_at` are the **company's**, over everyone there, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
@@ -728,7 +730,10 @@ out on every read from the logged entries. Only the shown mark and the save are 
 
 - An **Unanswered try** is a call with outcome `no_answer`, a voicemail, or an email or text logged as "I sent
   it" (#992), that we made (`direction` not `in`; a call or voicemail they made to us, or an email or text
-  they sent us, is not a try). Notes never count.
+  they sent us, is not a try). Notes never count. A call the Call recorder files counts like a logged one. A
+  Record a Call recording counts only once its outcome is confirmed (#993): its `recording.transcribed_at` (the
+  transcript decided it) or `recording.outcome_picked_at` (a person picked it with `PATCH`) is set. Until then its
+  `no_answer` is only a placeholder. Every other entry counts as confirmed.
 - The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
   there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
   last **round's email** (below), the company's `cadence_from`, and **release day** (settings
@@ -1154,7 +1159,8 @@ against its route, person by person):
   contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
   `edit_contact` (the manager) gets the cadence sheet alone.
-- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
+- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged (and, by
+  the same rule, Accept and Redo summary on a Recorded call somebody else logged, #1096, #1098).
   Each logged entry's Delete, and its Edit when it is not this person's own.
 - `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
   deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
@@ -1382,8 +1388,9 @@ a Find email found detail a person used ("Email found on the web" / "Phone found
 `false` for a guess). A `contact_made_primary` / `contact_primary_removed` event (#1015) is "Made a
 primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
 included). The Custom cadence lines (#1107) are `return_week_set` / `return_week_changed` (`detail`
-"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo:
-"Return week of <day> cleared"; Undo that puts back the replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
+"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo, or Clear on
+the contact page or the Contacts list, #1108: "Return week of <day> cleared", `by` who; Undo that puts back the
+replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
 company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:
@@ -1416,7 +1423,15 @@ so its Last connection follows; left out (or `null`), the direction is kept. It 
 only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
 keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
 kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction,
-"no_answer_email": NoAnswer | null }` (#990: an outcome changed to No answer can make the email due).
+"no_answer_email": NoAnswer | null, "task": { "task_id", "status", "company": { "id", "name" } } | null }` (#990: an
+outcome changed to No answer can make the email due). `task` (#993) is the row the contact's company holds on the
+**contact owner's** This Week list this week (an open one first), or `null` when it holds none, for a page to redraw
+that row's badge from it (no page reads it yet: the contact page reloads after an edit). An edit never opens, closes or reopens a row. Changing an entry into a Real conversation sets the
+Unanswered try count back to 0 and clears the email due, and the row stays open; changing a live talk to no answer
+after the row was marked Done makes the email due on the Done row (its `status` stays `done` until Undo). A change of
+`kind` or `outcome` on a Record a Call recording is the person's pick (`call_recordings.outcome_picked_at`): it
+confirms the recording, so its no answer or voicemail now counts as an Unanswered try, and a transcript made later
+never changes it. A change of anything else (`summary`, `transcript`, `occurred_at`) is no pick.
 
 On a **Recorded call** (#1097, GLOSSARY.md "Edited by"), a change to its `summary` or `transcript` records the
 caller and the time as the call's last editor (`check.edited_by`, `check.edited_at`; a BD admin is named as
@@ -1448,7 +1463,9 @@ the caller's from then (`decided_by`): Accept applies it by Option B, and the ne
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
 `{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact. A Recorded
-call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later.
+call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later. The Unanswered
+try count is worked out on read, so a deleted try lowers it (#993) and a deleted Real conversation brings back the
+tries before it; the delete never moves a row.
 
 #### `POST /api/bd/interactions/{id}/accept` (whoever logged it; admin)
 
@@ -1461,7 +1478,10 @@ that is not a Recorded call) is 409 `"That call has nothing to check."`; a missi
 holds another step than the one named (Claude's summary arrived, or was redone, or someone changed the step, after
 the page loaded), nothing is
 accepted: 409 `"Claude's suggested next step changed after you opened this call. Look at it again, then accept."`,
-and the page reads the contact again so the person sees the new step. A step nobody saw never lands.
+and the page reads the contact again so the person sees the new step. A step nobody saw never lands. While Redo
+summary's new summary is still being written (`check.redoing`, #1098) nothing is accepted either: 409 `"Claude is
+writing a new summary. Check it when it comes."` (a stale tab still showing the old summary, or a press before the
+page hid Accept); the check box shows no Accept meanwhile. A first summary may still be accepted before it arrives.
 
 The call is checked, by the caller, now, and Claude's held step is applied by **Option B** worked out at this
 moment, not when Claude answered (see "The call summary" below): with no person's step ahead it becomes the
@@ -1477,6 +1497,29 @@ step; no word of the call). Answers `{ "ok": true, "changed": bool, "step": "con
 null, "interaction": Interaction, "contact": Contact }`; `step` is `null` when there was no held step (Claude has
 not written the summary yet, or suggested none) or nothing changed. Accepted before Claude's summary arrives,
 the call is checked with no summary, and the summary's step is applied by Option B as soon as it is written.
+
+#### `POST /api/bd/interactions/{id}/redo-summary` (whoever logged it; admin)
+
+**Redo summary** on a Recorded call (#1098, GLOSSARY.md "Redo summary"): Claude writes the Call summary and the
+next step again from the transcript as it is now. No body. Someone else's call is 403 `"Only the person who logged
+this can change it."` (`PATCH`'s rule: the person who logged it, or an admin); an entry with no check (anything that
+is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. It is allowed only once a
+person changed the transcript (`PATCH` `transcript`) since the summary worker last finished with the call
+(`check.can_redo`): otherwise 409 `"Fix the transcript first. Redo summary writes the summary again from the fixed
+transcript."`, and nothing changes.
+
+The route never calls Claude. It clears the call's `summary` and sets Claude's held step to `dismissed`, and resets
+the call's summary run (no attempts, no retry time, not done), so the call summary worker (see "The call summary"
+below) asks Claude at its next tick, with the first summary's runner, model, prompt, timeout, retry and backoff;
+until the reply lands the call has `check.summary_coming` and `check.redoing` true. The call waits for its check
+again, an accepted one too (`accepted_at` and `accepted_by` cleared): Claude's new words are unchecked, so its new
+step is held until Accept, like the first one. A step already on the contact stays until that Accept. Pressed again
+while the call is still queued (a transcript, no summary, the worker not done with it), nothing changes:
+`"changed": false`. A summary a person types meanwhile (`PATCH` `summary`) wins: Claude is not asked and the run is
+marked done unchanged. Redo never changes the call's outcome or transcript, never counts or uncounts an Unanswered
+try and never opens or closes a This Week row. It logs one `call_summary_redone` audit row with no contact (who,
+which call, which contact, whether it was checked; no word of the call). Answers `{ "ok": true, "changed": bool,
+"interaction": Interaction }`.
 
 ### Contacts (#807, #808)
 
@@ -1586,7 +1629,15 @@ says `"confirmed": true`. The size limits are PATCH's.
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
 null, "find_email": FindEmail | null, "account": AccountBlock, "tries": { "count", "needed" } | null,
-"no_answer_email": NoAnswer | null }`. `tries` and `no_answer_email` (#991, spec #988) are the contact's
+"no_answer_email": NoAnswer | null, "return_week": ReturnWeek | null, "may_set_return_week": bool }`.
+`return_week` (#1108, GLOSSARY.md "Return week") is the contact's company's return week on the **contact's
+owner's** list (Custom cadence), else `null`: the page says "Back on This Week the week of <date>", with
+**Change** and **Clear** when `may_set_return_week` is true (that salesperson or a BD admin, the owner is a
+salesperson, the company is not archived), and the line alone for anyone else (the manager, the assistant,
+another salesperson). The page's **Custom cadence** button shows while the row is open on this week's list for
+whom the task routes let act on it (`/snooze`, as on This Week), and otherwise, with no return week set, while
+`may_set_return_week` is true (`PUT /api/bd/contacts/accounts/{id}/return-week`, which also works with no row
+this week). `tries` and `no_answer_email` (#991, spec #988) are the contact's
 company's, as on its WeekRow, for the reader (`for_me` for the email's owner alone): the page says
 "Email to write" while one is due, also after the row was marked Done. `account` (#1017) is the person's
 company as the contact page's Archive company and its notice read it: `{ "id", "name", "owner"
@@ -1719,6 +1770,10 @@ seed on its day, Wednesday 2026-11-04.
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `account_owner` | UserRef or null | the account's owner (`contacts_service.account_owner`): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too. Account delete goes by it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
+| `return_weeks` | [ReturnWeek] | every salesperson's **return week** at the company (#1108, Custom cadence), soonest first, then by owner id; `[]` when there is none (always on the Archived tab: archiving clears them). The page shows "Back on This Week the week of <date>" among the row's flags, naming the salesperson when it is not the row's `owner`, and offers Change and Clear in the row's menu to that salesperson or a BD admin (`PUT .../accounts/{id}/return-week`) |
+
+**ReturnWeek** (#1107, #1108; `bd.return_weeks`): `{ "week_start": date (a Monday), "owner": UserRef (whose
+list), "set_by": UserRef | null (who chose it; `null` once that login is gone), "set_at": timestamp }`.
 
 An **Archived tab** row (`category` `archived`, #1017) is an Account with everyone there as `people`
 (`owner` and `account_owner` are both the account's owner, worked out from everyone there, as on the BD
@@ -1737,7 +1792,7 @@ is done. The latest row is the row (WeekRow, #828) of the company's latest task:
 made last. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
 archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
-listed. Nothing on it can be edited (D4). Twelve more fields:
+listed. Nothing on it can be edited (D4). Thirteen more fields:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1749,7 +1804,8 @@ listed. Nothing on it can be edited (D4). Twelve more fields:
 | `done_by`, `done_by_name` | UserRef or null, string or null | who pressed Done; `null` when nobody was recorded (a row a logged call closed before #1011), and the page reads "Done <date>" |
 | `back_week` | date or null | maintenance: "Back the week of <Monday>", the Monday of its maintenance people's earliest `maintenance_due_date` (someone with none is due now), never before the week after `week_start`, never before its Start week. `null` on a BD line |
 | `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
-| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date |
+| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date; never while `return_week` is set |
+| `return_week` | date or null | the return week on the line's list (`week_owner`, #1108): when one is set it is when the company comes back, and the line reads "Back on This Week the week of <Monday>" in place of `back_week` / `due_again_from`. `null` when that list has none |
 | `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |
 | `no_answer_email` | NoAnswer or null | the company's No-answer email (#991) for the asker: Done does not save it, so the line says "Email to write" (with whose it is, for anyone but its owner) while it is `due`, until it is saved or they answer |
 
@@ -1967,6 +2023,61 @@ Maintenance account again, a start week still ahead holds it back again, and its
 
 ```json
 { "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
+
+#### `PUT /api/bd/contacts/accounts/{id}/return-week` (salesperson; only that list's salesperson, or an admin)
+
+Sets, changes or clears a company's **return week** on one salesperson's list (#1108, spec #1106; GLOSSARY.md
+"Return week", "Custom cadence"): the contact page's Custom cadence button with no open row, its "Back on This
+Week the week of <date>" line's Change and Clear, and the Contacts list row menu's Change and Clear. This
+Week's button on an open row stays `POST /api/bd/tasks/{id}/snooze`. Nothing is emailed or sent.
+
+Body `{ "return_week": "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD" | null, "owner"?: id,
+"contact_id"?: id }`. `return_week` is worked out on the server exactly as the task route does, with **this
+week** as the row's week (1 week is next Monday; a picked day is kept as its week's Monday, in a later week
+than this one and within a year: 400 `fields.return_week` with the task route's words); `null` clears it, and
+a missing key is 400 `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`. `owner` is
+whose list (default the caller, when the caller is a salesperson; a BD admin names it, else 400 `fields.owner`
+`"Say whose list: a salesperson's id."`; someone who is not a salesperson is 404 as their list is).
+`contact_id` names whose history gets the line; it must be someone at the company on that list (else 400
+`fields.contact_id` `"Pick someone at this company on that list."`). Without it the line goes on the person the return week
+was chosen on, else the owner's first person there (a Primary contact first).
+
+Who: that salesperson or a BD admin; another salesperson is 403 `"Only the list's salesperson or a BD admin
+can change its return week."`, the assistant and the manager 403 at the door. An unknown company is 404
+`"That company does not exist."`, one merged away 409, an archived one 409 `"Restore <Company> first."` (a
+clear too). A set or change at a company where nobody is on that list is 409 `"Nobody at <Company> is on
+<Owner>'s list."`. Refused, nothing changes. It takes the company's lock, then the list's (the builds' lock),
+before any task or return week changes.
+
+- **Set or change**: every **open** row of the company on that list from this week up to (not including) the
+  return week comes off exactly as the task route takes one off (`snoozed` until the return week's Monday,
+  `custom_cadence`; its Undo, `reopen`, works as on This Week and clears the return week); `taken_off` lists
+  them, and the page says so ("<Company> is off this week's list."), a Change too. From the Friday batch to
+  Monday this week's row is `carried` and its open copy on next week's list is the one that comes off, so the
+  company stays off until its return week; a return week that is next week keeps the copy there. A done row, a row already taken off, or no row: only the date. A
+  row Custom cadence took off there (this week or later) then names the new week (`snoozed_until`). History:
+  `return_week_set`, or `return_week_changed` with the week it had. A Change that takes no row off keeps the
+  return week Undo would put back, so Undo on an earlier taken-off row still clears it. The same week again
+  with nothing to take off changes nothing and logs nothing.
+- **Return week already built**: when that week's Friday batch exists (Friday evening to Monday), the
+  company's row goes on that list at once, after what is there, unless it is there already in any state; the
+  return week is used up (`return_week` `null`, `placed` true when a row was added).
+- **Clear** (`null`): the return week is deleted (`return_week_cleared`, "Return week of <day> cleared"). Nothing
+  reopens: a row Custom cadence took off stays off and names no week (`snoozed_until` `null`; This Week reads
+  "Taken off this week"). The return week an earlier choice replaced, kept for Undo, goes too: Undo on a
+  taken-off row after a Clear reopens the row and restores no return week. The company is scored normally
+  again from the next Friday batch. Nothing set: nothing changes and nothing is logged.
+
+`{ "ok": true, "company": CompanyRef, "owner": UserRef, "return_week": ReturnWeek | null, "taken_off": [task
+ids], "placed": bool }`.
+
+```json
+{ "return_week": "2_weeks", "contact_id": 21 }
+```
+
+```json
+{ "ok": true, "company": { "id": 10, "name": "Prairie Ridge Builders LLC" }, "owner": { "id": 1, "name": "Avery Quill" }, "return_week": { "week_start": "2026-11-16", "owner": { "id": 1, "name": "Avery Quill" }, "set_by": { "id": 1, "name": "Avery Quill" }, "set_at": "2026-11-04T09:12:00-06:00" }, "taken_off": [302], "placed": false }
 ```
 
 #### `GET /api/bd/contacts/accounts/{id}/people` (salesperson; the delete's door)
@@ -2621,7 +2732,11 @@ What is written, in one transaction:
 On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
 JSON above, or writing the reply fails) nothing is written on the call or the contact: the transcript stays, and the call is tried
 again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
-008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
+008). A person's words written while Claude ran win, and a call whose run is still queued when a person writes
+its summary is marked done unchanged without asking Claude (#1098). A reply to a transcript a person changed while
+Claude ran is not written: the call is asked about again from the transcript as it is now (#1098). Redo summary
+(`POST /api/bd/interactions/{id}/redo-summary`) puts a call back in this queue; a failure of an attempt that was
+already running when Redo reset the run is not counted, so the reset run keeps no attempts and no retry time. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
 
 ### Record a Call (#884)
@@ -2664,7 +2779,7 @@ true`, and keeps no second copy; the same `recording_id` on another contact is 4
 already saved on another contact."`. Nothing about the audio or the contact is logged.
 
 ```json
-{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null, "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `GET /api/bd/interactions/{id}/recording` (any BD role)
@@ -2718,7 +2833,7 @@ true` and `step_before` `null`. The log names the call and the caller by id, wit
 the seconds of speech and how it went; never a word of the call.
 
 ```json
-{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00" }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
+{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00", "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
 ```
 
 **Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the

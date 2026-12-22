@@ -6,6 +6,7 @@ owner, who reads it, changes it if they want and saves it in their OWN Gmail dra
     from bd import no_answer as na
     na.load(conn, company_ids, me_id)   -> {company_id: {"tries": {count, needed} | None, "email": NoAnswer | None}}
     na.for_company(conn, company_id, me_id) -> NoAnswer | None
+    na.contact_row(conn, contact_id)    -> the company's row on the contact owner's week ({task_id, status, company})
     na.preview(user, contact_id)        -> Claude's {id, contact_id, to, subject, body}; only the shown mark is kept
     na.save(user, contact_id, subject, body) -> {draft, event, row}
     na.save_header_draft(user, contact_id, subject, body, interaction_id) -> the header Draft email's answer
@@ -18,7 +19,11 @@ the pop-up was shown and that the email was saved.
 THE COUNT, for the whole account (every person at the company, whoever owns them), dated on or before today
 (Central). An Unanswered try (UNANSWERED_SQL) is a call nobody answered, a voicemail WE left, or an email or text
 logged as "I sent it" (#992): never one they left or sent us, nor a call they made to us (direction 'in'). A
-note never counts, nor anything the company sent us. The count starts after the latest of:
+note never counts, nor anything the company sent us. A call the Call recorder files counts like a logged one.
+A Record a Call recording counts only once its outcome is CONFIRMED (#993, CONFIRMED_SQL): the transcript decided
+it (call_recordings.transcribed_at) or a person picked it (outcome_picked_at, set by recordings.mark_picked when
+PATCH changes its outcome, from History or the after-a-call box). Until then it is filed as No answer only because
+nobody knows yet, so it is no try. Every other entry counts as confirmed. The count starts after the latest of:
   * the company's last Real conversation (REAL_SQL, the Last connection's rule: a live talk, a meeting, a
     hosted event, or an email or text they sent us), anywhere at the company;
   * the company's last saved round's email (a No-answer email or a header Draft email, both kept in
@@ -52,7 +57,9 @@ None of them takes the row off or counts in "N of 10 done"; any of them fills th
 
 THE EMAIL, once the count reaches the number: its `id` is the Unanswered try that reached the count (the
 needed-th since the count started), which names it (the shown mark and the save are keyed on it, and the page
-keeps unsaved words under "noanswer:" + id). It is To the person tried, and it belongs to THAT person's
+keeps unsaved words under "noanswer:" + id). Once its pop-up was shown the id holds for the round (_named): a
+Record a Call recording confirmed later (#993) is older than the try that reached the count, and joins the round
+without taking the email over, so the pop-up never opens twice for one round. It is To the person tried, and it belongs to THAT person's
 owner (answer 15): only they see `for_me`, preview it and save it; anyone else gets 403 NOT_YOURS. Its state:
   * "due"        nothing was saved for the company this Monday-to-Sunday week (Central);
   * "next_week"  the company already had its round's email this week: this one waits for Monday (one a week);
@@ -116,10 +123,16 @@ BLOCKED = ("GMAIL_OFF", "NO_EMAIL", "BAD_EMAIL", "UNCONFIRMED_EMAIL", "GMAIL_NOT
 NO_CONTACT = gd.NO_CONTACT
 PICK_CONTACT = "Pick the contact the email is for."
 
+# A confirmed outcome (#993), over interactions `i`: every entry but a Record a Call recording nobody has heard yet.
+# Record a Call files its call as No answer before anyone knows how it went; it is confirmed once the transcript
+# decided it (call_recordings.transcribed_at, #885) or a person picked it (outcome_picked_at, recordings.mark_picked).
+# Every other entry, the Call recorder's included, has no recording row and counts as confirmed.
+CONFIRMED_SQL = ("not exists (select 1 from call_recordings r where r.interaction_id = i.id"
+                 " and r.transcribed_at is null and r.outcome_picked_at is null)")
 # An Unanswered try (spec #988), over interactions `i`: a call nobody answered, a voicemail, or an email or text
-# logged as "I sent it" (#992), that WE made.
+# logged as "I sent it" (#992), that WE made, with its outcome confirmed (#993).
 UNANSWERED_SQL = ("((i.kind = 'call' and i.outcome = 'no_answer') or i.kind in ('voicemail', 'email', 'sms'))"
-                  " and i.direction is distinct from 'in'")
+                  " and i.direction is distinct from 'in' and " + CONFIRMED_SQL)
 OWN_EMAIL = "own_email"
 # A Real conversation, over interactions `i`: what moves the Last connection (migration 010).
 REAL_SQL = "(i.counts_as_touch or (i.kind in ('email', 'sms') and i.direction = 'in'))"
@@ -323,6 +336,7 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
     companies = _companies(conn, ids)
     saved = _last_saved(conn, ids)
     tries = _tries(conn, ids, since) if since is not None else {}
+    shown = _shown(conn, ids)
     out = {}
     for cid in ids:
         co = companies.get(cid)
@@ -339,24 +353,32 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
         this_week = own_week or (last is not None and last["week_start"] == week)
         email = None
         if n >= needed:
-            email = _email(after[needed - 1], cid, n, needed, "next_week" if this_week else "due", None, me_id)
+            email = _email(_named(after, needed, cid, shown), cid, n, needed, "next_week" if this_week else "due",
+                           None, me_id)
         elif own_week:
             email = _email(own, cid, n, needed, "saved", OWN_EMAIL, me_id)
         elif this_week:
             email = _email(last, cid, n, needed, "saved", last["kind"], me_id)
         out[cid] = {"tries": {"count": n, "needed": needed}, "email": email, "counted": [t["id"] for t in after]}
-    _fill_in(conn, ids, out)
+    _fill_in(conn, out, shown)
     return out
 
 
-def _fill_in(conn, ids: list, out: dict) -> None:
-    """Each email's `shown`, and each due one's `blocked` (#991), in two reads for every company at once.
+def _named(after: list, needed: int, company_id: int, shown: set) -> dict:
+    """The try that names the round's email: the first counted try whose pop-up was already shown, else the
+    needed-th (the one that reached the count). Only tries of this round are walked, so an earlier round's mark
+    never counts. A recording confirmed after a newer try's pop-up was shown (#993) is older and lands first:
+    without this it would take the email over, with a new id that was never shown."""
+    return next((t for t in after[needed - 1:] if (company_id, t["id"]) in shown), after[needed - 1])
+
+
+def _fill_in(conn, out: dict, shown: set) -> None:
+    """Each email's `shown`, and each due one's `blocked` (#991), in one read for every company at once.
     `blocked` is its owner's alone (for_me): it says why THEIR save would be refused (their Gmail connection
     among it), and nobody else gets a button for it, so everyone else reads null."""
     emails = [v["email"] for v in out.values() if v["email"] is not None]
     if not emails:
         return
-    shown = _shown(conn, ids)
     due = [e for e in emails if e["state"] == "due" and e["for_me"]]
     reach = _reach(conn, sorted({e["contact_id"] for e in due}))
     off = gd.setup_problem() is not None
@@ -539,6 +561,17 @@ def owner_row(conn, owner_id: int, company_id: int) -> dict | None:
     status, g = next((r for r in rows if r[0] == "open"), rows[0])
     return {"task_id": min(t["id"] for t in g), "status": status,
             "company": {"id": company_id, "name": g[0]["company_name"]}}
+
+
+def contact_row(conn, contact_id: Any) -> dict | None:
+    """The row the contact's company holds on the contact OWNER's This Week list this week (owner_row, an open
+    one first), or None when it holds none or the contact has no owner. PATCH /api/bd/interactions/{id} answers it
+    as `task` (#993), for a page to redraw that row's badge after an edit (none reads it yet: the contact page
+    reloads); the edit never moves its status."""
+    c = conn.execute("select owner_id, company_id from contacts where id = %s", (contact_id,)).fetchone()
+    if c is None or c["owner_id"] is None or c["company_id"] is None:
+        return None
+    return owner_row(conn, c["owner_id"], c["company_id"])
 
 
 def save(user: dict, contact_id: int, subject: Any, body: Any) -> dict:

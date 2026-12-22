@@ -54,6 +54,14 @@
  * (any day; the server keeps that week's Monday), Save, Cancel, and "Clear start week" when one is set.
  * PUT /api/bd/contacts/accounts/{id}/start-week; then both tabs again, a toast, focus on the row.
  *
+ * THE RETURN WEEK (#1108, GLOSSARY.md "Return week"). A company row with a return week (Custom cadence, the
+ * Account's return_weeks) says "Back on This Week the week of Jan 11" among its flags, naming the salesperson
+ * when it is not the row's owner ("... (Blair Fenn)"). That salesperson and the BD admins get "Change return
+ * week" and "Clear return week" in the row's "..." menu (with the name too when it is not the row's owner):
+ * Change opens This Week's picker (BD.customCadence), Clear clears it and reopens nothing. PUT
+ * /api/bd/contacts/accounts/{id}/return-week; then both tabs again, a toast, focus on the row. The Done tab's
+ * comes-back line reads the same words when its list has one (the line's return_week).
+ *
  * NO STAR ON A COMPANY (#1010, 2026-12-15). A company row starts with its icon and name; only people
  * carry a star (below).
  *
@@ -406,7 +414,70 @@
     if (ps.some(function (p) { return p.importance === 3; })) out.push(BD.pill("info", "Key account"));
     if (ps.some(function (p) { return p.category === "maintenance" && p.maintenance_due; })) out.push(BD.pill("warn", "Due now"));
     if (startAhead(a)) out.push('<span class="pill pill-neutral ct-start">' + esc(startWords(a.start_week)) + "</span>");
+    (a.return_weeks || []).forEach(function (rw) {
+      out.push('<span class="pill pill-neutral ct-rw">' + BD.icon("clock", 14) + esc(rwWords(a, rw)) + "</span>");
+    });
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
+  }
+
+  // ── the return week (#1108) ────────────────────────────────────────────────────────────────
+  /** Is return week `rw` on someone else's list than the row's owner's? Then the words name them. */
+  function rwOther(a, rw) { return !(a.owner && rw.owner && a.owner.id === rw.owner.id); }
+
+  /** "Back on This Week the week of Jan 11", plus "(Blair Fenn)" when it is not the row owner's list. */
+  function rwWords(a, rw) {
+    return BD.backOnWords(rw.week_start, S.today) + (rwOther(a, rw) ? " (" + BD.nameOf(rw.owner) + ")" : "");
+  }
+
+  /** May the signed-in person change or clear return week `rw`? The route's own rule: a BD admin, or the
+   *  salesperson whose list it is on. */
+  function mayRw(rw) {
+    if (!rw || !rw.owner) return false;
+    if (S.can.admin === true) return true;
+    return !!(S.me && S.me.role === "salesperson" && rw.owner.id === S.me.id);
+  }
+
+  /** The row menu's Change and Clear, one pair per return week the person may change. */
+  function rwItems(a, tab) {
+    if (tab !== "bd" && tab !== "maintenance") return [];
+    var out = [];
+    (a.return_weeks || []).forEach(function (rw) {
+      if (!mayRw(rw)) return;
+      var who = rwOther(a, rw) ? " (" + BD.nameOf(rw.owner) + ")" : "";
+      out.push({ act: "rw-change:" + rw.owner.id, label: "Change return week" + who, icon: "clock" });
+      out.push({ act: "rw-clear:" + rw.owner.id, label: "Clear return week" + who, icon: "x" });
+    });
+    return out;
+  }
+
+  /** Change (the picker) or Clear the return week on list `ownerId` of the row `btn` is on. */
+  function returnWeek(btn, ownerId, clear) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    var rw = a && (a.return_weeks || []).filter(function (x) { return String(x.owner.id) === String(ownerId); })[0];
+    if (!rw) return;
+    var ask = clear ? Promise.resolve({ return_week: null }) : BD.customCadence({
+      company: a.name, rowWeek: BD.bizWeekStart(S.today), today: S.today,
+      text: "When should " + a.name + " come back on This Week? It does not count as done." });
+    ask.then(function (pick) {
+      if (!pick) return;
+      BD.setBusy(btn, true);
+      Api.put(Api.path("contacts", "accounts", a.id, "return-week"), { return_week: pick.return_week, owner: rw.owner.id }).then(function (r) {
+        var words = clear ? a.name + " has no return week now. It comes up on This Week as usual."
+          : BD.returnWeekWords(a.name, r, S.today);
+        var here = "ct-a-" + tab + "-" + a.id;
+        var said = function () {
+          focusId($(here) ? here : "ct-tab-" + S.tab);
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        };
+        return reload().then(said, said);
+      }, function (e) {
+        BD.setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+      });
+    });
   }
 
   // ── the start week (#866) ──────────────────────────────────────────────────────────────────
@@ -687,7 +758,7 @@
       '<span class="ct-c-owner">' + owner + "</span>" +
       '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
-      (tab === "done" ? doneUndoHtml(a) : tab !== "archived" && (S.can.move_company === true || mayStartWeek(a))
+      (tab === "done" ? doneUndoHtml(a) : tab !== "archived" && (S.can.move_company === true || mayStartWeek(a) || rwItems(a, tab).length)
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
         : '<span class="ct-more-gap" aria-hidden="true"></span>') +
@@ -901,6 +972,7 @@
       items.push({ act: "start-week", label: a.start_week ? "Change first follow-up week" : "Set first follow-up week",
         icon: "calendar" });
     }
+    items = items.concat(rwItems(a, tab));
     if (S.can.move_company === true) {
       items.push(tab === "bd"
         ? { act: "to-maintenance", label: "Make maintenance account", icon: "arrow-right" }
@@ -1089,9 +1161,11 @@
     return "Done" + (a.done_at ? " " + BD.fmtBizDate(a.done_at) : "") + (a.done_by_name ? " by " + a.done_by_name : "");
   }
 
-  /** When it comes back: "Back the week of Nov 9" (maintenance), "Due again from Jan 19, 2027" (BD), or
-   *  "Due, waiting for a spot on the 10" once that week has come or that date has passed. */
+  /** When it comes back: "Back on This Week the week of Jan 11" when its list has a return week (#1108),
+   *  else "Back the week of Nov 9" (maintenance), "Due again from Jan 19, 2027" (BD), or "Due, waiting for
+   *  a spot on the 10" once that week has come or that date has passed. */
   function backWords(a) {
+    if (a.return_week) return BD.backOnWords(a.return_week, S.today);
     if (a.waiting) return "Due, waiting for a spot on the 10";
     if (a.tab === "maintenance" && a.back_week) return "Back the week of " + BD.fmtMonthDay(a.back_week, S.today);
     if (a.due_again_from) return "Due again from " + BD.fmtMonthDay(a.due_again_from, S.today);
@@ -1316,6 +1390,8 @@
         var d = e.detail || {};
         if (d.act === "to-maintenance" || d.act === "to-bd") move(d.anchor);
         if (d.act === "start-week") startWeek(d.anchor);
+        var rw = /^rw-(change|clear):(\d+)$/.exec(d.act || "");
+        if (rw) returnWeek(d.anchor, rw[2], rw[1] === "clear");
       });
     }
 

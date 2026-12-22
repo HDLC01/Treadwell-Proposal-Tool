@@ -187,8 +187,8 @@ def request_for(bd_db, method, template, role):
         url = template.replace("{id}", str(THROWAWAY_CONTACT))
     elif template.startswith("/api/bd/contacts/{id}"):
         url = template.replace("{id}", str(SHARED_CONTACT))
-    elif template == "/api/bd/interactions/{id}/accept":
-        # Whoever logged it (#1096): the caller's own entry, which has nothing to check (409 past the door).
+    elif template in ("/api/bd/interactions/{id}/accept", "/api/bd/interactions/{id}/redo-summary"):
+        # Whoever logged it (#1096, #1098): the caller's own entry, which has nothing to check (409 past the door).
         own = bd_db.execute(
             "insert into bd.interactions (contact_id, user_id, kind, occurred_at, summary)"
             " values (%s, %s, 'note', bd_now(), 'a note of its own') returning id",
@@ -338,7 +338,7 @@ def test_a_role_gets_through_exactly_the_doors_the_table_lists(bd_seeded, bd_db,
 
 
 def test_an_entry_is_changed_only_by_whoever_logged_it_or_an_admin(bd_seeded, bd_db, bd_as_user):
-    """The ownership door (OWNERSHIP_GATED: PATCH, and Accept since #1096): Avery's entry 101."""
+    """The ownership door (OWNERSHIP_GATED: PATCH, Accept since #1096, Redo summary since #1098): Avery's entry 101."""
     url = "/api/bd/interactions/%d" % AVERYS_ENTRY
     before = bd_db.execute("select * from bd.interactions where id = %s", (AVERYS_ENTRY,)).fetchone()
     for uid in (BLAIR, UID["assistant"], UID["manager"]):
@@ -352,6 +352,9 @@ def test_an_entry_is_changed_only_by_whoever_logged_it_or_an_admin(bd_seeded, bd
     # Accept (#1096) keeps the same door: someone else's call is refused in the same words.
     for uid in (BLAIR, UID["assistant"], UID["manager"]):
         r = bd_as_user(uid).post(url + "/accept", json={})
+        assert (r.status_code, r.json()) == (403, forbidden("Only the person who logged this can change it."))
+        # Redo summary (#1098) too.
+        r = bd_as_user(uid).post(url + "/redo-summary")
         assert (r.status_code, r.json()) == (403, forbidden("Only the person who logged this can change it."))
 
 

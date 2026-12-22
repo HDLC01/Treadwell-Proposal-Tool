@@ -22,7 +22,7 @@ Conventions every router follows (see bd/auth.py, bd/errors.py, bd/serialize.py,
 # accounts comes before contacts: its paths (/api/bd/contacts/accounts, /api/bd/contacts/search) must win
 # over GET /api/bd/contacts/{id}, which would read "accounts" as a contact id. account_merge (#811, the
 # likely duplicate accounts under /api/bd/contacts/accounts/) and account_archive (#1017) sit beside it, before
-# contacts too.
-ROUTER_MODULES = ("meta", "week", "interactions", "accounts", "account_merge", "account_archive", "contacts",
-                  "companies", "admin", "imports", "recorder", "recordings", "recommendations", "gmail", "find_email",
-                  "potential_contacts", "no_answer")
+# contacts too, as does account_return_week (#1108).
+ROUTER_MODULES = ("meta", "week", "interactions", "accounts", "account_merge", "account_archive",
+                  "account_return_week", "contacts", "companies", "admin", "imports", "recorder", "recordings",
+                  "recommendations", "gmail", "find_email", "potential_contacts", "no_answer")

@@ -1521,9 +1521,10 @@
 /* A Done tab line (#1020): its words ("Done <date> by <name>", when it comes back) under the name, and Undo
    at its end where the line has one, else a gap as wide, so the columns line up. The headings make room for
    it: 1px border + 8px padding + the 64px Undo + its 4px gap. */
-.bd-app .ct-done-pill .tw-ico, .bd-app .ct-na .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
-/* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it */
-.bd-app .ct-done-pill, .bd-app .ct-back, .bd-app .ct-na { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
+.bd-app .ct-done-pill .tw-ico, .bd-app .ct-na .tw-ico, .bd-app .ct-rw .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
+/* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it; so may
+   a return week's "Back on This Week the week of ..." among a row's flags (#1108) */
+.bd-app .ct-done-pill, .bd-app .ct-back, .bd-app .ct-na, .bd-app .ct-rw { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
   line-height: 1.25; white-space: normal; text-wrap: balance; text-align: left; }
 .bd-app .ct-done-undo, .bd-app .ct-done-gap { flex: none; width: 64px; }
 .bd-app .ct-done-undo { padding: 0 8px; }
@@ -1897,8 +1898,9 @@
 /* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
    and its player. */
 .bd-app .cd-record { padding: 0 14px; }
-/* The header's one-click Done (2026-12-14), while the company's row is open on this week's list. */
-.bd-app .cd-done-btn { padding: 0 14px; }
+/* The header's one-click Done (2026-12-14), while the company's row is open on this week's list, and its
+   Custom cadence (#1108: on that row, or with no row while no return week is set). */
+.bd-app .cd-done-btn, .bd-app .cd-cadence-btn { padding: 0 14px; }
 .bd-app .cd-record .tw-ico { color: var(--bd-red); }
 .bd-app .cd-record:disabled .tw-ico { color: inherit; }
 .bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }
@@ -1945,6 +1947,14 @@
   text-transform: uppercase; white-space: normal; }
 @media (max-width: 767px) {
   .bd-app .cd-tl-txstate .btn-link { min-height: var(--bd-hit); }
+}
+/* A recorded call nobody confirmed yet (#993): "Not confirmed yet. How did it go?" and the three outcomes */
+.bd-app .cd-tl-pick { margin-top: 8px; }
+.bd-app .cd-tl-pick-q { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--bd-ink-2); }
+.bd-app .cd-pick-seg > button { min-height: 36px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 767px) {
+  .bd-app .cd-pick-seg { display: flex; flex-wrap: nowrap; }
+  .bd-app .cd-pick-seg > button { flex: 1 1 auto; min-height: var(--bd-hit); padding: 0 6px; }
 }
 /* A Recorded call waiting for its salesperson's check (#1096): Claude's summary, the held step, and Accept */
 .bd-app .cd-check { margin-top: 6px; padding: 10px 14px 12px; border: 1px solid var(--bd-line); border-radius: var(--bd-r);

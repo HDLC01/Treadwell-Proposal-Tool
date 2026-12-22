@@ -56,6 +56,10 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
                    maintenance people (the contacts_summary view, migration 011, holds the rule).
   * account_owner  the account's owner (UserRef or null, below): on the BD tab the row's `owner`; on the
                    Maintenance tab the BD tab's owner when the account has BD people too.
+  * return_weeks   every salesperson's return week at the company (#1108, bd/return_weeks.py: Custom
+                   cadence's "Back on This Week the week of <date>"), soonest first, each naming whose list
+                   it is on; [] when there is none. Change and Clear: PUT .../accounts/{id}/return-week
+                   (bd/routers/account_return_week.py).
 
 NO STARS (#1010, 2026-12-15). Accounts have no star: the old star routes are gone, and the
 companies.starred_by / starred_at columns (migration 012) stay in the table, read by nothing, until a
@@ -144,7 +148,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, done_tab, errors, paging, recordings, serialize, web, weekly
+from .. import (appsettings, auth, bizdate, company_facts, db, done_tab, errors, paging, recordings, return_weeks,
+               serialize, web, weekly)
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
                                 account_owner_refs, account_owners, default_frequency, delete_check,
@@ -214,10 +219,11 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int, me: dict 
     ids = [r["id"] for r in rows]
     owners = account_owners(conn, ids, category)
     owner_of = account_owner_refs(conn, ids)
+    back = return_weeks.for_companies(conn, ids)
     items = []
     for r in rows:
         owner, others, people = owners[r["id"]]
-        items.append(serialize.account(r, category, owner, others, people, owner_of[r["id"]]))
+        items.append(serialize.account(r, category, owner, others, people, owner_of[r["id"]], back.get(r["id"])))
     return int(total), items
 
 
