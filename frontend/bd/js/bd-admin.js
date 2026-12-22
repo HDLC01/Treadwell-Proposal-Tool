@@ -135,12 +135,16 @@
       "maintenance keep their own number.",
     "meet-goal": "Shown on This Week as 'Meetings this week: 2 of 5' when the goal is 5. Meetings, hosted events " +
       "and calls that set a meeting count. Set 0 to hide it.",
+    "tries-bd": "How many calls, voicemails, emails or texts with no answer before the CRM writes an email for you to " +
+      "check and save. The count starts again when they answer or when you save the email. 1 to 5.",
+    "tries-maint": "The same, for maintenance accounts. The tries can be in different weeks, and only tries made " +
+      "while the person is due count. The email stays due until you save it or they answer. 1 to 5.",
     "goals-save": "Saves the goals above. A new BD cadence applies to every BD contact without its own schedule right away.",
     "live-talk": "Only live talks count toward follow-up goals.",
     "fixed": "This rule is built in and is the same for everyone.",
     "counts": "A phone call where you talked or set a meeting, a meeting, or a hosted event.",
     "not-counts": "These are still logged on the contact, but they do not count toward goals.",
-    "maint-due": "120 days after the last logged contact of any kind except a note.",
+    "maint-due": "120 days after their last real conversation with us, or after the no-answer email to them was saved.",
     // Dropdown choices
     "lists": "The choices people pick from on a contact. Removing one does not change contacts that already use it.",
     "list-lead_sources": "Where a contact came from.",
@@ -725,7 +729,7 @@
   }
 
   function renderRules() {
-    var s = S.settings, f = s.default_frequency || {};
+    var s = S.settings, f = s.default_frequency || {}, tr = s.tries_before_email || {};
     var num = function (id, name, label, val, lo, hi, key, hint) {
       return '<div class="field"><label for="' + id + '"' + help(key) + ">" + label + '</label><input class="input" id="' + id + '" name="' + name +
         '" type="number" min="' + lo + '" max="' + hi + '" step="1" inputmode="numeric" value="' + esc(val) + '"' +
@@ -746,8 +750,12 @@
       '<p class="field-hint" id="ad-freq-bd-hint">Every BD contact follows this unless their contact page sets a different one.</p></div>' +
       num("ad-freq-mt", "maintenance", "Maintenance follow-up cadence", f.maintenance, 1, 52, "maint-cadence",
         "Live talks a year a new maintenance contact starts with. Separately, a maintenance contact comes due " +
-        esc(s.maintenance_touch_days || 120) + " days after its last call, voicemail, meeting, event, email or text.") +
+        esc(s.maintenance_touch_days || 120) + " days after its last real conversation with us, or after the no-answer email to them was saved.") +
       num("ad-meet-goal", "weekly_meeting_goal", "Meetings goal each week", s.weekly_meeting_goal, 0, 50, "meet-goal") +
+      num("ad-tries-bd", "tries_bd", "Unanswered tries before the email (BD accounts)", tr.bd, 1, 5, "tries-bd",
+        "1 to 5. The CRM writes the email for you to check and save. It never sends it.") +
+      num("ad-tries-mt", "tries_maintenance", "Unanswered tries before the email (maintenance accounts)", tr.maintenance, 1, 5,
+        "tries-maint", "1 to 5. Only tries made while the person is due count.") +
       "</div>" +
       '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("goals-save") + ">Save goals</button></div></form>" +
       '<hr class="divider ad-divider" />' +
@@ -759,8 +767,11 @@
       "<div><dt>" + tip("not-counts", "Does not count") + "</dt><dd>" +
       chips(["Emails", "Texts", "Notes", "Voicemails", "Calls nobody answered"], "neutral") + "</dd></div>" +
       "<div><dt>" + tip("maint-due", "When maintenance contacts come due") + "</dt><dd>Come due " + esc(s.maintenance_touch_days) +
-      " days after the last logged follow-up: a call, voicemail, meeting, event, email or text. A note does not count.</dd></div></dl></div>";
+      " days after their last real conversation with us (a live talk, or an email or text they sent), or after the no-answer " +
+      "email to them was saved. Our own calls, voicemails, emails and texts with no answer do not restart it.</dd></div></dl></div>";
   }
+
+  var TRIES_WORDS = "Use a whole number from 1 to 5.";      // PUT /api/bd/admin/settings's own words (#994)
 
   function wireRules() {
     $("ad-rules").addEventListener("submit", function (e) {
@@ -770,10 +781,13 @@
       var v = function (k) { var x = form.elements[k].value; return x === "" ? NaN : Number(x); };
       var ok = function (n, lo, hi) { return Number.isInteger(n) && n >= lo && n <= hi; };
       var body = { bd_cadence: form.elements.bd_cadence.value, default_frequency: { maintenance: v("maintenance") },
-        weekly_meeting_goal: v("weekly_meeting_goal") };
+        weekly_meeting_goal: v("weekly_meeting_goal"),
+        tries_before_email: { bd: v("tries_bd"), maintenance: v("tries_maintenance") } };
       var fields = {};
       if (!ok(body.default_frequency.maintenance, 1, 52)) fields.maintenance = "Use a whole number from 1 to 52.";
       if (!ok(body.weekly_meeting_goal, 0, 50)) fields.weekly_meeting_goal = "Use a whole number from 0 to 50.";
+      if (!ok(body.tries_before_email.bd, 1, 5)) fields.tries_bd = TRIES_WORDS;
+      if (!ok(body.tries_before_email.maintenance, 1, 5)) fields.tries_maintenance = TRIES_WORDS;
       showFieldErrors(form, fields);
       var bad = form.querySelector(".has-error input");
       if (bad) { bad.focus(); return; }
@@ -789,6 +803,7 @@
         setBusy(btn, false);
         var f = (err && err.fields) || {};
         if (f.default_frequency) f.maintenance = f.default_frequency;
+        if (f.tries_before_email) f.tries_bd = f.tries_maintenance = f.tries_before_email;
         showFieldErrors(form, f);
         BD.toast(err && err.message ? err.message : "That did not save.", { kind: "error" });
       });

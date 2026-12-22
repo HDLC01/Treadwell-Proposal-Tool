@@ -25,10 +25,18 @@
  *              date on or after today) else the global bd_cadence setting, as weekly 52 / monthly 12 /
  *              quarterly 4 (CADENCE_FREQ). A maintenance contact's stays its stored number.
  *   follow-up  last_followup_at = the latest call, voicemail, meeting, hosted event, email or text
- *              (any outcome, never a note) dated on or before today. A maintenance contact is
- *              due once that + 120 days has come, or when it was never followed up; never before
- *              its account's Start week (start_week, #866), from which week the same rule holds; and
- *              for a restored account (cadence_from, #1018) never before the restore day + 120 days.
+ *              (any outcome, never a note) dated on or before today. It still says whether someone was
+ *              ever followed up ("No follow-up logged yet", the never-followed-up-first order).
+ *   clock      a maintenance contact's 120 days run from maintenance_clock_at (#994): the latest of their
+ *              last Real conversation (a live talk, or an email or text they sent us), the last round's
+ *              email To them (a saved No-answer email or header Draft email, or our own "I sent it" email
+ *              that reached the count) and, dated before release day only, their last follow-up of any
+ *              kind (the old rule; with no release day every follow-up counts). They are due once that
+ *              + 120 days has come, or when they have no clock; never before their account's Start week
+ *              (start_week, #866), from which week the same rule holds; and for a restored account
+ *              (cadence_from, #1018) never before the restore day + 120 days. At a Maintenance account
+ *              a try counts toward the No-answer email only on or after that due date
+ *              (maintenanceTryCounts).
  *   cadence    never -> complete (touches this year >= frequency; maintenance: >= 3) -> behind
  *              (due before today) -> on_track; due = cadenceStart + 365/frequency days
  *              (maintenance: + 120 days). cadenceStart is the last live talk's day, or the account's
@@ -216,7 +224,7 @@
     return CADENCE_FREQ[cadenceOf(c, bdCadence, todayISO).cadence];
   }
 
-  // ── follow-ups and the maintenance due date ──────────────────────────────────────────────────
+  // ── follow-ups, the maintenance clock and the maintenance due date ────────────────────────────
 
   /** The timestamp of the latest follow-up action (call, voicemail, meeting, hosted event, email
    *  or text, any outcome; never a note) dated on or before today, or null. `interactions` are
@@ -231,31 +239,67 @@
     return best;
   }
 
+  /** A Real conversation (spec #988): a live talk, or an email or text they sent us. What moves the Last
+   *  connection; it restarts a maintenance person's 120 days. */
+  function isRealConversation(i) {
+    return isTouch(i) || (!!i && (i.kind === "email" || i.kind === "sms") && i.direction === "in");
+  }
+
+  /** A maintenance contact's clock (#994): the latest of their last Real conversation, the round's emails
+   *  To them (`roundEmails`, timestamps: the saved No-answer emails and header Draft emails To them, and our
+   *  own "I sent it" emails that reached the count) and, dated before release day (`releaseISO`, the
+   *  settings' no_answer_tries_from) only, their last follow-up of any kind but a note. With no release day
+   *  every follow-up counts, as before. Everything dated after today is left out. `interactions` are this
+   *  contact's. Null when there is none. The server's copy is contacts_summary.maintenance_clock_at
+   *  (migration 036). */
+  function maintenanceClockAt(interactions, roundEmails, releaseISO, todayISO) {
+    var best = null, bestMs = -Infinity;
+    var take = function (at) {
+      var t = new Date(at).getTime();
+      if (t > bestMs) { bestMs = t; best = at; }
+    };
+    (interactions || []).forEach(function (i) {
+      if (!i || bizDateOf(i.occurred_at) > todayISO) return;
+      var old = FOLLOWUP_KINDS.indexOf(i.kind) !== -1 && (!releaseISO || bizDateOf(i.occurred_at) < releaseISO);
+      if (old || isRealConversation(i)) take(i.occurred_at);
+    });
+    (roundEmails || []).forEach(function (at) { if (at) take(at); });
+    return best;
+  }
+
+  /** Whether a try made at `tryAt` counts toward a maintenance person's No-answer email (#994): only tries
+   *  made while they are due, on or after their follow-up date `dueISO` (maintenanceDueDate). No date
+   *  (never followed up, or a BD person) counts. bd_no_answer_walk is the server's copy. */
+  function maintenanceTryCounts(dueISO, tryAt) {
+    return !dueISO || bizDateOf(tryAt) >= dueISO;
+  }
+
   /** A maintenance contact's follow-up date, the day it is (or was) due: the latest of its account's
-   *  Start week (c.start_week, a Monday, #866), the day of the last follow-up + 120 days and its
-   *  account's restore day (c.cadence_from, #1018) + 120 days. Null for BD, and for a maintenance
-   *  contact never followed up whose account has no start week and was never restored. The server's
-   *  copy is contacts_summary.maintenance_due_date (migrations 011, 029). */
-  function maintenanceDueDate(c, lastFollowup) {
+   *  Start week (c.start_week, a Monday, #866), the day of its clock (maintenanceClockAt; before #994
+   *  the last follow-up) + 120 days and its account's restore day (c.cadence_from, #1018) + 120 days.
+   *  Null for BD, and for a maintenance contact with no clock whose account has no start week and was
+   *  never restored. The server's copy is contacts_summary.maintenance_due_date (migrations 011, 029,
+   *  035). */
+  function maintenanceDueDate(c, clock) {
     if (!c || c.category !== "maintenance") return null;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
-    var after = lastFollowup ? addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) : null;
+    var after = clock ? addDays(bizDateOf(clock), MAINTENANCE_TOUCH_DAYS) : null;
     var fresh = c.cadence_from ? addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) : null;
     return [start, after, fresh].reduce(function (best, d) { return d && (!best || d > best) ? d : best; }, null);
   }
 
-  /** Maintenance, its account's start week has come, and never followed up or the last follow-up
+  /** Maintenance, its account's start week has come, and no clock or the clock (maintenanceClockAt)
    *  + 120 days has come (today counts). Before its start week a contact is never due, whatever its
    *  history. "Come" is for the week whose list is looked at or built: `listWeek` (a Monday; default
    *  todayISO's), so the Friday build of next week's list takes an account starting that week, as
    *  the server's bd_list_week() does (migration 011). */
-  function isMaintenanceDue(c, lastFollowup, todayISO, listWeek) {
+  function isMaintenanceDue(c, clock, todayISO, listWeek) {
     if (!c || c.category !== "maintenance") return false;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
     if (start && start > (listWeek || mondayOf(todayISO))) return false;
     // A restored account (#1018) is due 120 days after the restore day at the earliest.
     if (c.cadence_from && addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) > todayISO) return false;
-    return !lastFollowup || addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) <= todayISO;
+    return !clock || addDays(bizDateOf(clock), MAINTENANCE_TOUCH_DAYS) <= todayISO;
   }
 
   // ── pace and weekly progress ────────────────────────────────────────────────────────────────
@@ -420,11 +464,14 @@
    *  contacts_summary view does the same). `bdCadence` is the global setting (weekly | monthly |
    *  quarterly; anything else is quarterly). Besides the touch fields it sets the cadence fields
    *  (cadence, cadence_source), the DERIVED frequency_per_year of a BD contact, and the follow-up
-   *  clock (start_week, last_followup_at, maintenance_due_date, maintenance_due). `listWeek` is the
-   *  Monday of the week whose list is being built (default todayISO's; see isMaintenanceDue).
-   *  A restored account's restore day (contact.cadence_from, #1018) is passed through; tries count
-   *  only from it on. Returns a NEW object; the input is not touched. */
-  function deriveContact(contact, interactions, todayISO, bdCadence, listWeek) {
+   *  clock (start_week, last_followup_at, maintenance_clock_at, maintenance_due_date, maintenance_due).
+   *  `listWeek` is the Monday of the week whose list is being built (default todayISO's; see
+   *  isMaintenanceDue). `clockInputs` (#994) is what the maintenance clock reads besides the
+   *  interactions: { release_day: the settings' no_answer_tries_from or null, round_emails: timestamps
+   *  of the round's emails To this contact }; without it there is no release day, so every follow-up
+   *  restarts the clock as before. A restored account's restore day (contact.cadence_from, #1018) is
+   *  passed through; tries count only from it on. Returns a NEW object; the input is not touched. */
+  function deriveContact(contact, interactions, todayISO, bdCadence, listWeek, clockInputs) {
     var year = String(todayISO).slice(0, 4);
     var fresh = bizDateOf(contact.cadence_from);
     var mine = (interactions || []).filter(function (i) {
@@ -451,9 +498,13 @@
     out.frequency_per_year = effectiveFrequency(contact, bdCadence, todayISO);
     out.start_week = contact.start_week || null;
     out.cadence_from = contact.cadence_from || null;
+    var ci = clockInputs || {};
+    var clock = contact.category === "maintenance"
+      ? maintenanceClockAt(mine, ci.round_emails, ci.release_day || null, todayISO) : null;
     out.last_followup_at = followup;
-    out.maintenance_due_date = maintenanceDueDate(contact, followup);
-    out.maintenance_due = isMaintenanceDue(contact, followup, todayISO, listWeek);
+    out.maintenance_clock_at = clock;
+    out.maintenance_due_date = maintenanceDueDate(contact, clock);
+    out.maintenance_due = isMaintenanceDue(contact, clock, todayISO, listWeek);
     out.last_live_at = lastLive;
     out.last_attempt_at = lastAttempt;
     out.attempts_since_live = since;
@@ -853,6 +904,9 @@
     cadenceOf: cadenceOf,
     effectiveFrequency: effectiveFrequency,
     lastFollowupAt: lastFollowupAt,
+    isRealConversation: isRealConversation,
+    maintenanceClockAt: maintenanceClockAt,
+    maintenanceTryCounts: maintenanceTryCounts,
     maintenanceDueDate: maintenanceDueDate,
     isMaintenanceDue: isMaintenanceDue,
     touchesNeeded: touchesNeeded,

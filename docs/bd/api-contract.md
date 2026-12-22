@@ -191,8 +191,9 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `touches_this_year` | int | *derived* touches in the current Central calendar year. |
 | `next_due_date` | date\|null | *derived* the clock start + `floor(365 / frequency)` days (4 a year: + 91, 12: + 30, 52: + 7), where `frequency` is the derived `frequency_per_year`; maintenance: + 120 days. The clock start is the Central date of `last_live_at`, or `cadence_from` when that is later (#1018: a restored account starts fresh). Null if never reached. |
 | `cadence_status` | string | *derived* `never` (no touch ever) → `complete` (touches this year ≥ frequency; **maintenance: ≥ 3, whatever its frequency**) → `behind` (`next_due_date` is before today) → else `on_track`. Checked in that order. |
-| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **latest** of the account's `start_week`, the Central date of `last_followup_at` + 120 days and `cadence_from` + 120 days (#1018). `null` for BD and for a maintenance contact never followed up whose account has no start week and was never restored. |
-| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier, and, for a restored account, whose `cadence_from` + 120 days is today or earlier (#1018); always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
+| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **latest** of the account's `start_week`, the Central date of `maintenance_clock_at` + 120 days and `cadence_from` + 120 days (#1018). `null` for BD and for a maintenance contact with no clock whose account has no start week and was never restored. |
+| `maintenance_clock_at` | timestamp\|null | *derived* maintenance only (#994, migration 036, the last column of `contacts_summary`): what the person's 120 days run from, the latest of their `last_connection_at` (a Real conversation), the last saved round's email To them at their company (`no_answer_emails.saved_at`), their last own "I sent it" email that was itself the try reaching the count (`own_email`), and any follow-up (`last_followup_at`'s kinds) dated **before release day** (settings `no_answer_tries_from`; with no release day every follow-up counts, the old rule). From release day our own voicemails, calls nobody answered, emails and texts no longer move it. Nothing dated after today counts. `null` for BD. |
+| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who has no `maintenance_clock_at` or whose `maintenance_clock_at` + 120 days is today or earlier (#994; before it, `last_followup_at`), and, for a restored account, whose `cadence_from` + 120 days is today or earlier (#1018); always `false` for BD. So before its start week a contact is never due, whatever its history, and once they have a Real conversation, or the round's email goes To them, the next is due 120 days after it. From release day our own voicemails, calls nobody answered, emails and texts do not clear it; saving the email To one person clears only them. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
 | `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
 | `cadence_from` | date\|null | *derived* the Central day the contact's account was last restored from archive (#1017, `companies.cadence_from`), or `null` when it never was. The cadence starts fresh from it (#1018): `next_due_date`, `cadence_status`, `attempts_since_live`, the maintenance due date and the score's cadence part ("Restored 3 weeks ago; needs 4 a year") count from it when it is later than the last live talk. "Never contacted" still applies to anyone never reached. Full Contact only. |
 | `primary` | bool | *derived* the contact is a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first there; an account may have several. Stored on the person (`contacts.primary_at` / `primary_by`, migration 026; the view's `is_primary`). A company change clears it; a merge keeps it. Set with `PUT /api/bd/contacts/{id}/primary`. |
@@ -697,9 +698,11 @@ week built before it can hold two people at one company, and they are one row al
   green by its category, never by its reason).
 - `tries` and `no_answer_email` (#990, spec #988): the company's Unanswered tries counted toward the
   No-answer email, `{ "count", "needed" }`, and its NoAnswer (below) or `null`. Both are worked out when
-  the week is read, for the person reading it (`for_me`). Both are `null` on a Maintenance account (until
-  #994) and on an Archived one; `no_answer_email` is `null` while nothing is due and nothing was saved this
-  week. The page opens the email by itself after a call box closes (below).
+  the week is read, for the person reading it (`for_me`). Both are `null` on an Archived account;
+  `no_answer_email` is `null` while nothing is due and nothing was saved this week. A Maintenance account
+  counts too since #994 (`needed` 2 by default): while `count` is 1 or more, short of `needed`, and no email
+  is due, the open row and Next up show "1 of 2 tries" and "No email until 2 tries with no answer." The page
+  opens the email by itself after a call box closes (below).
 - `people`: the people the row's tasks are for, and the other people **the week's owner** owns at the
   company on the row's tab (`category`) who are not archived, in the order the row leads with them,
   read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary contacts** by `score`,
@@ -740,7 +743,13 @@ out on every read from the logged entries. Only the shown mark and the save are 
   `no_answer_tries_from`, set to the day migration 031 runs, so the entries before the feature never
   count; with no such row nothing counts). After a saved email, a try counts only when it was logged
   after the save and is dated from the save on: a try logged before it, whatever time it carries, was
-  answered by it. A BD account needs 1 try (`needed`).
+  answered by it. `needed` is settings `tries_before_email`: a BD account 1, a Maintenance account 2 (#994),
+  each 1 to 5, read on every count, so a change applies at once. At a Maintenance account the tries can fall
+  in different weeks, and a try counts only when the person tried is due at that moment: dated on or after
+  the latest of their clock (`maintenance_clock_at` as it stood then) + 120 days, `cadence_from` + 120 days
+  and the Start week. A BD-category person at a Maintenance account has no due date, so their tries count.
+  The whole count is one walk in SQL (`bd_no_answer_walk`, migration 036) that both this count and the
+  view's clock read.
 - **The round's email** (#992) ends a round of tries, in three kinds (`kind`): a saved No-answer email
   (`no_answer`); a header Draft email (`POST /api/bd/contacts/{id}/gmail-draft`) saved by the email's owner
   while it is `due`, To anyone at the company (`header_draft`, kept in `no_answer_emails` like the save and
@@ -1022,6 +1031,7 @@ Will's metric list, for a date range and optionally one owner.
   "maintenance_touch_days": 120,
   "weekly": { "new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": true },
   "weekly_meeting_goal": 5,
+  "tries_before_email": { "bd": 1, "maintenance": 2 },
   "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
   "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
   "stages": ["Meeting Set", "Met", "Proposal", "Won"],
@@ -2377,7 +2387,7 @@ change is not logged.
 
 #### `PUT /api/bd/admin/settings` (admin)
 
-Send only the keys to change. `weekly` and `default_frequency` are **merged** into what is there (send
+Send only the keys to change. `weekly`, `default_frequency` and `tries_before_email` are **merged** into what is there (send
 `{"weekly": {"new_count": 6, "followup_count": 4}}` and the run day, hour and on/off stay). The result
 is checked as a whole before anything is kept; a bad PUT changes nothing and is 400 with `fields`
 (one field: its own sentence as the message; several: `"Some settings need fixing."`):
@@ -2388,6 +2398,10 @@ is checked as a whole before anything is kept; a bad PUT changes nothing and is 
 - `bd_cadence` `weekly`, `monthly` or `quarterly`, else "Pick weekly, monthly or quarterly.";
   `default_frequency.maintenance` 1 to 52 (a sent `default_frequency.bd` is ignored);
   `weekly_meeting_goal` 0 to 50; `ai_enabled` true or false.
+- `tries_before_email.bd` and `tries_before_email.maintenance` (#994): the Unanswered tries before the
+  No-answer email, each a whole number from 1 to 5, else "Use a whole number from 1 to 5." (in `fields` as
+  `tries_before_email`). Other keys inside it are ignored. A stored value that is not a whole number 1 to 5
+  is read as the default.
 - `lead_sources`, `industries`, `stages`, `account_types`: at least one value, no blanks, no repeats
   (any case) ("Keep at least one value, each one different."). Each list holds **at most 100 values of
   120 characters or fewer**, else "Keep at most 100 values of 120 characters or fewer." (every role

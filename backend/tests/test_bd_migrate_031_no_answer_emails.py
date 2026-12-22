@@ -18,6 +18,9 @@ import _bd_db
 from bd.ops import cutover, fixture_seed
 
 FILE = "031_no_answer_emails.sql"
+# Later files that build on 031 (#994's 036 re-creates contacts_summary reading no_answer_emails): held back with
+# it, and applied after it.
+BUILDS_ON = ("036_",)
 
 
 @pytest.fixture
@@ -31,7 +34,7 @@ def _before_031(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("031_"):
+        if not path.name.startswith(("031_",) + BUILDS_ON):
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 
@@ -66,7 +69,7 @@ def test_031_adds_the_table_and_release_day_and_keeps_every_row(fresh_db, tmp_pa
         conn.execute("insert into bd.settings (key, value) values ('bd_cadence', '\"monthly\"')")
         before = {t: conn.execute("select * from bd.%s order by 1" % t).fetchall()
                   for t in ("users", "companies", "contacts", "interactions", "settings")}
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db)[0] == FILE
     with _bd_db.connect(fresh_db) as conn:
         for t in ("users", "companies", "contacts", "interactions"):
             assert conn.execute("select * from bd.%s order by 1" % t).fetchall() == before[t], t

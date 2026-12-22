@@ -136,6 +136,11 @@
  * (no address, an Unconfirmed one, Gmail off) never opens by itself, after a call box either. Done and Not
  * this week ask nothing first.
  *
+ * BETWEEN TRIES (#994, spec #988). While a company's Unanswered tries are short of its number and no email is
+ * due (WeekRow.tries {count, needed}), an open row and Next up read "1 of 2 tries": a Maintenance account after
+ * its first try (it needs 2 by default), or a BD account when a BD admin set its number above 1. Nothing else
+ * changes on the row: Done and Custom cadence work as on any row, and a row left open carries over.
+ *
  * READING THE WEEK AGAIN (#993, spec #988). The Call recorder files a call with nobody at this page, so the page
  * reads the week again each time the tab is shown again (back from the phone app) and, while a call it started
  * with the recorder on waits to be filed, every 15 seconds, then once a minute after 5 minutes, for up to 30 minutes
@@ -1028,6 +1033,19 @@
       (mine && S.canAct ? naActHTML(r, na) : "") + "</div>";
   }
 
+  /** "1 of 2 tries" (#994) on an open row while the company's Unanswered tries are short of its number and
+   *  no email is due (WeekRow.tries); "" otherwise. */
+  function triesHTML(r) {
+    var t = r && r.tries;
+    if (!t || naDue(r)) return "";
+    var n = Number(t.count) || 0, need = Number(t.needed) || 0;
+    if (n < 1 || n >= need) return "";
+    var words = n + " of " + plural(need, "try", "tries");
+    return '<div class="wk-na wk-tries" data-tries="' + esc(n) + '">' +
+      BD.pill("neutral", words, "phone") + '<span class="wk-na-why">' + esc("No email until " + plural(need, "try", "tries") +
+      " with no answer.") + "</span></div>";
+  }
+
   /** One company row (Due now, Rest of the 10, an extra 10, next week's preview). Closed: the
    *  company, the person to call first, the reason chip and the company's misses, with Custom cadence,
    *  Done and More for the whole row (no Call: each person inside has their own); its toggle opens
@@ -1084,7 +1102,7 @@
       '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
-      (o.preview ? "" : naHTML(r) + bodyHTML(r)) + "</li>";
+      (o.preview ? "" : (naHTML(r) || triesHTML(r)) + bodyHTML(r)) + "</li>";
   }
 
   function nextHTML(r) {
@@ -1157,7 +1175,7 @@
       '<p class="wk-next-line">' + line + "</p>" +
       '<p class="wk-next-conn">' + esc(BD.connWords(r.last_connection_at)) + "</p>" +
       more.map(function (l) { return '<p class="wk-next-fact">' + esc(l) + "</p>"; }).join("") +
-      naHTML(r) + acts + "</div>" +
+      (naHTML(r) || triesHTML(r)) + acts + "</div>" +
       '<div class="wk-next-side"><p class="wk-next-label2">Last live talk</p>' + side +
       (contactHref(c) ? '<a class="btn-link wk-next-open" href="' + esc(contactHref(c)) + '">' + esc("Open " + c.name) + icon("arrow-right", 16) + "</a>" : "") +
       "</div>" + also +
