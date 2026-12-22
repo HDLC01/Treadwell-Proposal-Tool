@@ -104,6 +104,7 @@ import pva_budget
 import pva_claude
 import pva_settings
 import pva_refresh_worker
+import pva_alerts
 import proposal_fonts
 import raken
 import raken_actuals
@@ -10774,6 +10775,126 @@ def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
     drafts.log_event(None, _user_email(request), "bell_role_changed",
                      {"role": body.role, "count": len(saved)})
     return {"ok": True, "role": body.role, "emails": saved}
+
+
+# ── the Foreman directory (#978, decision 3 on #967) ─────────────────────────
+# Who a job's Foreman is when Project Analytics flags it Over budget or Behind: the name as written on
+# the calendar bar, the Foreman's email, other spellings, and whether they have a Treadwell sign-in
+# (an email-only Foreman is emailed at once and has no bell row). Admin-only, to read as well as to
+# change: it holds the email of people who are not staff.
+FOREMAN_NAME_MAX = 80
+FOREMAN_SPELLINGS_MAX = 10
+
+
+class BellForemanIn(BaseModel):
+    name: str = ""
+    email: str = ""
+    other_spellings: List[str] = []
+    has_sign_in: bool = False
+    replaces: str = ""              # Change: the name the form started from (a spelling fixed)
+
+
+def _one_line(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+@app.get("/api/bell/foremen")
+def api_bell_foremen(request: Request) -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        return {"ok": True, "set_up": True, "foremen": notification_store.foremen()}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foremen read failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't load the Foreman directory."}
+
+
+@app.put("/api/bell/foremen")
+def api_bell_foreman_save(body: BellForemanIn, request: Request) -> Dict[str, Any]:
+    """Add a Foreman, or change one: keyed on the name, matched ignoring case and spaces, so typing
+    the same name in another case changes that Foreman rather than adding a second. `replaces` is
+    the name Change started from, so fixing a misspelt name changes that Foreman too. A name or a
+    spelling another Foreman already has is refused: each spelling belongs to one Foreman."""
+    _require_admin(request)
+    name = _one_line(body.name)
+    if not name or len(name) > FOREMAN_NAME_MAX:
+        raise HTTPException(400, "Enter the Foreman's name as it is written on the calendar.")
+    email = (body.email or "").strip().lower()
+    if email and (len(email) > 254 or not _PORTAL_EMAIL_RE.match(email)):
+        raise HTTPException(400, "Enter a valid email address.")
+    if len(body.other_spellings or []) > FOREMAN_SPELLINGS_MAX:
+        raise HTTPException(400, "A Foreman has at most %d other spellings." % FOREMAN_SPELLINGS_MAX)
+    spellings: List[str] = []
+    seen = {pva_alerts.name_key(name)}
+    for raw in body.other_spellings or []:
+        one = _one_line(raw)
+        if len(one) > FOREMAN_NAME_MAX:
+            raise HTTPException(400, "Each other spelling is at most %d characters."
+                                % FOREMAN_NAME_MAX)
+        if one and pva_alerts.name_key(one) not in seen:
+            seen.add(pva_alerts.name_key(one))
+            spellings.append(one)
+    mine = {pva_alerts.name_key(name), pva_alerts.name_key(_one_line(body.replaces))} - {""}
+    try:
+        listed = notification_store.foremen()
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the Foreman. Try again."}
+    same = [f["name"] for f in listed if pva_alerts.name_key(f["name"]) in mine]
+    for other in (f for f in listed if f["name"] not in same):
+        theirs = {pva_alerts.name_key(s) for s in [other["name"]] + other["other_spellings"]}
+        for typed in [name] + spellings:
+            if pva_alerts.name_key(typed) in theirs:
+                raise HTTPException(400, "%s is already written for %s. Each spelling belongs to "
+                                         "one Foreman." % (typed, other["name"]))
+    try:
+        saved = notification_store.save_foreman(
+            {"name": name, "email": email, "other_spellings": spellings,
+             "has_sign_in": bool(body.has_sign_in)}, replaces=same)
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the Foreman. Try again."}
+    drafts.log_event(None, _user_email(request), "bell_foreman_saved", {"count": 1})
+    return {"ok": True, "foreman": saved}
+
+
+@app.delete("/api/bell/foremen")
+def api_bell_foreman_delete(request: Request, name: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        found = notification_store.delete_foreman(_one_line(name))
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman delete failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't remove the Foreman. Try again."}
+    if found:
+        drafts.log_event(None, _user_email(request), "bell_foreman_removed", {"count": 1})
+    return {"ok": True, "found": found}
+
+
+@app.post("/api/bell/pva-alerts/run")
+def api_bell_pva_alerts_run(request: Request) -> Dict[str, Any]:
+    """The manual trigger made for testing Over budget and Behind on staging (#978), where the 7:30
+    AM Daily refresh is off: the alert's comparison on the read Project Analytics already keeps (no
+    Raken call), now. Admin only, and only on a server limited to fixture users (BELL_WORKER_ONLY)
+    with BELL_PVA_ALERTS_ENABLED on: prod refuses it."""
+    _require_admin(request)
+    try:
+        done = pva_alerts.run_for_test(plan_vs_actual.fetch())
+    except pva_alerts.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell pva alerts trigger failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't run the Over budget and Behind check."}
+    return {"ok": True, **done}
 
 
 @app.post("/api/bell/seen")

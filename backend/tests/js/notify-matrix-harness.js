@@ -212,7 +212,7 @@ const SOURCE = [
   decl("stepIds"), decl("kindOf"), decl("stepsOfRow"), decl("listFor"), decl("onList"),
   decl("MX_LABEL"), decl("stepLabel"),
   fn("alertOf"), fn("rosterCardHtml"), fn("matrixCardHtml"), fn("mxAlert"), fn("render"), fn("icon"),
-  fn("bellRolesCardHtml"),
+  fn("bellRolesCardHtml"), decl("FOREMEN_ADMIN"),   // false: the Foreman directory (#978) is its own harness
   fn("paintGroup"), fn("mxPeople"), fn("mxCell"), fn("mxNext"), fn("mxColumn"),
   fn("paintLegend"), fn("paintMatrix"), fn("toggleCell"),
   fn("repaintGroups"), fn("load"), fn("toggle"), fn("addEmail"), fn("removeOne"), fn("peopleFor"),

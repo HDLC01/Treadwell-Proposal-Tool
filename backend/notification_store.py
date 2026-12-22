@@ -17,8 +17,8 @@ and Gitea's stored card per subject that comes back to the top.
                         the top; the card keeps its unread count ("and N more") and the highest
                         unread level.
   notification_sources  each source's cursor and health, and the first-run baseline.
-  notification_roles,   the role lists and the Foreman directory (edited from the Notification
-  notification_foremen  Sending page by later tickets).
+  notification_roles,   the role lists and the Foreman directory (#978: foremen, save_foreman,
+  notification_foremen  delete_foreman), both edited from the Notification Sending page.
 
 THE BADGE is the number of cards with something Urgent or Normal unread that the person has not
 yet seen. Info is listed and never counted.
@@ -1054,3 +1054,45 @@ def change_role(role: str, *, add: Iterable[str] = (), remove: Iterable[str] = (
         if most is not None and len(want) > most:
             raise full("a role list holds at most %d people" % most)
         return _apply_role(sb, role, have, want)
+
+# ── the Foreman directory (#978) ──────────────────────────────────────────
+def foremen() -> List[Dict[str, Any]]:
+    """Every Foreman in the directory: {name, email, other_spellings, has_sign_in}, by name. Raises
+    NotSetUp."""
+    res = _run(get_client().table(FOREMEN).select("name,email,other_spellings,has_sign_in"))
+    out = []
+    for r in res.data or []:
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        out.append({"name": name, "email": _email(r.get("email")),
+                    "has_sign_in": bool(r.get("has_sign_in")),
+                    "other_spellings": [str(x) for x in (r.get("other_spellings") or [])
+                                        if isinstance(x, str) and x.strip()]})
+    return sorted(out, key=lambda f: f["name"].lower())
+
+
+def save_foreman(entry: Mapping[str, Any], *, replaces: Iterable[str] = (),
+                 now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Put one Foreman in the directory, keyed on the name as written on the calendar bar.
+    `replaces`: other stored names that are the same Foreman (the same name in another case or
+    spacing), taken out once this one is saved. Answers the entry as saved. Raises NotSetUp."""
+    row = {"name": str(entry["name"]), "email": _email(entry.get("email")) or None,
+           "other_spellings": list(entry.get("other_spellings") or []),
+           "has_sign_in": bool(entry.get("has_sign_in")),
+           "updated_at": _iso(now or project_facts.now_utc())}
+    sb = get_client()
+    with _LOCK:
+        _run(sb.table(FOREMEN).upsert([row], on_conflict="name"))
+        gone = sorted({str(n) for n in replaces if n and str(n) != row["name"]})
+        if gone:
+            _run(sb.table(FOREMEN).delete().in_("name", gone))
+    return {"name": row["name"], "email": row["email"] or "",
+            "other_spellings": row["other_spellings"], "has_sign_in": row["has_sign_in"]}
+
+
+def delete_foreman(name: str) -> bool:
+    """Take one Foreman out of the directory. Answers whether there was one. Raises NotSetUp."""
+    with _LOCK:
+        res = _run(get_client().table(FOREMEN).delete().eq("name", str(name)))
+    return bool(res.data)

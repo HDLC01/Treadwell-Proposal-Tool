@@ -13,6 +13,8 @@ the spec's routing tables:
   new_estimator    the person a Project has just been assigned to
   person           the one person a BD item is about (#979): the salesperson whose list, contact or
                    suggestion it is, or whoever owns the Gmail connection that ended
+  foreman          the job's Foreman on Project Analytics (#978), by the Foreman directory: the
+                   plan's Foreman, else the Foreman on the job's latest calendar bar
   billing, company_owner, estimating_head, bd, system_alerts
                    the role lists, kept on the Notification Sending page
 
@@ -54,6 +56,7 @@ ROLE_LABELS: Dict[str, str] = {
 }
 
 ESTIMATOR, CREATOR, NEW_ESTIMATOR, PERSON = "estimator", "creator", "new_estimator", "person"
+FOREMAN = "foreman"         # the job's Foreman (#978), from the Foreman directory
 SENDER = "sender"           # the staff member whose own action failed (an `own` rule's actor)
 
 
@@ -141,6 +144,9 @@ RULES: Dict[str, Rule] = {
     "raken_refresh_failed": Rule(NORMAL, (SYSTEM_ALERTS,)),           # the 7:30 AM refresh
     "first_sign_in": Rule(NORMAL, (SYSTEM_ALERTS,)),                  # a new staff account
     "access_changed": Rule(INFO, (SYSTEM_ALERTS,)),                   # a role or access change
+    # ── Project Analytics (#978, decisions 3 to 5): after the 7:30 AM Daily refresh ──
+    "over_budget_behind": Rule(URGENT, (COMPANY_OWNER, ESTIMATING_HEAD, FOREMAN)),  # flags changed
+    "foreman_unknown": Rule(NORMAL, (SYSTEM_ALERTS,)),     # a bar's Foreman not in the directory
 }
 
 
@@ -163,6 +169,7 @@ class Facts:
     creator: str = ""
     new_estimator: str = ""
     person: str = ""                                  # a BD item's one person (#979)
+    foreman: str = ""                                 # a job's Foreman's email (#978)
     actor: str = ""                                   # the staff member who caused it, if any
     roles: Mapping[str, Sequence[str]] = field(default_factory=dict)
     step_opt_ins: Mapping[str, Sequence[str]] = field(default_factory=dict)  # step -> people
@@ -186,6 +193,7 @@ def route(rule: str, facts: Facts) -> List[Tuple[str, str]]:
         return []
     named = {ESTIMATOR: [facts.estimator], CREATOR: [facts.creator],
              NEW_ESTIMATOR: [facts.new_estimator], PERSON: [facts.person],
+             FOREMAN: [facts.foreman],
              SENDER: [facts.actor] if found.own else []}
     who: List[str] = []
     for to in found.to:

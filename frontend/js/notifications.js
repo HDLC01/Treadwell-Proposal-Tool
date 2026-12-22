@@ -236,10 +236,12 @@
     try { await window.TWAuth.ready; } catch (e) { /* auth.js handles redirect */ }
     const me = (window.TWAuth && window.TWAuth.user && window.TWAuth.user()) || {};
     ROSTER_EDIT = rosterEditFor(me);
+    FOREMEN_ADMIN = foremenAdminFor(me);
     MY_EMAIL = (me.email || "").toLowerCase();
     render();
     await load();          // global roster (also fills ROSTER)
     await loadBellRoles(); // the bell's role lists (#970)
+    if (FOREMEN_ADMIN) await loadForemen(); // the Foreman directory (#978), admins only
     await loadProjects();  // per-project card
   }
 
@@ -340,6 +342,176 @@
     '</div>';
   }
 
+  // ── The Foreman directory (#978) ──────────────────────────────────────────────
+  // Who a job's Foreman is when Project Analytics shows it Over budget or Behind after the 7:30 AM
+  // refresh: the name as written in the brackets on the calendar bar, the Foreman's email, other
+  // spellings, and whether they have a Treadwell sign-in (no sign-in: emailed at once, no bell card).
+  // Admins only, to see as well as to change (the server's _require_admin agrees): it holds the
+  // emails of people who are not staff. Every value goes in through esc().
+  let FOREMEN = [];                 // [{name, email, other_spellings, has_sign_in}]
+  let FOREMEN_ADMIN = false;
+  let FD_EDITING = "";              // Change: the name the form started from ("" = adding one)
+
+  function foremenAdminFor(me) {
+    const m = me || {};
+    return m.role === "admin" || m.role === "super_admin";
+  }
+
+  /** "Juan O., J. Ortiz" -> ["Juan O.", "J. Ortiz"]: the other spellings, typed in one field. */
+  function spellingsOf(text) {
+    return String(text || "").split(",").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+  }
+
+  /** One row per Foreman: the name, the email and how they hear, other spellings, and Change and
+   *  Remove. */
+  function foremenHtml(list) {
+    if (!list || !list.length) {
+      return '<p class="note fd-empty">No Foremen yet. Until a Foreman is here, only the Company ' +
+        'owner and the Estimating head hear about their jobs.</p>';
+    }
+    return list.map((f) => {
+      const name = esc(f.name);
+      const how = f.email
+        ? esc(f.email) + " \u00b7 " + (f.has_sign_in ? "has a sign-in: gets the bell card"
+                                                     : "email only: emailed at once")
+        : "No email: not told";
+      const other = (f.other_spellings || []).map(esc).join(", ");
+      return '<div class="fd-row" data-name="' + name + '">' +
+        '<div class="fd-main"><div class="fd-name">' + name + '</div>' +
+        '<div class="fd-meta">' + how + '</div>' +
+        (other ? '<div class="fd-meta">Also written: ' + other + '</div>' : "") + '</div>' +
+        '<div class="fd-acts">' +
+          '<button class="btn fd-btn fd-edit" type="button" aria-label="Change ' + name + '">Change</button>' +
+          '<button class="btn fd-btn fd-remove" type="button" aria-label="Remove ' + name + '">Remove</button>' +
+        '</div></div>';
+    }).join("");
+  }
+
+  function fdAlert(kind, msg) { const a = $("fd-alert"); if (a) { a.className = "alert " + kind; a.textContent = msg || ""; } }
+
+  function foremenCardHtml() {
+    return '<div class="card" id="fd-card">' +
+      '<div class="lbl">Foreman directory</div>' +
+      '<p class="note fd-intro">When Project Analytics shows a job Over budget or Behind after the ' +
+      '7:30 AM refresh, the Company owner, the Estimating head and the job\u2019s Foreman are told ' +
+      'once. Write each name the way it is written in the brackets on the calendar bar; case and ' +
+      'spaces do not matter. A Foreman with no sign-in is emailed at once. A Foreman on the ' +
+      'calendar who is not here is sent to the admin to add. Only admins see this list.</p>' +
+      '<div id="fd-alert" class="alert" role="status"></div>' +
+      '<div id="fd-list"><span class="note">Loading\u2026</span></div>' +
+      '<form id="fd-form" class="fd-form" novalidate>' +
+        '<label class="fd-field"><span>Name on the calendar</span>' +
+          '<input id="fd-name" type="text" maxlength="80" autocomplete="off" /></label>' +
+        '<label class="fd-field"><span>Email</span>' +
+          '<input id="fd-email" type="email" maxlength="254" autocomplete="off" /></label>' +
+        '<label class="fd-field fd-wide"><span>Other spellings, separated by commas</span>' +
+          '<input id="fd-other" type="text" autocomplete="off" /></label>' +
+        '<label class="fd-check"><input id="fd-signin" type="checkbox" />' +
+          '<span>Has a Treadwell sign-in</span></label>' +
+        '<button class="btn btn-p fd-btn" id="fd-save" type="submit">Save Foreman</button>' +
+        '<button class="btn fd-btn" id="fd-cancel" type="button" hidden>Cancel</button>' +
+      '</form>' +
+    '</div>';
+  }
+
+  /** Change mode: the form holds one Foreman, and saving replaces them, even under a name spelt
+   *  differently. "" puts the form back to adding one. */
+  function editingForeman(name) {
+    FD_EDITING = name || "";
+    $("fd-save").textContent = FD_EDITING ? "Save changes" : "Save Foreman";
+    $("fd-cancel").hidden = !FD_EDITING;
+  }
+
+  function fillForeman(f) {
+    $("fd-name").value = f.name || "";
+    $("fd-email").value = f.email || "";
+    $("fd-other").value = (f.other_spellings || []).join(", ");
+    $("fd-signin").checked = !!f.has_sign_in;
+    editingForeman(f.name);
+    $("fd-name").focus();
+  }
+
+  function paintForemen() {
+    const wrap = $("fd-list");
+    if (wrap) wrap.innerHTML = foremenHtml(FOREMEN);
+  }
+
+  function wireForemen() {
+    const wrap = $("fd-list");
+    const form = $("fd-form");
+    if (!wrap || !form) return;
+    wrap.addEventListener("click", (e) => {
+      const b = e.target.closest(".fd-edit, .fd-remove");
+      const row = b && b.closest(".fd-row");
+      if (!row) return;
+      const f = FOREMEN.find((x) => x.name === row.dataset.name);
+      if (!f) return;
+      if (b.classList.contains("fd-edit")) fillForeman(f);
+      else if (window.confirm("Remove " + f.name + " from the Foreman directory? They stop " +
+                              "hearing about Over budget and Behind on their jobs.")) {
+        removeForeman(f.name);
+      }
+    });
+    $("fd-cancel").addEventListener("click", () => {
+      form.reset();
+      editingForeman("");
+      fdAlert("", "");
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const entry = { name: $("fd-name").value.replace(/\s+/g, " ").trim(),
+        email: $("fd-email").value.trim().toLowerCase(),
+        other_spellings: spellingsOf($("fd-other").value),
+        has_sign_in: $("fd-signin").checked };
+      if (FD_EDITING) entry.replaces = FD_EDITING;
+      saveForeman(entry);
+    });
+  }
+
+  async function loadForemen() {
+    try {
+      const r = await api("/api/bell/foremen");
+      const j = await r.json();
+      if (j && j.ok && j.set_up === false) { FOREMEN = []; fdAlert("", j.note || ""); }
+      else if (j && j.ok) { FOREMEN = j.foremen || []; fdAlert("", ""); }
+      else fdAlert("err", (j && (j.error || j.detail)) || "Couldn't load the Foreman directory.");
+    } catch (e) {
+      fdAlert("err", "Couldn't load the Foreman directory.");
+    }
+    paintForemen();
+  }
+
+  async function saveForeman(entry) {
+    if (!entry.name) { fdAlert("err", "Enter the Foreman's name as it is written on the calendar."); return; }
+    try {
+      const r = await api("/api/bell/foremen", { method: "PUT",
+        headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+        body: JSON.stringify(entry) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { fdAlert("err", (j && (j.detail || j.error)) || "Couldn't save the Foreman."); return; }
+      if (j.set_up === false) { fdAlert("err", "Not saved: the bell isn't set up on this server yet."); return; }
+      $("fd-form").reset();
+      editingForeman("");
+      await loadForemen();
+      fdAlert("ok", "Saved.");
+    } catch (e) {
+      fdAlert("err", "Couldn't save the Foreman.");
+    }
+  }
+
+  async function removeForeman(name) {
+    try {
+      const r = await api("/api/bell/foremen?name=" + encodeURIComponent(name), { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { fdAlert("err", (j && (j.detail || j.error)) || "Couldn't remove the Foreman."); return; }
+      if (j.set_up === false) { fdAlert("err", "Not removed: the bell isn't set up on this server yet."); return; }
+      await loadForemen();
+      fdAlert("ok", "Removed.");
+    } catch (e) {
+      fdAlert("err", "Couldn't remove the Foreman.");
+    }
+  }
+
   /** One roster card. Both groups render through here rather than through two blocks of
    *  hand-written markup, so the deposit list is the same control as the team list — same chip,
    *  same green = receives / grey = off, same Add field, same × — and cannot drift into being
@@ -398,7 +570,10 @@
       '</div>' +
       // The bell's role lists come last: everything above is who the portal EMAILS, and these
       // lists never send an email.
-      bellRolesCardHtml();
+      bellRolesCardHtml() +
+      // Then the Foreman directory (#978), for admins only.
+      (FOREMEN_ADMIN ? foremenCardHtml() : "");
+    if (FOREMEN_ADMIN) wireForemen();
     if (ROSTER_EDIT) {
       GROUPS.forEach((g) => {
         $(g.btn).addEventListener("click", () => addEmail(g));
