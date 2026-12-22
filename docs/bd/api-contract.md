@@ -743,7 +743,8 @@ out on every read from the logged entries. Only the shown mark and the save are 
   `needed` (`own_email`: no pop-up, nothing due; worked out from the entries, never stored, so changing or
   deleting that entry makes the email due again). Each starts the count again, fills the company's week and
   leaves the row open. After a saved `no_answer` or `header_draft`, the first email logged as "I sent it" To
-  the person it went To, before any other try, is that email being sent: not a try. A later one is.
+  the person it went To, before any other try, is that email being sent: not a try. A later one is, and so
+  is that first one once a Real conversation dated after the save, or a restore after its day, began a new round.
 - `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
   "email" }`) and `contact_id` are the person that try was to: the email goes To them.
 - `owner` (UserRef or `null`) is that person's owner, and `for_me` is true only for them: only the owner

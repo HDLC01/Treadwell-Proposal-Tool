@@ -220,6 +220,61 @@ def test_a_text_or_an_email_to_someone_else_after_the_save_counts(on, released, 
     assert other["no_answer_email"]["tries"] == 2
 
 
+def test_an_i_sent_it_email_to_someone_else_first_after_the_save_counts(on, released, bd_as_user, bd_client, bd_db):
+    """The email went To Dana; the first entry after it is an "I sent it" email To Jo. That is not the saved
+    email being sent: it is a try, and at a BD account it is the round's email (Jo's, so Blair's)."""
+    avery = bd_as_user(AVERY)
+    jid = jo(bd_db)
+    _saved_no_answer(on, avery, bd_client)
+    got = sent(avery, cid=jid)
+    assert got["no_answer_email"] == own_email(got["interaction"]["id"], contact_id=jid, to=JO_TO, owner=BLAIR_REF,
+                                               for_me=False)
+
+
+def _saved_early(on, avery, bd_client, bd_db):
+    """Tuesday's miss, its No-answer email saved at the very start of Wednesday (a fixed moment, so the entries
+    the test dates later that day come after it whatever the wall clock says)."""
+    connect(bd_client, avery)
+    log(avery, occurred_at="2026-11-03T15:00:00-06:00")
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)))
+    bd_db.execute("update bd.no_answer_emails set saved_at = '2026-11-04T00:00:01-06:00' where saved_at is not null")
+
+
+def test_a_real_conversation_after_the_save_ends_the_skip(on, released, bd_as_user, bd_client, bd_db):
+    """Dana answered a later call: a new round. The email Avery then sends her is that round's try, so at a BD
+    account it is the round's email, never the saved one being sent."""
+    avery = bd_as_user(AVERY)
+    _saved_early(on, avery, bd_client, bd_db)
+    log(avery, outcome="answered", occurred_at="2026-11-04T09:00:00-06:00")
+    got = sent(avery, occurred_at="2026-11-04T10:00:00-06:00")
+    assert got["no_answer_email"] == own_email(got["interaction"]["id"])
+
+
+def test_a_real_conversation_with_someone_else_after_the_save_ends_the_skip_too(on, released, bd_as_user, bd_client,
+                                                                                bd_db):
+    """Spec #988's case: after the save, a miss to Jo, then Jo calls back. Avery's email To Dana came after
+    another try, so it counts."""
+    avery = bd_as_user(AVERY)
+    jid = jo(bd_db)
+    _saved_early(on, avery, bd_client, bd_db)
+    log(avery, cid=jid, occurred_at="2026-11-04T09:00:00-06:00")
+    log(avery, cid=jid, outcome="answered", direction="in", occurred_at="2026-11-04T10:00:00-06:00")
+    got = sent(avery, occurred_at="2026-11-04T11:00:00-06:00")
+    assert got["no_answer_email"] == own_email(got["interaction"]["id"])
+
+
+def test_a_restore_after_the_save_ends_the_skip(on, released, bd_as_user, bd_client, bd_today):
+    """Saved Wednesday, archived and restored Thursday: the restore starts afresh, so Thursday's email To Dana
+    is the new round's try (the round's email), not the saved one being sent."""
+    avery = bd_as_user(AVERY)
+    _saved_no_answer(on, avery, bd_client)
+    bd_today("2026-11-05")
+    ok(avery.post("/api/bd/contacts/accounts/10/archive", json={"archived": True}))
+    ok(avery.post("/api/bd/contacts/accounts/10/archive", json={"archived": False}))
+    got = sent(avery)
+    assert got["no_answer_email"] == own_email(got["interaction"]["id"])
+
+
 # ── 4. the header's Draft email while a No-answer email is due ──────────────────────────────────────
 def test_a_header_draft_saved_by_the_owner_while_one_is_due_is_the_rounds_email(on, released, bd_as_user, bd_client,
                                                                                  bd_db):
@@ -296,6 +351,21 @@ def test_a_header_draft_when_this_weeks_email_is_already_saved_saves_as_today(on
     got = header_save(avery)
     assert got["draft"]["id"]
     assert [r["kind"] for r in saved_rows(bd_db)] == ["no_answer"]
+
+
+def test_a_header_draft_after_an_own_email_changes_nothing(on, released, bd_as_user, bd_client, bd_db):
+    """Avery's own email ended the round (nothing stored): a header Draft email reaches Gmail and claims nothing,
+    and nor does one while a later miss waits for Monday."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    mine = sent(avery, occurred_at="2026-11-04T09:00:00-06:00")["interaction"]["id"]
+    assert header_save(avery)["draft"]["id"]
+    assert saved_rows(bd_db) == []
+    assert na_state(avery) == own_email(mine)
+    miss = log(avery, occurred_at="2026-11-04T10:00:00-06:00")["interaction"]["id"]
+    assert header_save(avery)["draft"]["id"]
+    assert saved_rows(bd_db) == []
+    assert na_state(avery) == due_email(miss, state="next_week")
 
 
 @pytest.mark.parametrize("problem", ["down", "ended"])

@@ -235,3 +235,18 @@ def test_a_due_email_never_shown_opens_by_itself_once_on_the_contact_page(open_a
     pg.wait_for_timeout(600)
     expect(draft(pg)).to_have_count(0)                  # shown once: the reload does not open it again
     assert len(na.paths("/api/bd/no-answer-emails/preview")) == 1
+
+
+def test_a_text_logged_from_the_text_link_opens_the_no_answer_email(open_as, expect):
+    """The Text link, then "Did you send something?" Log it: a text we sent is the try that reaches the count, so
+    the pop-up opens by itself, already written (a text is never the round's email)."""
+    _open, url = open_as
+    pg, na = _open(AVERY, CONTACT)
+    pg.evaluate("() => document.querySelector('[data-act=\"sms-out\"]').addEventListener('click', e => e.preventDefault())")
+    pg.locator('.cd-head [data-act="sms-out"]').click()
+    pg.locator('.cd-ask [data-act="log-sent"]').click()
+    s = draft(pg)
+    expect(s.get_by_role("heading", name="No-answer email to Dana")).to_be_visible()
+    expect(s.get_by_label("Subject")).to_have_value(WORDS["subject"])
+    assert na.paths("/api/bd/no-answer-emails/preview") == [{"contact_id": DANA_C}]
+    expect(missed_card(pg)).to_be_hidden()

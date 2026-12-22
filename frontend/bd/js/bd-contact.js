@@ -512,9 +512,9 @@
   function naActHtml(na, c) {
     if (na.for_me !== true || !S.canSend || archived()) return "";
     var to = (na.to && na.to.name) || "them", here = na.contact_id === c.id;
-    var b = function (act, cls, glyph, words, label) {
-      return '<button type="button" class="btn cd-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '">' +
-        ico(glyph, 18) + "<span>" + esc(words) + "</span></button>";
+    var b = function (act, cls, glyph, words, label, more) {
+      return '<button type="button" class="btn cd-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '"' +
+        (more || "") + ">" + ico(glyph, 18) + "<span>" + esc(words) + "</span></button>";
     };
     var a = function (rest, cls, glyph, words, label) {
       return '<a class="btn cd-na-btn' + cls + '" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, rest)) +
@@ -527,11 +527,13 @@
           : a("&add=email", "", "plus", "Add an email", "Add an email for " + to);
       case "UNCONFIRMED_EMAIL":
         return here && confirmFirst()
-          ? b("na-confirm", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first")
+          ? b("na-confirm", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first",
+            ' aria-haspopup="dialog" aria-expanded="false"')
           : a("", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first");
       case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
       case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
-      case "GMAIL_OFF": return '<span class="cd-na-why">' + esc(NA_OFF) + "</span>";
+      // The header's Draft email already says Gmail is not set up beside its button: once is enough.
+      case "GMAIL_OFF": return headSaysGmailOff() ? "" : '<span class="cd-na-why">' + esc(NA_OFF) + "</span>";
       default: return "";
     }
   }
@@ -1478,6 +1480,8 @@
   var HEAD = "contact";
   function isHead(id) { return id === HEAD; }
   function headDraftShown() { return S.canSend && !archived(); }
+  /** The header's Draft email is shown off because Gmail drafts are not set up (draftBlock's reason beside it). */
+  function headSaysGmailOff() { return headDraftShown() && !!S.c.email && !!S.gmail && S.gmail.available === false; }
 
   /** The button. Its icon is Claude's sparkles, not the envelope: the envelope beside it (mail-out)
    *  opens the person's own mail app, and the two must not be mistaken for each other. */
@@ -2406,11 +2410,14 @@
   function logSent(btn) {
     var kind = S.asking;
     setBusy(btn, true);
-    Api.post(Api.path("contacts", S.id, "interactions"), { kind: kind, occurred_at: BD.bizNowISO(S.today) }).then(function () {
+    Api.post(Api.path("contacts", S.id, "interactions"), { kind: kind, occurred_at: BD.bizNowISO(S.today) }).then(function (ans) {
       S.asking = null;
+      // A text (or email) that reaches the count opens the No-answer email it made due, as the Log menu does (#992).
+      var na = noAnswerFor({ noAnswer: ans && ans.no_answer_email, iid: ans && ans.interaction ? ans.interaction.id : null });
       return reload().then(function () {
         focusOn("#cd-hist-h");
         BD.toast((kind === "email" ? "Email" : "Text") + " logged. It is not a live talk.", { kind: "ok" });
+        if (na) openNoAnswer(na, false);
       });
     }, function (e) { setBusy(btn, false); fail(e); });
   }

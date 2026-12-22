@@ -40,7 +40,8 @@ first.", as every BD email draft at an archived company does.
 
 THE SENT EMAIL IS NO TRY (#992, answer 3). After a saved round's email, the first email logged as "I sent it"
 To the person it went To, before any other Unanswered try, is that email being sent: it is not a try and
-starts nothing. A later one counts.
+starts nothing. A later one counts. Only while the save is still the latest boundary (_latest_boundary): a Real
+conversation dated after it, or a restore after its day, starts a new round, and that email then counts.
 
 THE ROUND'S EMAIL, in its three kinds (GLOSSARY.md "No-answer email"), each ending the round the same way:
   * no_answer     the No-answer email, saved (save below);
@@ -217,6 +218,17 @@ def _after_boundaries(co: dict, last: Any, tries: Any) -> list:
             and (co["cadence_from"] is None or bizdate.biz_date(t["occurred_at"]) >= co["cadence_from"])]
 
 
+def _latest_boundary(co: dict, last: Any) -> bool:
+    """Whether the saved round's email `last` is still the company's latest boundary: no Real conversation dated
+    after it and no restore day after its business day. Either starts a new round, and then the first "I sent
+    it" email To that person is a try like any other (THE SENT EMAIL IS NO TRY only follows the save itself)."""
+    if last is None:
+        return False
+    saved = last["saved_at"]
+    return ((co["last_real"] is None or co["last_real"] < saved)
+            and (co["cadence_from"] is None or co["cadence_from"] <= bizdate.biz_date(saved)))
+
+
 def _rounds(co: dict, last: Any, tries: Any, needed: int) -> tuple:
     """(the tries that count now, the company's last own round's email or None), walking the tries after the
     stored boundaries (_after_boundaries) in order: the first "I sent it" email To the person a saved round's
@@ -224,7 +236,8 @@ def _rounds(co: dict, last: Any, tries: Any, needed: int) -> tuple:
     an "I sent it" email that is the needed-th try of its round is the round's email (own_email) and starts the
     count again."""
     after = _after_boundaries(co, last, tries)
-    if after and last is not None and after[0]["kind"] == "email" and after[0]["contact_id"] == last["contact_id"]:
+    if (after and _latest_boundary(co, last) and after[0]["kind"] == "email"
+            and after[0]["contact_id"] == last["contact_id"]):
         after = after[1:]
     counted, own = [], None
     for t in after:
