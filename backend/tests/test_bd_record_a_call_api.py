@@ -103,7 +103,7 @@ def test_stop_saves_the_audio_first_and_files_a_recorded_call(bd_seeded, bd_as_u
     assert i["user"] == {"id": AVERY, "name": "Avery Quill"}
     assert i["occurred_at"] == started
     assert i["recording"] == {"url": play_path(iid), "format": "webm", "duration_s": 192,
-                              "size_bytes": len(WEBM), "transcribed_at": None}
+                              "size_bytes": len(WEBM), "transcribed_at": None, "outcome_picked_at": None}
     # The audio is on the data volume, named by the call, byte for byte; nothing else is left there.
     assert files(rec_dir) == ["%d.webm" % iid]
     assert (rec_dir / ("%d.webm" % iid)).read_bytes() == WEBM

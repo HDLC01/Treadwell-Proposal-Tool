@@ -263,7 +263,7 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
-| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at", "outcome_picked_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech), and `outcome_picked_at` when a person picked how it went (#993; `null` until then). With both `null` its outcome is not confirmed: it is no Unanswered try, and History offers "How did it go?"; `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
 | `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
@@ -728,7 +728,10 @@ out on every read from the logged entries. Only the shown mark and the save are 
 
 - An **Unanswered try** is a call with outcome `no_answer`, a voicemail, or an email or text logged as "I sent
   it" (#992), that we made (`direction` not `in`; a call or voicemail they made to us, or an email or text
-  they sent us, is not a try). Notes never count.
+  they sent us, is not a try). Notes never count. A call the Call recorder files counts like a logged one. A
+  Record a Call recording counts only once its outcome is confirmed (#993): its `recording.transcribed_at` (the
+  transcript decided it) or `recording.outcome_picked_at` (a person picked it with `PATCH`) is set. Until then its
+  `no_answer` is only a placeholder. Every other entry counts as confirmed.
 - The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
   there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
   last **round's email** (below), the company's `cadence_from`, and **release day** (settings
@@ -1416,7 +1419,15 @@ so its Last connection follows; left out (or `null`), the direction is kept. It 
 only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
 keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
 kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction,
-"no_answer_email": NoAnswer | null }` (#990: an outcome changed to No answer can make the email due).
+"no_answer_email": NoAnswer | null, "task": { "task_id", "status", "company": { "id", "name" } } | null }` (#990: an
+outcome changed to No answer can make the email due). `task` (#993) is the row the contact's company holds on the
+**contact owner's** This Week list this week (an open one first), or `null` when it holds none, for a page to redraw
+that row's badge from it (no page reads it yet: the contact page reloads after an edit). An edit never opens, closes or reopens a row. Changing an entry into a Real conversation sets the
+Unanswered try count back to 0 and clears the email due, and the row stays open; changing a live talk to no answer
+after the row was marked Done makes the email due on the Done row (its `status` stays `done` until Undo). A change of
+`kind` or `outcome` on a Record a Call recording is the person's pick (`call_recordings.outcome_picked_at`): it
+confirms the recording, so its no answer or voicemail now counts as an Unanswered try, and a transcript made later
+never changes it. A change of anything else (`summary`, `transcript`, `occurred_at`) is no pick.
 
 On a **Recorded call** (#1097, GLOSSARY.md "Edited by"), a change to its `summary` or `transcript` records the
 caller and the time as the call's last editor (`check.edited_by`, `check.edited_at`; a BD admin is named as
@@ -1448,7 +1459,9 @@ the caller's from then (`decided_by`): Accept applies it by Option B, and the ne
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
 `{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact. A Recorded
-call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later.
+call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later. The Unanswered
+try count is worked out on read, so a deleted try lowers it (#993) and a deleted Real conversation brings back the
+tries before it; the delete never moves a row.
 
 #### `POST /api/bd/interactions/{id}/accept` (whoever logged it; admin)
 
@@ -2664,7 +2677,7 @@ true`, and keeps no second copy; the same `recording_id` on another contact is 4
 already saved on another contact."`. Nothing about the audio or the contact is logged.
 
 ```json
-{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null, "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `GET /api/bd/interactions/{id}/recording` (any BD role)
@@ -2718,7 +2731,7 @@ true` and `step_before` `null`. The log names the call and the caller by id, wit
 the seconds of speech and how it went; never a word of the call.
 
 ```json
-{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00" }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
+{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00", "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
 ```
 
 **Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the

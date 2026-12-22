@@ -26,7 +26,12 @@ an edit. An edit never accepts the call, never runs the opening-words rule again
 
 POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email of the contact's company after
 the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
-the entry just logged (the Unanswered try that reached the count).
+the entry just logged (the Unanswered try that reached the count). PATCH also answers `task` (#993): the row the
+contact's company holds on the contact owner's week this week ({task_id, status, company}, no_answer.contact_row),
+or null, for a page to redraw its badge (no page reads it yet: the contact page reloads after an edit). An edit
+never opens, closes or reopens that row. A PATCH that changes
+a Record a Call recording's outcome is a person's pick (recordings.mark_picked): it confirms the recording, so its
+no answer or voicemail now counts as an Unanswered try.
 
 One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call
 recorder already filed that call is the recorded call, changed (recorder.join_own_log), not a second
@@ -266,8 +271,12 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
         if said or heard or stepped:
             call_check.record_edit(conn, iid, user, first_transcript=(row["transcript"] or "") if heard else None)
         irow = svc.update_interaction(conn, row, changes)
+        # The No-answer email after the edit, and the row it shows on (#993): an edit never moves the row (an edit
+        # into a Real conversation clears the email and leaves the row open; one into no answer after Done makes
+        # the email due on the Done row), so the page only redraws its badge.
         email = no_answer.for_contact(conn, row["contact_id"], user["id"])
-    return {"ok": True, "interaction": serialize.interaction(irow, user), "no_answer_email": email}
+        task = no_answer.contact_row(conn, row["contact_id"])
+    return {"ok": True, "interaction": serialize.interaction(irow, user), "no_answer_email": email, "task": task}
 
 
 @router.delete("/api/bd/interactions/{id}")

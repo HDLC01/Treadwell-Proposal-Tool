@@ -1946,6 +1946,14 @@
 @media (max-width: 767px) {
   .bd-app .cd-tl-txstate .btn-link { min-height: var(--bd-hit); }
 }
+/* A recorded call nobody confirmed yet (#993): "Not confirmed yet. How did it go?" and the three outcomes */
+.bd-app .cd-tl-pick { margin-top: 8px; }
+.bd-app .cd-tl-pick-q { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--bd-ink-2); }
+.bd-app .cd-pick-seg > button { min-height: 36px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 767px) {
+  .bd-app .cd-pick-seg { display: flex; flex-wrap: nowrap; }
+  .bd-app .cd-pick-seg > button { flex: 1 1 auto; min-height: var(--bd-hit); padding: 0 6px; }
+}
 /* A Recorded call waiting for its salesperson's check (#1096): Claude's summary, the held step, and Accept */
 .bd-app .cd-check { margin-top: 6px; padding: 10px 14px 12px; border: 1px solid var(--bd-line); border-radius: var(--bd-r);
   background: var(--bd-card); }
