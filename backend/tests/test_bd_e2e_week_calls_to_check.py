@@ -26,7 +26,7 @@ import pathlib
 import pytest
 
 from _bd_browser import DESKTOP, Page, browser, live_app_db, reseed, toasts
-from test_bd_e2e_recorder import add_key, expect, record_call, summarize  # noqa: F401
+from test_bd_e2e_recorder import add_key, expect, http, record_call, summarize  # noqa: F401
 
 AVERY = "avery.quill@example.com"
 DEVON = "devon.hale@example.com"
@@ -145,10 +145,15 @@ def test_open_shows_the_check_box_in_place_with_edit_and_redo_summary(env, page_
     ln = line(pg, marisa)
     opener = ln.get_by_role("button", name="Open the call with Marisa Cole")
     expect(opener).to_have_attribute("aria-expanded", "false")
+    # A closed line names no box it controls: the box only exists while it is open.
+    expect(opener).not_to_have_attribute("aria-controls", "wk-chk-b-%d" % marisa)
     opener.click()
     box = ln.locator("[data-check]")
     expect(box).to_be_visible()
-    expect(ln.get_by_role("button", name="Close the call with Marisa Cole")).to_have_attribute("aria-expanded", "true")
+    closer = ln.get_by_role("button", name="Close the call with Marisa Cole")
+    expect(closer).to_have_attribute("aria-expanded", "true")
+    expect(closer).to_have_attribute("aria-controls", "wk-chk-b-%d" % marisa)
+    expect(pg.locator("#wk-chk-b-%d" % marisa)).to_have_count(1)
     expect(box.locator(".cd-check-wait")).to_have_text("Waiting for you to check")
     expect(box.locator("[data-chk-summary]")).to_have_text(MARISA_SAYS)
     expect(box.locator("[data-chk-step]")).to_have_text("Call Marisa about the sealer, Mon, Nov 16")
@@ -214,6 +219,84 @@ def test_a_call_the_recorder_files_while_away_shows_once_the_tab_is_shown_again(
     pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")   # back from the phone app
     expect(line(pg, marisa)).to_be_visible()
     expect(line(pg, marisa).locator("[data-chk-line]")).to_have_text("Marisa wants the sealer spec sheet.")
+
+
+def test_a_call_whose_summary_is_still_coming_has_no_one_click_accept_and_its_line_follows_by_itself(
+        env, page_as, expect, monkeypatch):
+    # Filed by the recorder, not summarised yet: Accept from the line would let Claude's step land unchecked once the
+    # summary comes (Q1/Q2), so the line has only Open; the box still has Accept, in case Claude never answers.
+    base, url, _b = env
+    add_key(url)
+    marisa = record_call(base, MARISA, "816.555.0103", "E2E-WKCHK-COMING", "Send me the sealer spec sheet.")
+    pg = page_as("/bd/", AVERY)
+    ln = line(pg, marisa)
+    expect(ln.locator("[data-chk-line]")).to_have_text("Claude is writing the summary.")
+    expect(ln.locator('[data-act="chk-accept"]')).to_have_count(0)
+    shoot(pg, "week-checks-coming-desktop.png", checks(pg))
+    ln.get_by_role("button", name="Open the call with Marisa Cole").click()
+    expect(ln.locator("[data-check]").get_by_role("button", name="Accept today's call with Marisa Cole")).to_have_count(1)
+    ln.get_by_role("button", name="Close the call with Marisa Cole").click()
+    # Claude's summary lands: the line shows it, and its one-click Accept, without a reload.
+    assert summarize(url, MARISA_REPLY, monkeypatch)["step"] == "held"
+    expect(ln.locator("[data-chk-line]")).to_have_text("Marisa wants the sealer spec sheet.", timeout=20000)
+    expect(ln.get_by_role("button", name="Accept today's call with Marisa Cole")).to_have_count(1)
+
+
+def test_after_accept_from_the_keyboard_focus_stays_on_the_next_lines_accept(env, page_as, expect, monkeypatch):
+    marisa, lena = waiting(env, monkeypatch)
+    pg = page_as("/bd/", AVERY)
+    accept = line(pg, marisa).get_by_role("button", name="Accept today's call with Marisa Cole")
+    accept.focus()
+    with pg.expect_response(lambda r: "/api/bd/week" in r.url and r.request.method == "GET"):
+        pg.keyboard.press("Enter")
+    expect(line(pg, marisa)).to_have_count(0)
+    pg.wait_for_timeout(800)          # the week's redraw after the read
+    assert pg.evaluate("() => document.activeElement && document.activeElement.getAttribute('aria-label')") == \
+        "Accept today's call with Lena Ortiz"
+
+
+def test_accept_on_a_line_takes_it_off_while_another_calls_box_is_being_edited(env, page_as, expect, monkeypatch):
+    marisa, lena = waiting(env, monkeypatch)
+    pg = page_as("/bd/", AVERY)
+    sec = checks(pg)
+    ln = line(pg, marisa)
+    ln.get_by_role("button", name="Open the call with Marisa Cole").click()
+    box = ln.locator("[data-check]")
+    box.get_by_role("button", name="Edit the call summary").click()
+    box.locator("textarea").fill("Marisa wants the Jayhawk sealer spec sheet.")
+    line(pg, lena).get_by_role("button", name="Accept today's call with Lena Ortiz").click()
+    expect(toasts(pg)).to_contain_text("Call checked.")
+    expect(line(pg, lena)).to_have_count(0)
+    expect(sec.locator(".count")).to_contain_text("1")
+    # The edit in the open box is left as it was, words and all.
+    expect(box.locator("textarea")).to_have_value("Marisa wants the Jayhawk sealer spec sheet.")
+    box.get_by_role("button", name="Cancel").click()
+    expect(box.locator("[data-chk-summary]")).to_have_text(MARISA_SAYS)
+    expect(line(pg, lena)).to_have_count(0)
+
+
+def test_the_wait_for_claudes_summary_stops_when_another_persons_week_is_picked(env, page_as, expect, monkeypatch):
+    # Avery fixed her call's transcript and pressed Redo summary, so her week is read again every few seconds while
+    # Claude writes. Emery picks Blair's week: that wait is Avery's, so it stops (a late read of it could drop the
+    # pick's own answer).
+    base, _url, _b = env
+    [marisa] = waiting(env, monkeypatch, who=(MARISA,))
+    avery = {"Authorization": "Bearer test:" + AVERY}
+    status, body = http(base, "PATCH", "/api/bd/interactions/%d" % marisa,
+                        {"transcript": "Hi, it's Avery at Treadwell.\nSend me the Jayhawk sealer spec sheet."}, headers=avery)
+    assert status == 200, body
+    status, body = http(base, "POST", "/api/bd/interactions/%d/redo-summary" % marisa, headers=avery)
+    assert status == 200, body
+    pg = page_as("/bd/?owner=1", EMERY)
+    expect(line(pg, marisa).locator("[data-chk-line]")).to_have_text("Claude is writing a new summary.")
+    reads = []
+    pg.on("request", lambda r: reads.append(r.url) if "/api/bd/week?" in r.url and r.method == "GET" else None)
+    with pg.expect_response(lambda r: "/api/bd/week?" in r.url and "owner=2" in r.url):
+        pg.locator("#owner-pick").select_option("2")
+    expect(checks(pg)).to_be_hidden()
+    picked = len(reads)
+    pg.wait_for_timeout(9500)         # past the 8-second read
+    assert len(reads) == picked, "no read of the week after the pick: %r" % reads
 
 
 def test_on_a_phone_every_control_is_full_size_and_nothing_runs_sideways(env, page_as, expect, monkeypatch):
