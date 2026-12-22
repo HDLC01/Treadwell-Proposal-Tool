@@ -825,6 +825,33 @@ def test_only_a_company_line_is_skipped_never_the_persons_own_line(reason, compa
     assert find_email.company_line(reason) is company
 
 
+# Prod, 2026-12-22: Claude's reasons name an own line only to say there is none. "No direct line" is not the
+# person's own line, so the office number stays a found detail; a real own line (direct, cell, an extension) wins.
+@pytest.mark.parametrize("reason, company", [
+    ("General office line for the apartment community; no direct personal line listed", True),
+    ("The main office number; no direct line is listed for her.", True),
+    ("Company main line, not a direct line.", True),
+    ("The general number on the contact page, not her own.", True),
+    ("Front desk number, without a direct extension.", True),
+    ("Main office line. No cell or mobile number listed.", True),
+    ("The site doesn't list a direct number, only the main line.", True),
+    ("Corporate phone number; there is no personal number.", True),
+    ("It doesn\u2019t list her cell; the general number only.", True),
+    ("Her direct line, listed beside the main office number.", False),
+    ("Her cell phone, given on the company's contact page.", False),
+    ("Ext. 214 at the main office.", False),
+    ("Main line, ask for extension 12.", False),
+    ("No cell listed, but her direct line is on the team page beside the main number.", False),
+    ("No cell, direct line to her desk, beside the main number.", False),
+    ("No cell but her direct line is listed beside the main number.", False),
+    ("Listed with no title in her email signature as her direct line beside the main number.", False),
+    ("Not the main office number: her own line.", False),
+])
+def test_a_negated_own_line_does_not_save_an_office_line(reason, company):
+    """Settled question 16: "no direct line" says the number is NOT the person's own, so it does not cancel a main line."""
+    assert find_email.company_line(reason) is company
+
+
 def test_the_prompt_asks_claude_to_mark_a_company_line():
     assert 'start its reason with "Company line:"' in find_email.SYSTEM_PROMPT
 

@@ -156,9 +156,13 @@ GENERIC_LOCAL_PARTS = frozenset({
     "webmaster", "noreply", "no-reply", "donotreply", "orders", "dispatch", "safety",
 })
 # ... and a phone Claude's reason calls a company line (company_line()): the mark SYSTEM_PROMPT asks for, else
-# the company's own words for one, unless the reason says the number is the person's own line.
+# the company's own words for one, unless the reason says the number is the person's own line. An own-line word
+# with a no, not, without or n't in the four words before it, in the same clause, says there is NO own line
+# ("no direct personal line listed", prod 2026-12-22), so it does not count.
 COMPANY_LINE_MARK = re.compile(r"^\W*company line\b", re.I)
 OWN_LINE = re.compile(r"\b(?:direct|cell|cellphone|mobile|personal|extension|ext)\b|\b(?:her|his|their) own\b", re.I)
+NEGATION = re.compile(r"\b(?:no|not|without|never|nor|none)\b|n['\u2019]t\b", re.I)
+CLAUSE_BREAK = re.compile(r"[.;:,!?()]|\bbut\b", re.I)
 MAIN_LINE = re.compile(
     r"\b(?:main|company|general|corporate|headquarters|hq|toll[- ]free)\b(?:\W+\w+){0,2}?\W+"
     r"(?:line|number|phone)\b|\bswitchboard\b|\bfront[- ]desk\b|\breception(?:ist)?\b", re.I)
@@ -620,7 +624,16 @@ def company_line(reason: str | None) -> bool:
     text = reason or ""
     if COMPANY_LINE_MARK.search(text):
         return True
-    return not OWN_LINE.search(text) and MAIN_LINE.search(text) is not None
+    return not _own_line(text) and MAIN_LINE.search(text) is not None
+
+
+def _own_line(text: str) -> bool:
+    """The reason names the person's own line, and not to say there is none ("no direct line")."""
+    for m in OWN_LINE.finditer(text):
+        before = CLAUSE_BREAK.split(text[:m.start()])[-1].split()[-4:]
+        if not NEGATION.search(" ".join(before)):
+            return True
+    return False
 
 
 def _fill(conn, run_id: int, contact_id: int, order: list, queued_for: Any = None) -> None:
