@@ -157,9 +157,9 @@ def run_once(now: Optional[datetime] = None) -> Dict[str, Any]:
         _tell_admin(day, now, "The morning refresh stopped with an error.")
         raise
     raken = body.get("raken") or {}
-    state = str(raken.get("state") or "")
-    if state in ("expired", "unreachable") or (
-            raken.get("stale") and state not in ("not_connected", "not_provisioned")):
+    raken_state = str(raken.get("state") or "")
+    if raken_state in ("expired", "unreachable") or (
+            raken.get("stale") and raken_state not in ("not_connected", "not_provisioned")):
         # Raken was not read fresh this morning: Project Analytics shows an earlier read (#977).
         # A Raken never connected on this server is not a failure.
         _tell_admin(day, now, "Raken could not be read this morning: Project Analytics shows the "

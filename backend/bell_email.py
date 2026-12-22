@@ -35,7 +35,8 @@ SYSTEM ALERTS (#977, decision 22): the rows of a "system" rule (notification_rou
 once, day or night, and are sent through the tool's own email path (system_email), one email per
 person, whether or not the portal answers: "Can't reach the portal" must not wait on the portal.
 They follow the same once-only, retry and 12-hour rules. A "night" rule (ACH refused, a signed
-contract not built) goes through the portal like any other, just never held by Quiet hours.
+contract not built) goes through the portal like any other, but at once in Quiet hours and never
+held by them, and a failed send is tried again 15 minutes later, not at 7 AM.
 
 Launch day stays quiet: the rows recorded as the first run's baseline are given as seen and never
 carry a due time.
@@ -114,7 +115,7 @@ def _first_due(row: Mapping[str, Any], email_only: bool) -> Optional[datetime]:
         return _when(row.get("email_due_at"))
     way = _way(row.get("event") or {})
     if email_only:
-        return made if way == "system" else project_facts.after_quiet_hours(made)
+        return made if way in ("system", "night") else project_facts.after_quiet_hours(made)
     return store.email_due(store.URGENT, made, way)
 
 

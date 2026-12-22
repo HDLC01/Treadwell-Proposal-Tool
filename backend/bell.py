@@ -627,7 +627,10 @@ _ACCESS_WORDS = {
     "deleted_user": "Account removed",
     "nav_access_changed": "Page access changed for a role",
     "special_permissions_changed": "Special permissions changed",
+    # Who hears what: a Notification Sending role list, the System alerts list among them.
+    "bell_role_changed": "Notification role list changed",
 }
+_NOBODY_NAMED = ("nav_access_changed", "special_permissions_changed", "bell_role_changed")
 
 
 def _target_name(detail: Mapping[str, Any]) -> str:
@@ -644,16 +647,21 @@ def _target_name(detail: Mapping[str, Any]) -> str:
 def _record_access_change(actor: str, action: str, detail: Mapping[str, Any], at: str) -> None:
     import system_alerts              # here: it imports this module
     words = _ACCESS_WORDS[action]
-    who = _target_name(detail) if action not in (
-        "nav_access_changed", "special_permissions_changed") else ""
+    who = _target_name(detail) if action not in _NOBODY_NAMED else ""
     extra = ""
-    if action == "role_changed" and detail.get("role"):
+    if action == "bell_role_changed" and detail.get("role"):
+        role = str(detail.get("role") or "").strip().lower()
+        extra = ": " + routing.ROLE_LABELS.get(role, role)
+    elif action == "role_changed" and detail.get("role"):
         extra = " to " + str(detail.get("role"))
     elif action == "status_changed" and detail.get("status"):
         extra = " to " + str(detail.get("status"))
     body = words + (" for " + who if who else "") + extra + (
         " · by " + person_name(actor) if actor else "")
-    system_alerts.note("access_changed", "access", "access:%s:%s:%s" % (action, actor, at),
+    # Whose change, in the key too: two changes in the same instant are two items, not one.
+    whose = "|".join(str(detail.get(k) or "") for k in ("target", "email", "role"))
+    system_alerts.note("access_changed", "access",
+                       "access:%s:%s:%s:%s" % (action, actor, at, whose),
                        "Access changed", body, now=project_facts.to_central(at), actor=actor)
 
 

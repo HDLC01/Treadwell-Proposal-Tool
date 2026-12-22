@@ -80,6 +80,16 @@ def _parse(out: str) -> Dict[str, Any]:
     return value
 
 
+def _claude_ran(returncode: int, out: str, err: str) -> None:
+    """The same Claude sign-in as every other call: a refusal here raises the admin's System alert
+    too, a run that worked ends it (#977, system_alerts.claude_ran). Never raises."""
+    try:
+        import system_alerts
+        system_alerts.claude_ran(returncode, out, err)
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the search
+        log.warning("Claude web CLI: the system alert was not noted (%s)", type(exc).__name__)
+
+
 def run_web_only(user_input: str, system_prompt: str, *, model: str, timeout: int,
                  env: Mapping[str, str] | None) -> Dict[str, Any]:
     """Run `claude -p` with web search and web page reading only, and return its parsed JSON reply.
@@ -120,6 +130,7 @@ def run_web_only(user_input: str, system_prompt: str, *, model: str, timeout: in
     err = (proc.stderr or "").strip()
     log.info("Claude web CLI returncode=%s, stdout %s chars, stderr %s chars",
              proc.returncode, len(out), len(err))
+    _claude_ran(proc.returncode, out, err)
     if proc.returncode != 0:
         raise RuntimeError(f"claude CLI exited with code {proc.returncode}.")
     if not out:

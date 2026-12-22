@@ -347,6 +347,11 @@ def _one_event(r: Mapping[str, Any], found: Mapping[str, Dict[str, Any]], groups
     kind = r.get("actor_kind") if r.get("actor_kind") in ("customer", "staff", "system") \
         else "system"
     actor = str(r.get("actor_email") or "") if kind == "staff" else ""
+    detail = r.get("detail") if isinstance(r.get("detail"), Mapping) else {}
+    if not actor and routing.RULES[rule].own and detail.get("sender"):
+        # A bounce is the system's row, but whoever sent that proposal is its SENDER (#977): routed
+        # to them, while the card's line and its actor stay the system's.
+        actor = str(detail.get("sender") or "").strip().lower()
     at = project_facts.to_central(r.get("occurred_at")) or now
     ev = bell._project_event(
         pid, rule, summary, bell._key_of(pid, summary, groups), roles=roles,

@@ -406,24 +406,39 @@ def _retry_after(resp) -> Optional[float]:
         return None                                          # HTTP-date form; back off normally
 
 
-# A cut-off is "too many requests" again this long after the first, with no good answer in between
-# (#977): one burst of 429s that clears by itself is not worth waking the admin.
+# The admin's System alerts for BasisBoard (#977, system_alerts):
+#   "basisboard"       a cut-off: "too many requests" again CUT_OFF_AFTER_S after the first, with no
+#                      good answer in between. One burst of 429s that clears by itself is not one.
+#   "basisboard_down"  no answer for DOWN_AFTER_S (decision 10, as for the portal): server errors and
+#                      timeouts after every retry, or our key refused (401, 403).
+# A failure seen OUTAGE_GAP_S after the last one, before any alert, starts the outage again: the
+# reads run in office hours, so last evening's one failure is not carried into the morning.
 CUT_OFF_AFTER_S = 600
+DOWN_AFTER_S = 1800
+OUTAGE_GAP_S = 3600
+_KEY_REFUSED = (401, 403)
 
 
-def _cut_off(refused: bool) -> None:
-    """The admin's System alert for a BasisBoard cut-off (system_alerts): a 429 starts the outage
-    and raises the alert once it is CUT_OFF_AFTER_S old, a good answer ends it. Never raises, and
-    a good answer costs nothing while there is no outage."""
+def _system_alert(source: str, failed: bool) -> None:
+    """Raise (`failed`) or end one of BasisBoard's System alerts. Never raises, and a good answer
+    costs nothing while there is no outage."""
     try:
         import system_alerts
         from datetime import timedelta
-        if refused:
-            system_alerts.trouble("basisboard", after=timedelta(seconds=CUT_OFF_AFTER_S))
+        if failed:
+            after = CUT_OFF_AFTER_S if source == "basisboard" else DOWN_AFTER_S
+            system_alerts.trouble(source, after=timedelta(seconds=after),
+                                  gap=timedelta(seconds=OUTAGE_GAP_S))
         else:
-            system_alerts.ok("basisboard")
+            system_alerts.ok(source)
     except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
         log.warning("Basisboard system alert not kept (%s)", type(exc).__name__)
+
+
+def _answered() -> None:
+    """A good answer ends both alerts."""
+    _system_alert("basisboard", False)
+    _system_alert("basisboard_down", False)
 
 
 def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -451,9 +466,11 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
             last, pause = exc, None
         else:
             if resp.status_code not in _TRANSIENT:
+                if resp.status_code in _KEY_REFUSED:
+                    _system_alert("basisboard_down", True)
                 resp.raise_for_status()
                 _BREAKER.ok()
-                _cut_off(False)
+                _answered()
                 return resp.json()
             if resp.status_code == 429:
                 _PACER.back_off()
@@ -462,7 +479,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
                 # to open the breaker, and sleeping through three more attempts is
                 # exactly what filled the pool.
                 _BREAKER.fail(rate_limited=True)
-                _cut_off(True)
+                _system_alert("basisboard", True)
                 raise BasisboardUnavailable("Basisboard rate-limited us") from None
             last = httpx.HTTPStatusError(f"transient {resp.status_code}",
                                          request=resp.request, response=resp)
@@ -472,6 +489,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
     # Retries exhausted on a non-429 transient (5xx, transport). Counts toward the
     # breaker so a persistently sick upstream also stops costing us threads.
     _BREAKER.fail(rate_limited=rate_limited)
+    _system_alert("basisboard_down", True)
     raise last
 
 

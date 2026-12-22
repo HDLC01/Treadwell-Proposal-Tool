@@ -362,13 +362,10 @@ def _health(source: str) -> Dict[str, Any]:
 def note_health(source: str, answered: Optional[bool], now: datetime) -> None:
     """Keep a source's health: since when it has failed, cleared when it answers again. Written to
     the store only when that changes, never on every tick. `answered` None: not asked this tick.
-    Down for DOWN_ALERT_AFTER is the admin's System alert; answering again ends it (#977)."""
+    Down for DOWN_ALERT_AFTER is the admin's System alert, its line naming this same start;
+    answering again ends it (#977)."""
     if answered is None:
         return
-    if answered:
-        system_alerts.ok(source, now)
-    else:
-        system_alerts.trouble(source, now, after=DOWN_ALERT_AFTER)
     first = _health(source).get("first_failure_at")
     if answered and first is not None:
         store.save_source(source, now=now, first_failure_at=None, last_good_at=now.isoformat())
@@ -380,6 +377,10 @@ def note_health(source: str, answered: Optional[bool], now: datetime) -> None:
         first = project_facts.to_central(now.isoformat())
     with _LOCK:
         _HEALTH[source] = {"first_failure_at": first}
+    if answered:
+        system_alerts.ok(source, now)
+    else:
+        system_alerts.trouble(source, now, after=DOWN_ALERT_AFTER, since=first)
 
 
 def _clock_words(when: datetime, now: datetime) -> str:

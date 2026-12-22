@@ -5209,35 +5209,14 @@ def _cli_env() -> Dict[str, str]:
     }
 
 
-# What the Claude CLI prints when its sign-in is the problem, not the request (#977): an expired or
-# revoked CLAUDE_CODE_OAUTH_TOKEN, or no sign-in at all. Matched in lower case.
-_CLAUDE_SIGN_IN_MARKERS = ("invalid api key", "oauth token has expired", "token has expired",
-                           "authentication_error", "authentication failed", "please run /login",
-                           "not logged in", "invalid bearer token", "401 unauthorized",
-                           "oauth token revoked")
-
-
-def _claude_sign_in_refused(out: str, err: str) -> bool:
-    text = ((out or "") + "\n" + (err or "")).lower()
-    return any(m in text for m in _CLAUDE_SIGN_IN_MARKERS)
-
-
-def _system_alert(source: str) -> None:
-    """A System alert for the admin (system_alerts.trouble). Never raises."""
+def _claude_ran(returncode: int, out: str, err: str) -> None:
+    """The Claude sign-in's System alert for the admin (#977, system_alerts.claude_ran): a refused
+    sign-in raises it, a run that worked ends it. Never raises."""
     try:
         import system_alerts
-        system_alerts.trouble(source)
+        system_alerts.claude_ran(returncode, out, err)
     except Exception as exc:  # noqa: BLE001 - the alert is not worth the request
-        log.warning("system alert %s not raised (%s)", source, type(exc).__name__)
-
-
-def _system_ok(source: str) -> None:
-    """The source works: ends an open System alert (system_alerts.ok). Never raises."""
-    try:
-        import system_alerts
-        system_alerts.ok(source)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("system alert %s not cleared (%s)", source, type(exc).__name__)
+        log.warning("system alert claude not noted (%s)", type(exc).__name__)
 
 
 def _autofill_via_cli(user_input: str,
@@ -5334,16 +5313,14 @@ def _autofill_via_cli(user_input: str,
         log.info("Claude CLI returncode=%s, stdout %s chars, stderr %s chars",
                  proc.returncode, len(out), len(err))
 
+    # A refused sign-in stops every Claude feature until a new token is set: one System alert for
+    # the admin per outage (#977); a run that worked ends it.
+    _claude_ran(proc.returncode, out, err)
     if proc.returncode != 0:
-        if _claude_sign_in_refused(out, err):
-            # The token expired or was refused: every Claude feature is down until a new one is
-            # set. One System alert for the admin per outage (#977).
-            _system_alert("claude")
         raise RuntimeError(
             f"claude CLI exited with code {proc.returncode}. "
             f"stderr: {err[:200] if log_reply else '(not shown)'}"
         )
-    _system_ok("claude")
     if not out:
         raise ValueError("claude CLI returned empty stdout. "
                          f"stderr: {err[:200] if log_reply else '(not shown)'}")

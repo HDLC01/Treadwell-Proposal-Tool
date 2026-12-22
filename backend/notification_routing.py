@@ -28,8 +28,8 @@ THREE RULES ON TOP OF THE TABLE (decisions 7 and 19 on #967):
 HOW ITS URGENT EMAIL GOES (#977, `email` on the rule; bell_email and notification_store read it):
 
   ""       the Urgent email: 15 minutes unread, held by Quiet hours, sent by the portal.
-  "night"  the same, but never held by Quiet hours (decision 9 on #967: ACH refused and a signed
-           contract not built go at once, day or night).
+  "night"  the same, but never held by Quiet hours, and due at once inside them (decision 9 on
+           #967: ACH refused and a signed contract not built go at once at night).
   "system" a System alert: emailed at once, day or night, through the tool's own minimal email
            path (system_email), so it reaches the admin even with the portal down (decision 22).
 """

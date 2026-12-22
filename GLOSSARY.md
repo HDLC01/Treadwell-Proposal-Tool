@@ -130,7 +130,7 @@ The email sent for an Urgent notification still unread 15 minutes after the Bell
 _Avoid_: Alert email, reminder (that is the Follow-up cadence)
 
 **System alert**:
-An Urgent notification for the System alerts list only, about the tools themselves rather than a Project: the Claude sign-in expired, the Raken or Google calendar sign-in expired, BasisBoard cut us off, the portal down 30 minutes, the portal's follow-up worker stopped, or no backup finished for 14 hours. It is emailed at once, day or night, straight from the tool through its own Resend key, so it still goes when the portal is down. One per outage; when the source works again the card is closed and an Info line says so. The admin's other items ride the same list: Normal for the morning Raken refresh failing and a new account's first sign-in, Info for a role or access change (#977).
+An Urgent notification for the System alerts list only, about the tools themselves rather than a Project: the Claude sign-in expired, the Raken or Google calendar sign-in expired, BasisBoard cut us off, BasisBoard or the portal down 30 minutes, the portal's follow-up worker stopped, or a scheduled backup (12 PM and 4 PM on weekdays) that left no success stamp 2 hours after its start. It is emailed at once, day or night, straight from the tool through its own Resend key, so it still goes when the portal is down. One per outage; when the source works again the card is closed and an Info line says so. The admin's other items ride the same list: Normal for the morning Raken refresh failing and a new account's first sign-in, Info for a role or access change, a change to a Notification role list included (#977).
 _Avoid_: Error, incident, outage email
 
 **Staff-event outbox**:

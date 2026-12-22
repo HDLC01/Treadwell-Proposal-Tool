@@ -20,6 +20,10 @@ THE SWITCHES:
   BELL_SYSTEM_EMAIL_ENABLED on | off (default ON; staging's compose keeps it OFF unless the box's
                             .env switches it on, and even then only BELL_WORKER_ONLY's fixture
                             users are emailed: bell_email applies BELL_URGENT_EMAIL_NEEDS_ONLY)
+  TOOL_PUBLIC_URL           the tool's address for the email's link (default prod's; staging's
+                            compose sets staging's)
+
+A key or From address left unset is logged once per process, so a forgotten setting is seen.
 
 The body is plain text (no HTML, so nothing in a card's words can become markup), with a link to
 the tool's Admin page. Logs carry fixed text and the status code, never an address, a subject or a
@@ -36,6 +40,7 @@ log = logging.getLogger("treadwell.system_email")
 RESEND_URL = "https://api.resend.com/emails"
 TIMEOUT_S = 10
 TOOL_URL_DEFAULT = "https://proposals.wetreadwell.com"
+_TOLD: Dict[str, bool] = {"unset": False}
 
 
 def _on(name: str, default: str) -> bool:
@@ -89,7 +94,13 @@ def send(to: str, title: str, body: str = "", link: str = "", *,
          post: Optional[Callable[[Dict[str, Any]], int]] = None) -> bool:
     """Email one person one System alert. Answers whether Resend took it. Never raises."""
     addr = str(to or "").strip().lower()
-    if not addr or "@" not in addr or not configured():
+    if not addr or "@" not in addr:
+        return False
+    if not configured():
+        if not _TOLD["unset"]:
+            _TOLD["unset"] = True
+            log.warning("system alert email not sent: SYSTEM_ALERT_RESEND_KEY or SYSTEM_ALERT_FROM "
+                        "is not set on this server")
         return False
     subject = "System alert: " + " ".join(str(title or "").replace("\r", " ").replace(
         "\n", " ").split())[:150]
