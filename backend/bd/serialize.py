@@ -58,6 +58,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .auth import may_change_entry
+from .call_check import redo_state
 from .bizdate import iso_date, to_iso_central
 from .matching import filled_detail
 
@@ -442,6 +443,7 @@ INTERACTION_SELECT = (
     " cc.interaction_id as check_id, cc.accepted_at as check_accepted_at, cc.accepted_by as check_accepted_by,"
     " ab.name as check_accepted_by_name, cc.edited_at as check_edited_at, cc.edited_by as check_edited_by,"
     " eb.name as check_edited_by_name, cc.first_transcript as check_first_transcript,"
+    " cc.transcript_changed as check_transcript_changed, cc.redo_at as check_redo_at,"
     " hs.id as held_id, hs.action as held_action, hs.due_date as held_due_date, hs.reason as held_reason,"
     " hs.promised as held_promised, sr.done_at as summary_done_at"
     " from interactions i"
@@ -486,10 +488,16 @@ def call_check(row: Row, viewer: Any = None) -> dict | None:
     Accept, else None. `summary_coming`: Claude's summary is still to be written (a transcript, no summary,
     and the summary worker not done with the call). `edited_by` / `edited_at`: the last person to edit its summary,
     held step or transcript, and when (#1097, "Edited by"); `first_transcript`: the transcript as the machine made
-    it, kept the first time a person changed it, else None. Both are for everyone who can read the call."""
+    it, kept the first time a person changed it, else None. Both are for everyone who can read the call.
+    `redoing`: the summary still to be written was asked for with Redo summary (#1098), so the call says Claude is
+    writing a NEW summary. `can_redo`: may `viewer` press Redo summary now (they may edit the call, and its
+    transcript was edited since the summary worker last finished with it: call_check.redo_state "ready")."""
     if row.get("check_id") is None:
         return None
     held = None
+    state = redo_state(row.get("transcript"), row.get("summary"), row.get("summary_done_at"),
+                       bool(row.get("check_transcript_changed")))
+    can_check = may_change_entry(viewer, row.get("user_id"))
     if row.get("held_id") is not None:
         held = {"id": row["held_id"], "action": row["held_action"], "due_date": iso_date(row.get("held_due_date")),
                 "reason": row.get("held_reason") or "", "promised": bool(row.get("held_promised"))}
@@ -502,10 +510,11 @@ def call_check(row: Row, viewer: Any = None) -> dict | None:
         "edited_by": user_ref(row["check_edited_by"], row.get("check_edited_by_name"))
         if row.get("check_edited_by") is not None else None,
         "first_transcript": row.get("check_first_transcript") or None,
-        "can_check": may_change_entry(viewer, row.get("user_id")),
+        "can_check": can_check,
         "held_step": held,
-        "summary_coming": bool((row.get("transcript") or "").strip()) and not (row.get("summary") or "").strip()
-        and row.get("summary_done_at") is None,
+        "summary_coming": state == "queued",
+        "redoing": state == "queued" and row.get("check_redo_at") is not None,
+        "can_redo": can_check and state == "ready",
     }
 
 

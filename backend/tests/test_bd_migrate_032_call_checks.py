@@ -24,6 +24,10 @@ import _bd_db
 from bd.ops import cutover, fixture_seed
 
 FILE = "032_call_checks.sql"
+# Later migrations that change call_checks (035 Redo summary, #1098): they need 032 first, so they run after it.
+LATER = ("035_call_redo.sql",)
+CHECK_COLUMNS = ["interaction_id", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript",
+                 "created_at"]
 
 
 @pytest.fixture
@@ -37,7 +41,8 @@ def _before_032(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if path.name != FILE:          # every other migration, a later one too (033 and on)
+        # Every other migration, a later one too (033 and on), but not those that change call_checks (LATER).
+        if path.name != FILE and path.name not in LATER:
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 
@@ -77,15 +82,15 @@ def test_032_adds_the_check_table_marks_every_recorded_call_checked_and_keeps_ev
                   for t in ("users", "companies", "contacts", "interactions")}
         recs = conn.execute("select id, contact_id, interaction_id, action, source, status from bd.ai_recommendations"
                             " order by id").fetchall()
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db) == [FILE, *LATER]
     with _bd_db.connect(fresh_db) as conn:
         for t, rows in before.items():
             assert conn.execute("select * from bd.%s order by 1" % t).fetchall() == rows, t
         assert conn.execute("select id, contact_id, interaction_id, action, source, status from bd.ai_recommendations"
                             " order by id").fetchall() == recs
         assert conn.execute("select bool_and(promised = false) from bd.ai_recommendations").fetchone()[0] is True
-        assert _columns(conn, "call_checks") == [
-            "interaction_id", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "created_at"]
+        # 032's own columns first (035 adds two after them).
+        assert _columns(conn, "call_checks")[:len(CHECK_COLUMNS)] == CHECK_COLUMNS
         # Both providers' calls are checked, by nobody; a typed call and a phone system's have no check.
         rows = conn.execute("select interaction_id, accepted_at is not null, accepted_by from bd.call_checks"
                             " order by interaction_id").fetchall()
@@ -154,7 +159,6 @@ def test_the_test_reset_and_the_cut_over_know_the_table():
     assert tables.index("call_checks") < min(tables.index(t) for t in ("interactions", "users"))
     assert "call_checks" not in fixture_seed.IDENTITY_TABLES
     t = next(t for t in cutover.TOOL_ONLY_TABLES if t.tool == "call_checks")
-    assert [c for c, _type in t.columns] == [
-        "interaction_id", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "created_at"]
+    assert [c for c, _type in t.columns][:len(CHECK_COLUMNS)] == CHECK_COLUMNS
     recs = next(t for t in cutover.MAP if t.tool == "ai_recommendations")
     assert ("promised", cutover.BOOL) in recs.tool_only
