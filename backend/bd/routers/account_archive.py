@@ -22,8 +22,9 @@ a Friday build and an archive never cross.
 
 ARCHIVE: every OPEN task of every person there on this week's list or a later one (next week's, once the
 Friday run has made it) is snoozed with closed_by_archive, so This Week reads the row as taken off
-"Archived" (WeekRow.taken_off) and it stays in the week's total, not done. Done rows stay done. A company
-already archived changes nothing and logs nothing.
+"Archived" (WeekRow.taken_off) and it stays in the week's total, not done. Done rows stay done. Its Custom
+cadence return weeks are deleted (#1107), on every list. A company already archived changes nothing and logs
+nothing.
 RESTORE: clears the archive and stores the Central restore day in companies.cadence_from (#1018 starts the
 cadence from it). The tasks the archive took off on this week's list or a later one open again (an earlier
 week's stay off, still marked, so that week still reads "Archived"); once next week's Friday batch is built
@@ -43,7 +44,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path
 
-from .. import auth, bizdate, db, errors, paging, serialize, web, weekly
+from .. import auth, bizdate, db, errors, paging, return_weeks, serialize, web, weekly
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_NOT_FOUND, FIX, TEXT_DEFAULT_MAX, account_owner,
                                 lock_companies, too_long)
@@ -121,6 +122,14 @@ def archive_account(company_id: str = Path(alias="id"), body: Any = Body(None),
                 "update tasks t set status = 'snoozed', closed_by_archive = true from task_batches b"
                 " where b.id = t.batch_id and t.contact_id = any(%s) and t.status = 'open' and b.week_start >= %s"
                 " returning t.id", (ids, this_week)).fetchall()]
+            # Its Custom cadence return weeks go with it (#1107): Restore starts fresh from the restore day. A row
+            # Custom cadence took off would still say "Back the week of" a week that no longer comes, so the
+            # archive takes it as its own: it reads "Archived", and Restore opens it like the rest.
+            taken_off += [r["id"] for r in conn.execute(
+                "update tasks t set closed_by_archive = true, custom_cadence = false from task_batches b"
+                " where b.id = t.batch_id and t.contact_id = any(%s) and t.status = 'snoozed' and t.custom_cadence"
+                " and b.week_start >= %s returning t.id", (ids, this_week)).fetchall()]
+            return_weeks.delete(conn, cid)
             _log(conn, me, ARCHIVED, "archived", company, ids, sorted(taken_off), reason)
         elif not on and archived:
             back = [r["id"] for r in conn.execute(

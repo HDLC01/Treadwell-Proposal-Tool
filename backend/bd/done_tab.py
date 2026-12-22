@@ -5,7 +5,7 @@ ONE LINE PER COMPANY whose LATEST ROW on any This Week list is done. The latest 
 groups them, bd/routers/week.py _row_tasks: one owner's week at one company, the "Due now" group for maintenance
 tasks, else one batch) of the company's latest task: the latest week, then the task made last (a Give me another
 row after the Friday batch, a carried copy on the next week's list). Its status is company_facts.row_status of its
-tasks. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or Give
+tasks. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or Give
 me another) takes the company off the tab, and a company Done in two weeks is listed once, from the later week.
 Newest `done_at` first (sort=name: by name), ties by company id.
 
@@ -26,7 +26,10 @@ Newest `done_at` first (sort=name: by name), ties by company id.
       BD           due_again_from: the earliest next_due_date of its BD people (a person never reached has none).
       waiting      "Due, waiting for a spot on the 10": the back week has come (it is this week or earlier), or
                    the due date has passed (before today), or nobody there has a due date.
-    Nothing here can be edited (D4).
+      return_week  the return week on the line's list (#1108, Custom cadence): when one is set it is when the
+                   company comes back, the line reads "Back on This Week the week of <date>" and is not
+                   waiting. Every list's return weeks ride `return_weeks`, as on the other tabs.
+    Nothing here can be edited (D4); a return week is changed or cleared on the contact page or the BD tab.
 
 Not listed: a company archived (companies.archived_at, #1017), merged into another (companies.merged_into, kept as
 a guard although a merge moves the people and so their tasks) or deleted (its tasks go with its people). No
@@ -37,7 +40,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, no_answer, return_weeks, serialize
 from .auth import has_role, is_admin
 from .contacts_service import account_owner_refs, account_owners
 
@@ -114,6 +117,9 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
     ids = [r["id"] for r in rows]
     people = {tab: account_owners(conn, ids, tab) for tab in ("bd", "maintenance")}
     owner_of = account_owner_refs(conn, ids)
+    # The company's No-answer email (#991): it stays due after Done, so the line says "Email to write".
+    emails = no_answer.load(conn, ids, me.get("id"))
+    back_on = return_weeks.for_companies(conn, ids)        # the return weeks there (#1108)
     today = bizdate.today_central()
     items = []
     for r in rows:
@@ -125,5 +131,6 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
         field = "maintenance_due_date" if tab == "maintenance" else "next_due_date"
         back = comes_back(tab, [p[field] for p in ps], r["week_start"], r["start_week"], today)
         items.append(serialize.done_account(r, tab, owner, others, ps, owner_of[r["id"]], back,
-                                            may_undo(me, r, today)))
+                                            may_undo(me, r, today), emails.get(r["id"], {}).get("email"),
+                                            back_on.get(r["id"])))
     return int(total), items

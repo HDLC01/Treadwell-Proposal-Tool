@@ -24,7 +24,7 @@
  * picked.
  *
  *   BDCall.open({contact, task, mode, focusOutcome, startedAt, recommendation, missed, interaction,
- *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded})
+ *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded, noAnswerPopup, noAnswer})
  *       recorded {interaction, kept} (Record a Call, #885): the call is already filed, and its
  *       transcript has said how it went. The sheet opens on the call tiles with that outcome pressed
  *       ("Picked from the recording."): Save (or the same tile, or closing) keeps it, another tile
@@ -41,7 +41,14 @@
  *       person picked) | "decide" (straight to the saved state for a recommendation and/or a
  *       missed call; `interaction` {kind, outcome, occurred_at} is optional and only names the
  *       call: "Voicemail on Mon, Nov 2").
- *       onChange({type: "saved" | "confirmed" | "closed", result}).
+ *       onChange({type: "saved" | "confirmed" | "closed", result, noAnswer, iid}).
+ *       noAnswer (#990) is the saved entry's company's No-answer email as the server last answered it
+ *       (the POST's or PATCH's `no_answer_email`, or null) and iid the saved entry's id: This Week and
+ *       the contact page open the email once the sheet has closed when it is due, for_me, and its id is iid.
+ *       noAnswerPopup (This Week and the contact page, #992, which open that pop-up): while the email is
+ *       due for this entry, whoever's it is, the sheet hides its own "Send a follow-up?" card (one
+ *       question, not two). noAnswer: with `recorded`, the company's No-answer email as the page last
+ *       read it (the call is already filed, so no POST answers it).
  *   BDCall.close(); BDCall.isOpen();
  *   BDCall.decide(el, {contact, recommendation, missed, interaction, aiEnabled, canSend, onChange,
  *                      size})
@@ -98,6 +105,12 @@
     no_answer: "no answer", meeting: "a meeting", hosted: "a hosted event" };
 
   function isMissed(o) { return o === "voicemail" || o === "no_answer"; }
+  /** The No-answer email (#990) is due for the entry this sheet saved, on a page that opens it as a pop-up
+   *  (noAnswerPopup): the sheet's own follow-up card hides. */
+  function noAnswerDue(f) {
+    var na = f.noAnswer;
+    return !!(f.o.noAnswerPopup && na && na.state === "due" && f.iid != null && na.id === f.iid);
+  }
   function isMessage(o) { return BD.isMessageKind(o); }
   /** Which tiles stand for a saved outcome: "call", "meeting" or "message". */
   function tileSetOf(o) { return o === "meeting" || o === "hosted" ? "meeting" : isMessage(o) ? "message" : "call"; }
@@ -143,6 +156,8 @@
   /** The one inline editor for a next step: "Next step", When (In a week / In a month / In 3
    *  months / Pick a date), "<Name> asked for this date", Save and Cancel. It renders into `el`
    *  and calls onSave({action, date, promised}) or onCancel(); it never sends anything itself.
+   *  `keepDay` (the held step of a Recorded call, #1097): the day it opened with may stay as it is,
+   *  even when it is past or there is none, so only the words change.
    *  Returns {save()} (true when it saved) so a pinned button can save an open editor first. */
   function stepEditor(el, opts) {
     var o = opts || {};
@@ -180,8 +195,9 @@
     function save() {
       var action = st.action.trim();
       if (!action) { st.err = "Say what to do next."; draw(); focus('[data-field="recaction"]'); return false; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(st.date)) { st.err = "Pick a date."; draw(); focus('[data-chip="pick"]'); return false; }
-      if (t && st.date < t) { st.err = "Pick today or a later day."; draw(); focus('[data-field="recdate"]'); return false; }
+      var kept = !!o.keepDay && st.date === String(o.date || "");
+      if (!kept && !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) { st.err = "Pick a date."; draw(); focus('[data-chip="pick"]'); return false; }
+      if (!kept && t && st.date < t) { st.err = "Pick today or a later day."; draw(); focus('[data-field="recdate"]'); return false; }
       if (typeof o.onSave === "function") o.onSave({ action: action, date: st.date, promised: st.promised });
       return true;
     }
@@ -275,6 +291,7 @@
     this.savedStep = null;             // {action, date} once confirmed
     this.editor = null;
     this.last = null;                  // the last API answer
+    this.noAnswer = null;              // the company's No-answer email, as the last POST or PATCH answered it (#990)
     this.finished = false;             // the bar closed the sheet
     this.focusSel = null;
     this.logPast = !!this.o.logPast;   // Day and Minutes above the tiles (logged after the fact)
@@ -297,7 +314,8 @@
       // Its words come from the transcript (call_summary.py picks up only a call with no summary): the
       // box offers no note to type, which would stop them. A recording with no speech keeps the note.
       this.autoSummary = !!(ri.transcript && String(ri.transcript).trim());
-      this.fuOn = isMissed(this.outcome) && this.canSend;
+      this.noAnswer = this.o.noAnswer || null;
+      this.fuOn = isMissed(this.outcome) && this.canSend && !noAnswerDue(this);
     }
     if (this.mode === "decide" || this.fuOnly) {
       var rec = this.o.recommendation || null;
@@ -347,7 +365,7 @@
 
   Flow.prototype.emit = function (type) {
     if (typeof this.o.onChange === "function") {
-      try { this.o.onChange({ type: type, result: this.last }); } catch (e) { if (window.console) console.error(e); }
+      try { this.o.onChange({ type: type, result: this.last, noAnswer: this.noAnswer, iid: this.iid }); } catch (e) { if (window.console) console.error(e); }
     }
   };
 
@@ -773,7 +791,8 @@
       f.savedDir = isMessage(f.outcome) ? (i.direction || f.msgDir) : null;
       f.rec = (r && r.recommendation) || null;
       f.recState = f.rec ? "pending" : "none";
-      f.fuOn = !!(r && r.missed_call) && f.canSend;
+      f.noAnswer = (r && r.no_answer_email) || null;
+      f.fuOn = !!(r && r.missed_call) && f.canSend && !noAnswerDue(f);
       f.focusSel = TOUCH[f.outcome] ? '[data-field="note"]' : '[data-act="change-outcome"]';
       render(f, host);
       f.emit("saved");
@@ -798,13 +817,14 @@
       f.savedDir = isMessage(key) ? f.msgDir : null;
       f.meetingSet = false; f.meetingSetSaved = false;
       if (r && r.recommendation) { f.rec = r.recommendation; f.recState = "pending"; f.custom = null; }
-      f.fuOn = isMissed(key) && f.canSend;
+      f.fuOn = isMissed(key) && f.canSend && !noAnswerDue(f);
       if (!f.fuOn) { f.channel = null; }
       f.focusSel = '[data-act="change-outcome"]';
       render(f, host);
       f.emit("saved");
     };
-    f.req("PATCH", BDApi.path("interactions", f.iid), patchFor(key, f.msgDir)).then(function () {
+    f.req("PATCH", BDApi.path("interactions", f.iid), patchFor(key, f.msgDir)).then(function (pr) {
+      if (pr && "no_answer_email" in pr) f.noAnswer = pr.no_answer_email || null;
       var k = f.kept;
       if (wasTouch && !nowTouch && k && (k.next_step || k.next_step_date || k.promised_date)) {
         return f.req("PATCH", BDApi.path("contacts", c.id), k);

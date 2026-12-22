@@ -67,6 +67,30 @@
  * an ordinary logged call in History, its words under the Transcript toggle and, once Claude has read
  * it (the call summary, #848), its two or three lines on top as the entry's text.
  *
+ * CHECK THE CALL (#1096). A Recorded call filed after the release waits for its salesperson's check: to the
+ * person who may check it (i.check.can_check: the one who logged it, or a BD admin) its History entry is a
+ * check box, "Waiting for you to check", with Claude's Call summary, the next step Claude suggests (held:
+ * it goes nowhere until Accept) and Accept (one click, no confirm: POST /api/bd/interactions/{id}/accept).
+ * Anyone else sees the call as before.
+ *
+ * EDIT THE CALL (#1097, GLOSSARY.md "Edited by"). Each part of the check box has an Edit, one part at a time
+ * (S.editing = the call, S.editPart = summary | step | transcript): the Call summary and the transcript in a text
+ * box (PATCH /api/bd/interactions/{id}), the held step in BDCall's step editor (PATCH {"held_step"}). The
+ * transcript sits in the box, under its toggle. On a Recorded call the entry's own Edit (after Accept, or for
+ * anyone who may edit it) has the Call summary and the transcript. Saving an edit keeps the call waiting. Once
+ * anything was edited, everyone reading the call sees "Edited by <name>" and when, and the first transcript under
+ * a First transcript toggle in the transcript.
+ *
+ * REDO SUMMARY (#1098, GLOSSARY.md "Redo summary"). Once a person fixed the transcript since Claude last wrote the
+ * summary (i.check.can_redo: the person who may edit the call), the call has Redo summary: beside Accept in the
+ * check box, or under an accepted call. It asks the server to have Claude write the summary and next step again
+ * (POST /api/bd/interactions/{id}/redo-summary); the summary worker does it, so the call says "Claude is writing a
+ * new summary." (i.check.redoing) until it lands, and has no Accept meanwhile (the server refuses one: nothing new
+ * to check yet). While any call on the page says so (pressed here, in another tab, or by someone else) the page
+ * reads History again every few seconds for a few minutes, then once a minute for most of an hour (Claude's retry
+ * waits), and draws only the entries that changed, never one being edited (watchRedo). The new summary waits for
+ * Accept like the first one.
+ *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
@@ -88,6 +112,8 @@
  * the save sends that call's id back (or null), and the way back from Google is &draft=contact.
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
+ * The sheet itself is the shared draft pop-up (bd-draft.js, window.BDDraft, #989), which This Week loads
+ * too: this page decides whether it may open, hands it the routes above, and puts focus back.
  * CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7). While the email is an Unconfirmed email, both
  * buttons stay on but read "Confirm the email first" and open the email's confirm box (BD.unconfirmed)
  * by the button, never the sheet and never Connect Gmail; so does arriving with &draft= (the Contacts
@@ -101,31 +127,44 @@
  * typed are kept for after the restore) and the envelope opens no Gmail window; either way the refusal is a
  * toast and the page reads the contact again, so the archived notice shows with focus on it.
  *
- * FIND EMAIL (#998, spec #947). In the header's action row, straight after Draft email (Hanz,
- * 2026-12-15), for a person with can.edit_contact on a contact that is not archived and is missing an
- * email or phone, while Find email is on (the contact's find_email is null with its switch off): a button
- * that names what is missing, "Find email", "Find phone" or "Find email and phone". Pressing it starts a
- * web search (POST /api/bd/contacts/{id}/find-email); the same button then stays where it is, off and
- * busy with a spinner and "Searching...", and one line in Draft email's hint slot under the row says it
- * takes about a minute. The page stays usable and checks GET /api/bd/contacts/{id}/find-email every few
- * seconds, only while a search is open and the tab is shown, so the results appear on their own; the
- * line then says what the search the page watched came to ("Found 2 results on the web. See Details.",
- * nothing found, or why it failed), and Draft email's own reason drops its "or press Find email" so the
- * slot never gives two things to do; once nothing is missing the line goes. If a look is refused (the
- * contact gone, the sign-in ended) the button comes back and the line says the page lost track of it.
- * A press over the person's limits (#1001: 5 a minute, 50 a Central day; the server's 429) starts nothing:
- * the button and the box stay as they were and the line says the server's sentence ("That's a lot of
- * searches in a minute. Wait a minute and try again." / "You've used today's searches. Try again
- * tomorrow."), from either button, until a press starts a search.
- * Details shows a missing email or phone as "None" and nothing else.
- * The box of results sits in Details, under Email: "Check this is the right person
- * before you use it." across the top, then each found detail (the email, the phone shown the way the CRM
- * shows every phone, or the profile link), its source page as a link, and "Found on a page" or "A
- * guess" ("A guess, not found" for an email); every link opens in a new tab and only an http or https
- * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
- * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
- * USE AND NOT THEM (#999). Under each found detail, for the same people as Find (never a BD manager, never
- * on an archived contact): "Use this email" / "Use this phone" on an email or a phone (POST .../found-details/
+ * EMAIL TO WRITE (#991, spec #988). While the contact's company owes its No-answer email (GET's
+ * no_answer_email, state "due"; it stays due after the row was marked Done, until it is saved or they answer),
+ * the header says "Email to write", "Email to write (Avery's)" for anyone but its owner, and "To <name>" when it
+ * goes To someone else there. This Week's Add an email comes here with &add=email: Details opens and the focus
+ * goes to Edit details, READY to press. Nobody searches by hand since #1103 (the Nightly search is the only
+ * search), so arriving here never starts a search.
+ * THE NO-ANSWER EMAIL FROM THIS PAGE (#992). It works here as on This Week. Its owner (for_me) gets the button
+ * its `blocked` names beside "Email to write": Write the email (the pop-up, BDDraft, on the words kept in this
+ * tab under the same "noanswer:" key This Week uses), Add an email (Edit details here, or the person's own page
+ * with &add=email when the email is To someone else), Confirm the email first (the email's confirm box),
+ * Connect Gmail / Reconnect Gmail (Google, then back here with &noanswer=<id>, which opens the pop-up again),
+ * or the words "Gmail drafts are not set up on this server yet." Anyone else gets no button. The pop-up opens
+ * by itself once the after-a-call box closes when the entry just logged (the Log menu, the Call button, a
+ * suggestion, a recorded call) is the Unanswered try that made the email due for me, and on load when an
+ * email due for me was never shown (NoAnswer.shown), once. The after-a-call box is opened with noAnswerPopup,
+ * so its "Send a follow-up?" card hides while the email is due for that entry, for anyone logging; the page's
+ * own missed-call card hides while the company's email is due, for everyone. An "I sent it" email that
+ * reaches the count is the round's email (NoAnswer state "saved", kind own_email): nothing opens.
+ *
+ * FIND EMAIL (#998, spec #947; nightly only since #1103, spec #1102). Nobody searches by hand: the header has no
+ * Find button, no "Searching..." state and no line about how a search ended, the box has no Search again,
+ * and the page never polls a search. The Nightly search is the only search (its switch is Find email's: the
+ * contact's find_email is null with it off, and then there is no box). Details shows a missing email or
+ * phone as "None", and Draft email's reason is "Add an email address for <name> in Details first."
+ * RESULTS WAITING (#1104, spec #1102 S1). A missing email or phone with a found detail of that kind still to
+ * pick (the contact's results_waiting_email / _phone) reads "Found on the web, pick one" instead (BD.waiting:
+ * the caution style, the warning icon and words), a link to the box with the focus landing on it; Draft
+ * email's reason is then "Pick one of the emails found for <name> in Details first." A BD manager sees the
+ * same link, and the box read-only. Picking is the box's Use, which saves a confirmed value.
+ * The box of results sits in Details, under Email, once a search has ended or found something: "Check this
+ * is the right person before you use it." across the top, then each found detail (the email, the phone
+ * shown the way the CRM shows every phone, or the profile link), its source page as a link, and "Found on
+ * a page" or "A guess" ("A guess, not found" for an email); every link opens in a new tab and only an
+ * http or https link is ever a link. Then "Searched on", or a plain line when nothing was found or the
+ * search failed. A BD manager sees the box read-only. The state comes with the contact
+ * (GET /api/bd/contacts/{id}'s find_email) and with each Use / Not them answer.
+ * USE AND NOT THEM (#999). Under each found detail, for anyone who can edit the contact (never a BD manager,
+ * never on an archived contact): "Use this email" / "Use this phone" on an email or a phone (POST .../found-details/
  * {id}/use) writes it into Details, so Draft email comes on with an email, and the history gets "Email found
  * on the web" / "Phone found on the web" with who used it and a link to the page it came from. When Details
  * already holds another value (typed in meanwhile), the server refuses and the page asks "Replace Marisa's
@@ -140,6 +179,11 @@
  * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
  * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
  * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
+ * PICK THE OUTCOME (#993, spec #988). Until a transcript decides how a recorded call went, or a person picks it, its
+ * No answer is a placeholder and does not count as an Unanswered try (Interaction recording.transcribed_at and
+ * outcome_picked_at both null). Under it, for the person who may change the entry, "Not confirmed yet. How did it
+ * go?" offers Talked | Voicemail | No answer: one PATCH of the outcome, the person's pick, after which it counts (a
+ * No answer or Voicemail) and the No-answer email it makes due for me opens once.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -147,12 +191,24 @@
  * After every change the page re-reads the contact and its timeline, so what is on screen is what
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
+ * CUSTOM CADENCE AND THE RETURN WEEK (#1107, #1108; GLOSSARY.md "Custom cadence", "Return week"). The header's
+ * Custom cadence button (bronze, beside Done; it replaced Not this week) opens This Week's picker
+ * (BD.customCadence). On an open row this week, for whom the task routes let act on it, it takes the row off
+ * as This Week's button does (POST /api/bd/tasks/{id}/snooze); with no open row it sets the company's return
+ * week on the contact's owner's list (PUT /api/bd/contacts/accounts/{id}/return-week), for that salesperson
+ * or a BD admin (the contact's may_set_return_week), and only while none is set. While one is set (the
+ * contact's return_week) a line says "Back on This Week the week of Jan 11." with Change (the same picker)
+ * and Clear for those allowed, the line alone for anyone else. Clear reopens nothing. A row taken off reads
+ * "Taken off this week. Back the week of <date>." with Undo that week, as before.
+ *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
+ * PUT /api/bd/contacts/accounts/{id}/return-week,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
- * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email,
- * POST /api/bd/contacts/{id}/found-details/{id}/use | not-them; the call sheet's own (bd-call.js).
+ * GET /api/bd/users, GET /api/bd/settings,
+ * POST /api/bd/contacts/{id}/found-details/{id}/use | not-them | confirm-value | remove-value; the call
+ * sheet's own (bd-call.js).
  */
 (function () {
   "use strict";
@@ -174,6 +230,8 @@
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, "Not the right person"
     account: null,        // GET's `account` (#1017): its id, name, owner, people count and archive
+    rw: null,             // GET's `return_week` (#1108): the company's return week on the contact's owner's list
+    maySetRw: false,      // GET's `may_set_return_week` (#1108): may set, change or clear it there
     canClearDup: false, canAdd: false, canFreq: false,
     cadenceOnly: false,   // cadence and not edit_contact (the manager): only the cadence sheet
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
@@ -183,17 +241,9 @@
     editing: null,        // the id of the logged entry being edited in History, or null
     gmail: null,          // GET /api/bd/gmail's status (can.send only), or null when it was not read
     find: null,           // Find email's state (the contact's find_email), or null with its switch off
-    findTimer: null,      // the next look at an open search
     stale: false,         // refresh() read the contact while the person typed: the page waits to redraw (settled)
     audioGone: {},        // recorded calls whose audio the server no longer has (a transcript answered 404)
-    findWatched: false,   // this page saw a search open, so the header's line says how it ended
-    findInBox: false,     // the open search was started with the box's Search again, so the box stays
-    findLost: false,      // a look at the open search was refused (gone, signed out): the line says so
-    findRefused: "",      // the last press was over the person's limits (#1001): the line says the server's sentence
-    findPress: 0,         // counts Use / Not them presses and their answers: a look sent before one is stale
   };
-  /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
-  var DRAFT_KEY = "bd_gmail_draft";
   var root;
 
   function $(id) { return document.getElementById(id); }
@@ -212,7 +262,7 @@
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
-  /** May the signed-in person act on this week's task (Done, "Not this week")? The task routes'
+  /** May the signed-in person act on this week's task (Done, Custom cadence)? The task routes'
    *  rule (_salesperson_task): can.send, then a BD admin on anyone's list, else only the salesperson
    *  whose list it is on (open_task.owner_id). The contact's task can be on someone else's list. */
   function mayActOnTask() {
@@ -253,8 +303,11 @@
       S.c = d.contact;
       S.account = d.account || null;
       S.task = d.open_task || null;
+      S.rw = d.return_week || null;
+      S.maySetRw = d.may_set_return_week === true;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
+      S.na = d.no_answer_email || null;           // the company's No-answer email (#991)
       setFind(d.find_email);
       S.items = r[1].items || [];
     });
@@ -264,8 +317,9 @@
     S.stepEdit = false;
     S.suggest = false;
     S.editing = null;
+    S.editPart = null;
     S.stale = false;
-    return fetchContact().then(render);
+    return fetchContact().then(render).then(function () { watchRedo(true); });
   }
 
   /** Is the person in the middle of something on the page that a redraw would throw away: an entry,
@@ -416,8 +470,7 @@
       out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
-    // A maintenance row too (#1011: only Done closes a row, so nothing else would take it off).
-    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    // Custom cadence is the header's own button (#1108, mayCadence), never a second copy in this menu.
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -429,10 +482,25 @@
 
   /** The one-click Done (Hanz, 2026-12-14: "quick access ... on the individual contact"): while the
    *  company's row is open on this week's list, the same as This Week's Done (POST /tasks/{id}/done,
-   *  nothing logged). The same people and rows as "Not this week", a maintenance row included (#1011:
+   *  nothing logged). The same people and rows as Custom cadence, a maintenance row included (#1011:
    *  only Done closes a row; a logged call, meeting, email or text leaves it open). */
   function mayMarkDone() {
     return mayActOnTask() && !archived() && taskOpen();
+  }
+
+  /** The header's Custom cadence (#1107, #1108): on an open row for whom the task routes let act on it (a
+   *  maintenance row too, #1011), else with no return week set for whom may set one (the contact's
+   *  may_set_return_week). Never at an archived company. */
+  function mayCadence() {
+    if (archived()) return false;
+    if (mayActOnTask() && taskOpen()) return true;
+    return !S.rw && S.maySetRw;
+  }
+
+  function cadenceButton() {
+    return '<button type="button" class="btn btn-warn cd-cadence-btn" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName()) +
+      '" title="Pick when the company comes back on This Week. It does not count as done.">' + ico("clock", 18) +
+      "<span>Custom cadence</span></button>";
   }
 
   function doneButton() {
@@ -446,10 +514,10 @@
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayCadence()) actions += cadenceButton();
     if (mayMarkDone()) actions += doneButton();
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
-    actions += findButtonHtml();
     // An Unconfirmed email has no envelope until somebody confirms it (#1064 settled question 8), and an
     // Archived account none until it is restored (#1019).
     if (c.email && !c.unconfirmed_email && !c.archived_at && mailHref(c.email)) {
@@ -460,7 +528,6 @@
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="sms-out" href="sms:' + esc(sms) + '" aria-label="Text ' + esc(c.name) + '">' + ico("message", 20) + "</a>";
     }
     if (headDraftShown()) actions += headDraftWhyHtml();
-    actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary() && !archived(), c.company && c.company.name, "cd-pstar") +
@@ -469,9 +536,73 @@
       (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
         esc("Primary contact" + (c.company && c.company.name ? " at " + c.company.name : "")) + "</span></p>" : "") +
       '<p class="cd-sub">' + subHtml(c) + "</p>" +
-      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
+      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + naHtml(c) + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
       "</header>";
+  }
+
+  // ── Email to write (#991) ──────────────────────────────────────────────────────────────────
+  /** "Email to write" while the company's No-answer email is due: whose it is for anyone but its owner, and
+   *  who it goes To when that is someone else at the company. "" otherwise. */
+  function naHtml(c) {
+    var na = naDue();
+    if (!na) return "";
+    var who = na.for_me === true ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
+    var to = na.contact_id !== c.id && na.to && na.to.name ? '<span class="cd-na-to">' + esc("To " + na.to.name) + "</span>" : "";
+    return '<div class="cd-na" id="cd-na">' + BD.pill("warn", "Email to write" + who, "mail") + to + naActHtml(na, c) + "</div>";
+  }
+
+  /** The owner's button for the due email (#992, by its `blocked`), or the words when nothing can be pressed;
+   *  "" for anyone else, and at an archived account. */
+  function naActHtml(na, c) {
+    if (na.for_me !== true || !S.canSend || archived()) return "";
+    var to = (na.to && na.to.name) || "them", here = na.contact_id === c.id;
+    var b = function (act, cls, glyph, words, label, more) {
+      return '<button type="button" class="btn cd-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '"' +
+        (more || "") + ">" + ico(glyph, 18) + "<span>" + esc(words) + "</span></button>";
+    };
+    var a = function (rest, cls, glyph, words, label) {
+      return '<a class="btn cd-na-btn' + cls + '" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, rest)) +
+        '" aria-label="' + esc(label) + '">' + ico(glyph, 18) + "<span>" + esc(words) + "</span></a>";
+    };
+    switch (na.blocked || null) {
+      case null: return b("na-write", " btn-accent", "mail", "Write the email", "Write the email to " + to);
+      case "NO_EMAIL": case "BAD_EMAIL":
+        return here ? b("na-add", "", "plus", "Add an email", "Add an email for " + to)
+          : a("&add=email", "", "plus", "Add an email", "Add an email for " + to);
+      case "UNCONFIRMED_EMAIL":
+        return here && confirmFirst()
+          ? b("na-confirm", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first",
+            ' aria-haspopup="dialog" aria-expanded="false"')
+          : a("", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first");
+      case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
+      case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
+      // The header's Draft email already says Gmail is not set up beside its button: once is enough.
+      case "GMAIL_OFF": return headSaysGmailOff() ? "" : '<span class="cd-na-why">' + esc(NA_OFF) + "</span>";
+      default: return "";
+    }
+  }
+
+  /** Arrived from This Week's Add an email (&add=email): Details open and the focus on Edit details, ready to
+   *  press. No search starts (#1103: the Nightly search is the only search). The address forgets it. */
+  function takeAddEmail() {
+    if (BD.qs("add") !== "email") return;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("add");
+      history.replaceState(history.state, "", location.pathname + "?" + q.toString() + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    focusAddEmail();
+  }
+
+  /** Details open and the focus on Edit details (Add an email, here or from This Week): never a search. */
+  function focusAddEmail() {
+    var fold = $("cd-details-fold");
+    if (fold && !fold.open) fold.open = true;
+    var target = '#cd-details [data-act="edit"]';
+    var el = root.querySelector(target);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    focusOn(target, "#cd-det-h", "#cd-title");
   }
 
   // ── Record a Call (#884) ───────────────────────────────────────────────────────────────────
@@ -521,7 +652,7 @@
     var was = document.activeElement;
     window.BDCall.open({
       contact: S.c, task: null, recorded: { interaction: answer.interaction, kept: answer.step_before || null },
-      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
+      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, noAnswerPopup: true, noAnswer: S.na,
       returnFocus: function () {
         return was && was !== document.body && document.contains(was) && root.contains(was) ? was : callFocusTarget();
       },
@@ -558,10 +689,53 @@
     return S.canSend && mayEditEntry(i);
   }
 
+  /** Under a recorded call: what its transcript says (txStateHtml), then, while its outcome is not confirmed yet,
+   *  "How did it go?" (pickHtml, #993). */
+  function transcriptStateHtml(i) {
+    return txStateHtml(i) + pickHtml(i);
+  }
+
+  /** "Not confirmed yet. How did it go?" Talked | Voicemail | No answer, under a Record a Call recording whose
+   *  outcome nobody has confirmed (#993, spec #988 story 14): no transcript decided it (recording.transcribed_at)
+   *  and nobody picked it (recording.outcome_picked_at), so its No answer is only a placeholder and does not count
+   *  as an Unanswered try. For the person who may change the entry (mayTranscribe: the one who recorded it, or a BD
+   *  admin, with can.send) on a company that is not archived. A press is the person's pick (pickOutcome). */
+  var PICKS = [["answered", "Talked"], ["voicemail", "Voicemail"], ["no_answer", "No answer"]];
+  function pickHtml(i) {
+    var r = i.recording;
+    if (!r || r.transcribed_at || r.outcome_picked_at || i.kind === "note" || !mayTranscribe(i) || archived()) return "";
+    var hid = "cd-pick-h-" + i.id;
+    return '<div class="cd-tl-pick" data-pick="' + esc(i.id) + '"><p class="cd-tl-pick-q" id="' + esc(hid) + '">' +
+      "Not confirmed yet. How did it go?</p>" +
+      '<div class="seg cd-pick-seg" role="group" aria-labelledby="' + esc(hid) + '">' +
+      PICKS.map(function (p) {
+        return '<button type="button" data-act="pick-outcome" data-entry="' + esc(i.id) + '" data-outcome="' + p[0] + '">' +
+          esc(p[1]) + "</button>";
+      }).join("") + "</div></div>";
+  }
+
+  /** The person's pick of how a recorded call went (#993): one PATCH of its outcome, which the server records as a
+   *  pick (recordings.mark_picked), so a No answer or Voicemail now counts as an Unanswered try. When that try made
+   *  the company's No-answer email due for me, its pop-up opens once, as after the after-a-call box. */
+  var PICK_WORDS = { answered: "Talked", voicemail: "Voicemail", no_answer: "No answer" };
+  function pickOutcome(btn) {
+    var id = Number(btn.getAttribute("data-entry")), outcome = btn.getAttribute("data-outcome");
+    if (!PICK_WORDS[outcome]) return;
+    setBusy(btn, true);
+    Api.patch(Api.path("interactions", id), { kind: "call", outcome: outcome }).then(function (ans) {
+      var na = noAnswerFor({ noAnswer: ans && ans.no_answer_email, iid: id });
+      return reload().then(function () {
+        focusOn('[data-act="play"][data-entry="' + id + '"]', '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast("Saved: " + PICK_WORDS[outcome] + ".", { kind: "ok" });
+        if (na) openNoAnswer(na, false);
+      });
+    }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
   /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
    *  it is made, "No speech in the recording." once it was made with nothing in it, or, when the
    *  server no longer has the audio (the 90-day cleanup, or a file lost), that no transcript can be made. */
-  function transcriptStateHtml(i) {
+  function txStateHtml(i) {
     var r = i.recording;
     if (!r || i.kind === "note") return "";
     if (r.transcribed_at) {
@@ -630,12 +804,44 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week ("Not this week"), with Undo while the week lasts. Undo only for who may put
-   *  the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
+  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back on This Week the week of
+   *  Dec 28." for a row Custom cadence took off while its company has a return week (#1108: this one line
+   *  then carries the return week's Change and Clear too, rwButtons), "Taken off this week. Back the week of
+   *  Dec 28." with only the task's snoozed_until (#1107), and "Taken off this week." for one an old Not this
+   *  week took off or whose return week was cleared. Undo only for who may put the row back (mayActOnTask:
+   *  the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
-    return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>Taken off this week.</span>' +
-      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
+    var rw = rwOnOffLine();
+    var back = rw ? BD.backOnWords(S.rw.week_start, S.today)
+      : S.task.custom_cadence && S.task.snoozed_until ? BD.backWords(S.task.snoozed_until, S.today) : "";
+    var words = "Taken off this week." + (back ? " " + back + "." : "");
+    return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>' + esc(words) + "</span>" +
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") +
+      (rw ? rwButtons() : "") + "</div>";
+  }
+
+  /** Does the Taken off line say the return week (a row Custom cadence took off, while one is set)? Then it is
+   *  the one line about it, and returnWeekHtml draws nothing. */
+  function rwOnOffLine() {
+    return !!(S.rw && S.task && S.task.status === "snoozed" && S.task.custom_cadence && S.canSend && !archived());
+  }
+
+  /** The company's return week on the contact's owner's list (#1108): "Back on This Week the week of Jan 11.",
+   *  with Change and Clear for that salesperson or a BD admin (may_set_return_week), the line alone for anyone
+   *  else. Another salesperson's return week at the company is theirs, and not shown here. */
+  function returnWeekHtml() {
+    if (!S.rw || archived() || rwOnOffLine()) return "";
+    return '<div class="cd-off cd-rw" id="cd-rw"><span class="cd-off-text">' + ico("clock", 16) +
+      esc(BD.backOnWords(S.rw.week_start, S.today) + ".") + "</span>" + rwButtons() + "</div>";
+  }
+
+  /** The return week's Change and Clear, named for the company, for whom may change it (may_set_return_week). */
+  function rwButtons() {
+    if (!S.maySetRw) return "";
+    var co = companyName();
+    return '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-change" aria-label="' + esc("Change when " + co + " comes back") + '">Change</button>' +
+      '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-clear" aria-label="' + esc("Clear when " + co + " comes back") + '">Clear</button>';
   }
 
   /** This week's row is done, here or on This Week (#1011): "Done by Avery Quill · Mon, Nov 30" (who
@@ -751,7 +957,7 @@
       // so decide gets no `missed`; the call itself still words "After a voicemail on Mon, Nov 2".
       drawDecide(callHost(host, "decide"), {
         contact: c, recommendation: S.rec, missed: null, interaction: interactionOf(S.missed ? S.missed.interaction_id : S.rec.interaction_id),
-        aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg",
+        aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg", noAnswerPopup: true,
       });
       // Call keeps the red, on its own row under BDCall's Confirm / Change / Dismiss (outside
       // BDCall's host, so a redraw of the suggestion never takes it away).
@@ -796,12 +1002,13 @@
     return hit;
   }
 
-  /** The missed-call follow-up under the step (salesperson, admin; one per call). */
+  /** The missed-call follow-up under the step (salesperson, admin; one per call). Hidden while the company's
+   *  No-answer email is due (#992), whoever's it is: one question, not two. */
   function mountFollowup() {
     var slot = $("cd-fu-slot");
     if (!slot) return;
     var m = S.missed;
-    if (!m || m.followup_sent || !S.canSend || archived() || S.stepEdit) { slot.hidden = true; slot.innerHTML = ""; return; }
+    if (!m || m.followup_sent || !S.canSend || archived() || S.stepEdit || naDue()) { slot.hidden = true; slot.innerHTML = ""; return; }
     slot.hidden = false;
     drawFollowup(callHost(slot, "followup"), {
       interactionId: m.interaction_id, contact: S.c, canSend: S.canSend, onDone: onFollowupDone,
@@ -877,7 +1084,12 @@
    *  it saved in its own toast; this page only moves the focus to what is there now. */
   function onCallChange(ev) {
     var type = ev && ev.type;
+    var na = noAnswerFor(ev), seq = ++naSeq;
     return refresh().then(function () {
+      // The No-answer email this entry made due opens once the after-a-call box has closed (#992), as the
+      // box's latest answer has it (changed to Answered meanwhile, there is none).
+      if (na && seq === naSeq && !(window.BDCall && window.BDCall.isOpen())) { naPending = null; openNoAnswer(na, false); return; }
+      if (type === "closed" && seq === naSeq && naTakePending()) return;
       if (type === "confirmed") focusOn(hasStep() ? '[data-act="step-change"]' : '[data-act="suggest"]', "#cd-next-h");
       // The redraw replaced the focused element (the Call button the sheet came from): put focus
       // back on the page, never on <body>.
@@ -893,6 +1105,149 @@
       return Array.prototype.filter.call(document.querySelectorAll(sel), function (n) { return n.getClientRects().length > 0; })[0] || null;
     };
     return pick('[data-act="call"]') || pick('[data-act="log-menu"]') || $("cd-title");
+  }
+
+  // ── The No-answer email (#992, spec #988; NoAnswer in docs/bd/api-contract.md) ───────────────
+  var NA_OFF = "Gmail drafts are not set up on this server yet.";
+  /** What a due email's `blocked` lets the pop-up do: Claude can write it (the save then asks for Gmail). */
+  var NA_WRITABLE = { GMAIL_NOT_CONNECTED: true, GMAIL_ENDED: true };
+  var naOpened = {}, naAsking = {}, naSeq = 0;
+  /** An email that was to open by itself while a call box was open: it opens once that box closes. */
+  var naPending = null;
+
+  /** The company's No-answer email while it is due, else null. */
+  function naDue() { var na = S.na; return na && na.state === "due" ? na : null; }
+
+  /** May the pop-up open on this due email: mine, the account awake, and its words can be written now. */
+  function naWritable(na) {
+    return !!na && na.for_me === true && S.canSend && !archived() && (!na.blocked || NA_WRITABLE[na.blocked] === true);
+  }
+
+  /** The No-answer email an after-a-call event should open (due, mine, and made due by the entry just
+   *  saved), or null. */
+  function noAnswerFor(ev) {
+    var na = ev && ev.noAnswer;
+    if (!na || na.state !== "due" || !naWritable(na) || ev.iid == null || na.id !== ev.iid) return null;
+    return naOpened[na.id] ? null : na;
+  }
+
+  /** The way back from Google: this page, with the email that opens again (&noanswer=<id>). */
+  function naReturnTo(na) {
+    return "/bd/contact.html?id=" + encodeURIComponent(S.id) + (fromWeek() ? "&from=week" : "") + "&noanswer=" + encodeURIComponent(na.id);
+  }
+
+  function naButton() { return root.querySelector('[data-act="na-write"]'); }
+
+  /** The pop-up for `na`: opened by itself (`byButton` false: once per email on this page) or by Write the
+   *  email (any time, on the words kept in this tab). `keepToasts`: back from Google, where the Gmail result
+   *  must still be read. Saving leaves the row open; the Saved view offers "Mark <Company> Done". */
+  function openNoAnswer(na, byButton, keepToasts) {
+    if (!window.BDDraft || window.BDDraft.isOpen() || naAsking[na.id] || (!byButton && naOpened[na.id])) return;
+    naAsking[na.id] = true;
+    var to = na.to || {};
+    var home = function () { return naButton() || callFocusTarget(); };
+    BD.gmail.status().then(function (g) {
+      delete naAsking[na.id];
+      var callOpen = !!(window.BDCall && window.BDCall.isOpen());
+      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || callOpen) {
+        if (!byButton && !naOpened[na.id] && callOpen) naPending = na.id;
+        return;
+      }
+      if (naPending === na.id) naPending = null;
+      naOpened[na.id] = true;
+      // The call box's toast would sit over the pop-up's buttons.
+      if (!keepToasts) BD.clearToasts();
+      window.BDDraft.open({
+        key: "noanswer:" + na.id,
+        title: "No-answer email to " + (BD.firstName(to) || "them"),
+        from: g && g.connected && g.email ? g.email : "",
+        to: { name: to.name, email: to.email },
+        source: null,
+        waitText: "Claude is writing the email...",
+        preview: function () { return Api.post("/api/bd/no-answer-emails/preview", { contact_id: na.contact_id }); },
+        save: function (w) {
+          return Api.post("/api/bd/no-answer-emails", { contact_id: na.contact_id, subject: w.subject, body: w.body });
+        },
+        connectTo: naReturnTo(na),
+        auto: !byButton,
+        returnFocus: home,
+        refocus: function () { focusOn(naButton(), callFocusTarget()); },
+        saved: function () { return reload(); },
+        savedAction: function (ans) {
+          var row = ans && ans.row;
+          if (!row || row.status !== "open" || row.task_id == null) return null;
+          var name = (row.company && row.company.name) || (S.c && S.c.company && S.c.company.name) || "the company";
+          return {
+            label: "Mark " + name + " Done",
+            run: function () {
+              return Api.post(Api.path("tasks", row.task_id, "done")).then(function () {
+                BD.toast(name + " is done.", { kind: "ok" });
+                reload();
+              });
+            },
+          };
+        },
+        gmailRefused: function () { BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } }); },
+        addressChanged: function () { addressChanged().then(null, fail); },
+        companyRefused: function (e) {
+          BD.toast(errText(e), { kind: "error" });
+          addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
+        },
+      });
+    });
+  }
+
+  /** Write the email (the header's button): the pop-up again, on the words typed in this tab. */
+  function writeNoAnswer() {
+    var na = naDue();
+    if (naWritable(na)) openNoAnswer(na, true);
+  }
+
+  /** Connect Gmail / Reconnect Gmail: Google, then back here with the pop-up open. */
+  function connectNoAnswer(btn) {
+    var na = naDue();
+    if (!na) return;
+    setBusy(btn, true);
+    BD.gmail.connect(naReturnTo(na)).then(null, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  /** Confirm the email first (#1068): the email's confirm box; Confirmed, the button reads Write the email. */
+  function confirmNoAnswer(btn) {
+    if (!confirmFirst()) return;
+    var o = uncOpts("email");
+    o.done = function (r, act) { settledValue("email", act, function () { focusOn(naButton(), "#cd-title"); }, r); };
+    BD.unconfirmed.open(btn, o);
+  }
+
+  /** Back from Google with &noanswer=<id>: once connected, that email's pop-up opens again. True when it was
+   *  there. The address forgets it either way. */
+  function naResume(code) {
+    var id = BD.qs("noanswer");
+    if (!id) return false;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("noanswer");
+      history.replaceState(history.state, "", location.pathname + "?" + q.toString() + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    var na = naDue();
+    if (code === "connected" && na && String(na.id) === String(id) && naWritable(na)) openNoAnswer(na, false, true);
+    return true;
+  }
+
+  /** The email that waited for a call box to close: its pop-up now, when it is still mine. True when it opens. */
+  function naTakePending() {
+    var id = naPending, na = naDue();
+    naPending = null;
+    if (id == null || naOpened[id] || !na || String(na.id) !== String(id) || !naWritable(na)) return false;
+    if ((window.BDCall && window.BDCall.isOpen()) || window.BDDraft.isOpen()) return false;
+    openNoAnswer(na, false);
+    return true;
+  }
+
+  /** On load: an email due for me that was never shown opens its pop-up by itself, once. */
+  function naAutoOpen() {
+    var na = naDue();
+    if (na && na.shown !== true && !naOpened[na.id] && naWritable(na)) openNoAnswer(na, false);
   }
 
   /** The follow-up was sent (or "Nothing" picked): BDCall toasted it; read the contact again. */
@@ -921,8 +1276,9 @@
 
   function kindWord(i) {
     var inn = i.direction === "in";
-    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
+    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885) or a person's
+    // pick (#993).
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at && !i.recording.outcome_picked_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -943,6 +1299,7 @@
     archived: ["Archived", "archive"], restored: ["Restored", "undo"],
     contact_made_primary: ["Made a primary contact", "star"], contact_primary_removed: ["No longer a primary contact", "star"],
     email_drafted: ["Email drafted", "mail"],
+    no_answer_email_drafted: ["No-answer email drafted", "mail"],
     // A found detail someone used (Find email, #999, decision 15).
     email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
     // Unconfirmed values (#1066, spec #1064 settled question 18): the Nightly search's fill (no person),
@@ -951,6 +1308,9 @@
     phone_search_filled: ["Phone found by search, not confirmed", "search"],
     email_checked: ["Email confirmed", "check-circle"], phone_checked: ["Phone confirmed", "check-circle"],
     email_wrong: ["Email removed", "x"], phone_wrong: ["Phone removed", "x"],
+    // Custom cadence (#1107): the return week chosen, chosen again, cleared by Undo, or dropped by the Friday batch.
+    return_week_set: ["Custom cadence", "clock"], return_week_changed: ["Custom cadence changed", "clock"],
+    return_week_cleared: ["Custom cadence cleared", "clock"], return_week_dropped: ["Return week dropped", "clock"],
   };
 
   function interactionItem(i, n) {
@@ -970,26 +1330,287 @@
         '" data-src="' + esc(i.recording.url) + '" aria-expanded="false" aria-controls="cd-audio-' + esc(i.id) + '">' +
         ico("play", 16) + "Play</button>";
     }
-    if (i.transcript) {
-      links += '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' + i.id + '">Transcript</button>';
-    }
     var editing = S.editing != null && S.editing === i.id;
+    // A Recorded call that waits for this person's check (#1096): its words, and its transcript (#1097), show in
+    // the check box.
+    var checking = !!(i.check && i.check.state === "waiting" && i.check.can_check);
+    if (i.transcript && !checking) links += transcriptToggleHtml(i);
     var words = kindWord(i) + ", " + when.join(", ");
     return '<li class="tl-item cd-tl-item" data-row="' + n + '" data-interaction="' + esc(i.id) + '">' +
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
-      (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
+      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>"
+        : (i.check && i.check.redoing ? '<p class="cd-tl-note" data-redoing>Claude is writing a new summary.</p>' : "")))) +
+      editedHtml(i) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
       (i.recording && i.kind !== "note" ? '<div class="cd-tl-txslot" data-tx-slot="' + esc(i.id) + '">' + transcriptStateHtml(i) + "</div>" : "") +
       (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
-      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' +
-        // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
-        (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
-          : esc(i.transcript)) + "</div>" : "") +
-      (editing ? "" : entryActsHtml(i, words)) +
+      (checking ? "" : transcriptHtml(i)) +
+      (editing ? "" : entryActsHtml(i, words, checking)) +
       "</div></li>";
+  }
+
+  function transcriptToggleHtml(i) {
+    return '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' +
+      esc(i.id) + '">Transcript</button>';
+  }
+
+  /** The call's transcript, hidden until its toggle opens it, and once a person changed it (#1097) the first
+   *  transcript, as the machine made it, under its own First transcript toggle. */
+  function transcriptHtml(i) {
+    if (!i.transcript) return "";
+    var first = i.check && i.check.first_transcript;
+    return '<div class="cd-tl-transcript" id="cd-tx-' + esc(i.id) + '" hidden>' +
+      // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
+      (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
+        : esc(i.transcript)) +
+      (first ? '<p class="cd-tl-first-toggle"><button type="button" class="btn-link cd-tl-tx" data-act="transcript"' +
+        ' aria-expanded="false" aria-controls="cd-ftx-' + esc(i.id) + '">First transcript</button></p>' +
+        '<div class="cd-tl-first" id="cd-ftx-' + esc(i.id) + '" hidden><p class="cd-tl-tx-mark">What the machine first heard</p>' +
+        '<div class="cd-tl-tx-text">' + esc(first) + "</div></div>" : "") + "</div>";
+  }
+
+  /** "Edited by Avery Quill today at 3:04 PM." (#1097, GLOSSARY.md "Edited by"): the last person who changed the
+   *  call's summary, held step or transcript, and when (Central), for everyone who reads the call. */
+  function editedHtml(i) {
+    var c = i.check;
+    if (!c || !c.edited_by) return "";
+    var day = dayWord(c.edited_at), time = BD.fmtBizTime(c.edited_at);
+    var when = day === "Today" ? "today" : (day ? "on " + day : "");
+    return '<p class="cd-tl-by" data-edited>Edited by ' + esc(c.edited_by.name || "someone") +
+      (when ? " " + esc(when) + (time ? " at " + esc(time) : "") : "") + ".</p>";
+  }
+
+  /** The check box of a Recorded call that waits for this person's check (#1096, GLOSSARY.md "Waiting for you
+   *  to check"): Claude's Call summary, then the next step Claude suggests (held: it goes nowhere until
+   *  Accept), then Accept. The transcript stays under its Transcript toggle below. Only the person who may
+   *  check the call (the one who logged it, or a BD admin: check.can_check) sees it; anyone else sees the call
+   *  as before. */
+  function checkBoxHtml(i) {
+    var c = i.check, held = c.held_step;
+    // The part being edited (#1097): its editor stands in its place, and no other Edit or Accept shows meanwhile.
+    var part = S.editing === i.id ? S.editPart : null;
+    // A Record a Call call whose transcript is still to be made: Claude writes the summary from it after.
+    var noTranscriptYet = !i.transcript && !!(i.recording && !i.recording.transcribed_at);
+    var coming = c.summary_coming || noTranscriptYet;
+    var summary = part === "summary" ? partEditorHtml(i, "summary")
+      : (i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
+        : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
+          : (c.redoing ? "Claude is writing a new summary." : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call."))) +
+          "</p>");
+    var step = part === "step" && held ? '<div class="cd-check-stepedit" data-check-step-editor></div>'
+      : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
+        (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
+      : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>");
+    var tx = !i.transcript ? "" : partHeadHtml(i, "transcript", !part) +
+      (part === "transcript" ? partEditorHtml(i, "transcript")
+        : '<p class="cd-tl-links cd-check-txlink">' + transcriptToggleHtml(i) + "</p>" + transcriptHtml(i));
+    // A BD admin checking someone else's call reads whose check it is.
+    var me = S.me && S.me.user;
+    var mine = !i.user || !!(me && i.user.id === me.id);
+    var wait = mine ? "Waiting for you to check" : "Waiting for " + (i.user.name || "its salesperson") + " to check";
+    return '<div class="cd-check" data-check="' + esc(i.id) + '">' +
+      '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
+      partHeadHtml(i, "summary", !part) + summary +
+      partHeadHtml(i, "step", !part && !!held) + step + tx +
+      (part || c.redoing ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
+        '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
+        '">Accept</button>' + (c.can_redo ? redoButtonHtml(i, "btn btn-tertiary cd-check-redo") : "") + "</div>") + "</div>";
+  }
+
+  /** Redo summary (#1098): a button that names the call for a screen reader (its name starts with the words shown). */
+  function redoButtonHtml(i, cls) {
+    var day = dayWord(i.occurred_at);
+    var label = day === "Today" ? "Redo summary of today's call" : (day ? "Redo summary of the call on " + day : "Redo summary");
+    return '<button type="button" class="' + cls + '" data-act="redo-summary" data-entry="' + esc(i.id) + '" aria-label="' +
+      esc(label) + '">' + ico("refresh", cls.indexOf("btn-link") === -1 ? 18 : 16) + "Redo summary</button>";
+  }
+
+  var EDIT_PART = { summary: "Edit the call summary", step: "Edit the suggested next step", transcript: "Edit the transcript" };
+  var PART_LABEL = { summary: "Call summary", step: "Suggested next step", transcript: "Transcript" };
+
+  /** Part `part`'s label in the check box (its id names the part's text box), with its Edit (#1097) when
+   *  `editable`. */
+  function partHeadHtml(i, part, editable) {
+    return '<div class="cd-check-head"><p class="cd-check-label" id="cd-chk-' + part + "-" + esc(i.id) + '">' + esc(PART_LABEL[part]) + "</p>" +
+      (editable ? '<button type="button" class="btn-link cd-check-edit" data-act="check-edit" data-part="' + part +
+        '" data-entry="' + esc(i.id) + '" aria-label="' + esc(EDIT_PART[part]) + '">' + ico("pencil", 16) + "Edit</button>" : "") +
+      "</div>";
+  }
+
+  /** The Call summary's or the transcript's words in a text box, in place, with Save and Cancel (Escape cancels). */
+  function partEditorHtml(i, part) {
+    var tx = part === "transcript";
+    return '<div class="field cd-tl-edit"><textarea class="textarea" id="' + (tx ? "cd-entry-tx" : "cd-entry-text") +
+      '" rows="' + (tx ? 8 : 3) + '" aria-labelledby="cd-chk-' + part + "-" + esc(i.id) + '">' +
+      esc((tx ? i.transcript : i.summary) || "") + "</textarea>" +
+      '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
+      '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
+      '<button type="button" class="btn btn-tertiary" data-act="entry-cancel" data-entry="' + esc(i.id) + '">Cancel</button></div></div>';
+  }
+
+  /** Edit on one part of the check box (#1097): that part's editor in place. The held step uses BDCall's step
+   *  editor (its words, its day, and whether the contact asked for that day). */
+  function openCheckEdit(btn) {
+    var id = Number(btn.getAttribute("data-entry")), part = btn.getAttribute("data-part");
+    var it = interactionOf(id);
+    if (!it || !it.check || !EDIT_PART[part]) return;
+    S.editing = id;
+    S.editPart = part;
+    redrawHistory();
+    if (part === "step") return;   // redrawHistory mounted the step editor
+    var ta = $(part === "transcript" ? "cd-entry-tx" : "cd-entry-text");
+    if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
+  }
+
+  function mountHeldStep(it) {
+    var held = it.check && it.check.held_step;
+    var host = root.querySelector('#cd-history li[data-interaction="' + it.id + '"] [data-check-step-editor]');
+    if (!host || !held) return;
+    drawEditor(host, {
+      action: held.action, date: held.due_date || "", promised: !!held.promised,
+      promisedLabel: first() + " asked for this date", today: S.today,
+      actionLabel: "What's next", dateLabel: "When",
+      // A call left waiting past its step's day, or a step with no day: its words can be fixed and the day kept.
+      keepDay: true,
+      onSave: function (v) { saveHeldStep(it.id, held, v, host); },
+      onCancel: function () { cancelEntry(it.id); },
+    });
+  }
+
+  /** The held step changed (PATCH {"held_step"}): it stays held, nothing reaches the contact until Accept. The
+   *  body names the step the box showed; when Claude's step changed since, the server takes nothing (409) and the
+   *  page is read again. */
+  function saveHeldStep(id, held, v, host) {
+    // Nothing changed saves nothing, as the entry's own Save.
+    if (v.action === held.action && (v.date || null) === (held.due_date || null) && !!v.promised === !!held.promised) {
+      cancelEntry(id);
+      return;
+    }
+    var btn = host.querySelector('[data-act="rec-save"]');
+    if (btn) setBusy(btn, true);
+    Api.patch(Api.path("interactions", id), { held_step: { id: held.id, action: v.action, due_date: v.date || null, promised: !!v.promised } })
+      .then(function () {
+        return reload().then(function () {
+          focusOn(editReturn(id, "step"), '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+          BD.toast("Next step saved. Nothing changes on the contact until you accept the call.", { kind: "ok" });
+        });
+      }, function (e) {
+        if (btn) setBusy(btn, false);
+        fail(e);
+        if (e && e.status === 409) reload().then(null, function () {});
+      });
+  }
+
+  /** Where focus goes back to when an edit of call `id` ends: the Edit it was opened with. */
+  function editReturn(id, part) {
+    return part ? '[data-act="check-edit"][data-entry="' + id + '"][data-part="' + part + '"]'
+      : '[data-act="entry-edit"][data-entry="' + id + '"]';
+  }
+
+  /** Accept's name for a screen reader, which names the call (a contact can have several waiting). */
+  function acceptLabel(i) {
+    var day = dayWord(i.occurred_at);
+    return day === "Today" ? "Accept today's call" : (day ? "Accept the call on " + day : "Accept the call");
+  }
+
+  /** Accept (#1096): one click, no confirm. The call is checked and Claude's step goes on by today's rule
+   *  (POST /api/bd/interactions/{id}/accept), so the whole contact is read again: its next step may change.
+   *  The body names the step this box showed (null for none): when Claude's step changed after the page
+   *  loaded the server accepts nothing (409), and the page is read again so the person sees the new step. */
+  function acceptCall(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    var held = btn.getAttribute("data-held");
+    setBusy(btn, true);
+    Api.post(Api.path("interactions", id, "accept"), { held_step_id: held ? Number(held) : null }).then(function (d) {
+      var said = function () {
+        focusOn('#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(acceptedWords(d), { kind: "ok" });
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload().then(null, function () {});
+    });
+  }
+
+  /** Redo summary (#1098): one click. Claude's summary and held step are cleared and the summary worker writes new
+   *  ones from the transcript as it is now; the call waits for Accept again. The page is read again and watches for
+   *  the new summary. Pressed while it is already being written, nothing changes. */
+  function redoSummary(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    setBusy(btn, true);
+    Api.post(Api.path("interactions", id, "redo-summary")).then(function (d) {
+      var said = function () {
+        focusOn('#cd-history li[data-interaction="' + id + '"] [data-check-summary]',
+          '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(d && d.changed === false ? "Claude is already writing a new summary."
+          : "Claude is writing a new summary. Check it when it comes.", { kind: "ok" });
+        watchRedo(true);
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload().then(null, function () {});
+    });
+  }
+
+  var REDO_POLL_MS = 8000, REDO_POLLS = 40;           // every 8 seconds for about five minutes,
+  var REDO_SLOW_MS = 60000, REDO_SLOW_POLLS = 45;     // then once a minute while Claude's retries wait
+  var redoWatch = { timer: null, left: 0, slow: 0 };
+
+  function redoingIds() {
+    return (S.items || []).filter(function (it) { return it.interaction && it.interaction.check && it.interaction.check.redoing; })
+      .map(function (it) { return it.interaction.id; });
+  }
+
+  /** While a call on the page waits for its new summary, read History again in a few seconds, later once a minute
+   *  (watchRedo(true) starts a new round of polls). A hidden tab waits without using a poll. */
+  function watchRedo(fresh) {
+    if (fresh) { redoWatch.left = REDO_POLLS; redoWatch.slow = REDO_SLOW_POLLS; }
+    if (redoWatch.timer || (redoWatch.left <= 0 && redoWatch.slow <= 0) || !redoingIds().length) return;
+    redoWatch.timer = setTimeout(pollRedo, redoWatch.left > 0 ? REDO_POLL_MS : REDO_SLOW_MS);
+  }
+
+  /** History read again (GET .../interactions only: nothing else on the page changes when a summary lands on a call
+   *  that waits for its check). Only entries that changed are drawn again, never one being edited; focus inside one
+   *  goes to the same entry. */
+  function pollRedo() {
+    redoWatch.timer = null;
+    if (document.hidden) { watchRedo(); return; }
+    if (redoWatch.left > 0) redoWatch.left -= 1; else redoWatch.slow -= 1;
+    var waiting = redoingIds(), before = {};
+    S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
+    Api.get(Api.path("contacts", S.id, "interactions")).then(function (r) {
+      S.items = r.items || [];
+      var landed = [];
+      S.items.forEach(function (it) {
+        var i = it.interaction;
+        if (!i || !(i.id in before) || before[i.id] === JSON.stringify(i)) return;
+        if (waiting.indexOf(i.id) !== -1 && !(i.check && i.check.redoing)) landed.push(i.id);
+        if (i.id === S.editing) return;
+        var li = root.querySelector('#cd-history li[data-interaction="' + i.id + '"]');
+        if (!li) return;
+        var had = li.contains(document.activeElement);
+        li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
+        if (had) focusOn('#cd-history li[data-interaction="' + i.id + '"] [data-check-summary]', '#cd-history li[data-interaction="' + i.id + '"]');
+      });
+      if (landed.length) BD.toast(landed.length > 1 ? "Claude wrote the new summaries. Check them, then accept."
+        : "Claude wrote a new summary. Check it, then accept.", { kind: "ok" });
+      watchRedo();
+    }, function () { watchRedo(); });
+  }
+
+  function acceptedWords(d) {
+    var held = d && d.step;
+    if (held === "confirmed") return "Call checked. Its next step is on the contact.";
+    if (held === "pending") return "Call checked. Its next step is a suggestion under yours.";
+    if (held === "set_aside") return "Call checked. A newer call's next step stays.";
+    return "Call checked.";
   }
 
   /** May this person change this logged entry? The one who logged it, or manage_entries (BD's rule on
@@ -1017,6 +1638,7 @@
 
   /** Why Draft follow-up email is off for this contact, or "" when it is on. */
   function draftBlock() {
+    if (!S.c.email && waitingField("email")) return "Pick one of the emails found for " + first() + " in Details first.";
     if (!S.c.email) return "Add an email address for " + first() + " in Details first.";
     if (S.gmail && S.gmail.available === false) return S.gmail.message || "Gmail drafts are not set up on this server yet.";
     return "";
@@ -1052,6 +1674,8 @@
   var HEAD = "contact";
   function isHead(id) { return id === HEAD; }
   function headDraftShown() { return S.canSend && !archived(); }
+  /** The header's Draft email is shown off because Gmail drafts are not set up (draftBlock's reason beside it). */
+  function headSaysGmailOff() { return headDraftShown() && !!S.c.email && !!S.gmail && S.gmail.available === false; }
 
   /** The button. Its icon is Claude's sparkles, not the envelope: the envelope beside it (mail-out)
    *  opens the person's own mail app, and the two must not be mistaken for each other. */
@@ -1066,20 +1690,11 @@
       ico("sparkles", 18) + "<span>Draft email</span></button>";
   }
 
-  /** Why the header's Draft email is off, or "". With no email and Find there to press, it says so
-   *  ("..., or press Find email."); not while Find's own line is under it (a search running, its
-   *  results, or "Press Find email to try again."), so the slot never says two things to do. */
-  function headDraftWhy() {
-    var why = draftBlock();
-    if (!S.c.email && mayFind() && !findSay()) {
-      why = "Add an email address for " + first() + " in Details first, or press " + findLabel() + ".";
-    }
-    return why;
-  }
+  /** Why the header's Draft email is off, or "" (#1103: no "or press Find email" any more). */
+  function headDraftWhy() { return draftBlock(); }
 
-  /** Why the header's Draft email is off, as the first line of the hint slot under the action row: the
-   *  LAST things in the row (this, then Find email's line), so they wrap under every button and icon
-   *  link instead of splitting them. */
+  /** Why the header's Draft email is off, as the hint slot under the action row: the LAST thing in the
+   *  row, so it wraps under every button and icon link instead of splitting them. */
   function headDraftWhyHtml() {
     var why = headDraftWhy();
     return why ? '<span class="cd-head-why" id="cd-gd-why-' + HEAD + '">' + esc(why) + "</span>" : "";
@@ -1099,12 +1714,15 @@
 
   /** Draft follow-up email (a call, can.send), Edit (the person who logged it, manage_entries) and Delete
    *  (manage_entries) under an entry. */
-  function entryActsHtml(i, words) {
+  function entryActsHtml(i, words, checking) {
     var acts = draftShown(i) ? draftButtonHtml(i, words) : "";
-    if (mayEditEntry(i)) {
+    // A call in its check box has an Edit on each part (#1097) instead.
+    if (mayEditEntry(i) && !checking) {
       acts += '<button type="button" class="btn-link cd-tl-act" data-act="entry-edit" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Edit: " + words) + '">' + ico("pencil", 16) + "Edit</button>";
     }
+    // A Recorded call already checked whose transcript was fixed since (#1098): Redo summary (the check box has its own).
+    if (!checking && i.check && i.check.can_redo) acts += redoButtonHtml(i, "btn-link cd-tl-act");
     if (S.canManage) {
       acts += '<button type="button" class="btn-link cd-tl-act cd-tl-del" data-act="entry-delete" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Delete: " + words) + '">' + ico("trash", 16) + "Delete</button>";
@@ -1116,8 +1734,12 @@
    *  has "Who sent it?" I sent it | They sent it (#867). */
   function entryEditorHtml(i) {
     var dir = BD.isMessageKind(i.kind) ? BD.whoSentHTML({ act: "entry-dir", dir: S.editDir, id: "cd-entry-dir", cls: "cd-tl-dir" }) : "";
-    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
+    // A Recorded call (#1097): its Call summary and its transcript, each saved as the person's (Edited by).
+    var recorded = !!i.check;
+    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">' + (recorded ? "Call summary" : "What happened") + "</label>" +
       '<textarea class="textarea" id="cd-entry-text" rows="3">' + esc(i.summary || "") + "</textarea>" +
+      (recorded && i.transcript ? '</div><div class="field cd-tl-edit"><label for="cd-entry-tx">Transcript</label>' +
+        '<textarea class="textarea" id="cd-entry-tx" rows="6">' + esc(i.transcript) + "</textarea>" : "") +
       '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
       '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
       '<button type="button" class="btn btn-tertiary" data-act="entry-cancel" data-entry="' + esc(i.id) + '">Cancel</button></div></div>';
@@ -1184,6 +1806,12 @@
   function redrawHistory() {
     var hist = $("cd-history");
     if (hist) hist.outerHTML = historyHtml();
+    // The held step's editor (#1097) lives in BDCall, outside the markup: mounted again after every redraw (Show
+    // more, a settled transcript), so an open edit never loses its Save and Cancel.
+    if (S.editing != null && S.editPart === "step") {
+      var it = interactionOf(S.editing);
+      if (it) mountHeldStep(it);
+    }
   }
 
   function editEntry(id) {
@@ -1196,8 +1824,10 @@
   }
 
   function cancelEntry(id) {
+    var part = S.editPart;
     S.editing = null;
-    var back = function () { focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h"); };
+    S.editPart = null;
+    var back = function () { focusOn(editReturn(id, part), editReturn(id, null), "#cd-hist-h"); };
     if (settled(back)) return;
     redrawHistory();
     back();
@@ -1218,22 +1848,36 @@
    *  some words. Nothing changed saves nothing. */
   function saveEntry(btn, id) {
     var it = interactionOf(id);
-    var ta = $("cd-entry-text"), err = $("cd-entry-err");
-    if (!it || !ta) return;
-    var text = ta.value.trim();
+    // The words box, and on a Recorded call the transcript box (#1097); a check box part has one of the two.
+    var ta = $("cd-entry-text"), tx = $("cd-entry-tx"), err = $("cd-entry-err");
+    if (!it || (!ta && !tx)) return;
+    var text = ta ? ta.value.trim() : "";
     err.hidden = true;
     var body = {};
-    if (text !== String(it.summary || "").trim()) body.summary = text;
+    if (ta && text !== String(it.summary || "").trim()) body.summary = text;
+    if (tx && tx.value.trim() !== String(it.transcript || "").trim()) body.transcript = tx.value.trim();
     if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
     if (!Object.keys(body).length) { cancelEntry(id); return; }
-    if (!text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
+    if (ta && !text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
+    // A Recorded call's transcript is fixed, never emptied (#1097; the server refuses it too).
+    if ("transcript" in body && !body.transcript && it.check) {
+      err.textContent = "The transcript can't be empty. Press Cancel to keep it as it was."; err.hidden = false; tx.focus(); return;
+    }
+    var part = S.editPart;
     setBusy(btn, true);
     Api.patch(Api.path("interactions", id), body).then(function () {
       return reload().then(function () {
-        focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
-        BD.toast("Entry saved.", { kind: "ok" });
+        focusOn(editReturn(id, part), editReturn(id, null), '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(savedWords(it, body), { kind: "ok" });
       });
-    }, function (e) { setBusy(btn, false); err.textContent = errText(e); err.hidden = false; ta.focus(); });
+    }, function (e) { setBusy(btn, false); err.textContent = errText(e); err.hidden = false; (ta || tx).focus(); });
+  }
+
+  function savedWords(it, body) {
+    if (!it.check) return "Entry saved.";
+    if ("transcript" in body && "summary" in body) return "Call summary and transcript saved.";
+    if ("transcript" in body) return "Transcript saved.";
+    return "summary" in body ? "Call summary saved." : "Entry saved.";
   }
 
   /** A BD admin takes a wrong entry off the history, after asking. */
@@ -1305,307 +1949,63 @@
       });
   }
 
-  /** The words kept from a refused save for draft `id` (and forgotten), or null. The header's also keeps
-   *  the call Claude wrote from (`call`: its id, or null for a check-in) and the contact it is for: the
-   *  header's id ("contact") is the same on every contact page, so words kept on one contact are left
-   *  alone on another's page, never opened in a sheet addressed to someone else. */
-  function takeStash(id) {
-    var s = BD.store.get(DRAFT_KEY, { session: true });
-    if (!s || String(s.id) !== String(id)) return null;
-    if (isHead(id) && String(s.contact) !== String(S.id)) return null;
-    BD.store.del(DRAFT_KEY, { session: true });
-    var out = { subject: String(s.subject || ""), body: String(s.body || "") };
-    if (isHead(id) && (s.call === null || typeof s.call === "number")) out.call = s.call;
-    return out;
+  /** The header's "written from" line: the call Claude wrote from, or a check-in (BDDraft's sourceFor). */
+  function headSource(call) {
+    if (call === null) return { k: "Check-in", text: "No call with a summary yet, so Claude wrote a short check-in." };
+    var it = interactionOf(call);
+    return { k: "From the call", text: it ? kindWord(it) + ", " + dayWord(it.occurred_at) : "A logged call" };
   }
 
-  /** Keep the words for this tab (a refused save, or the sheet closed before saving). */
-  function stash(st, subject, body) {
-    var s = { id: st.id, subject: subject, body: body };
-    if (isHead(st.id)) {
-      s.contact = String(S.id);
-      if (st.call !== undefined) s.call = st.call;
-    }
-    BD.store.set(DRAFT_KEY, s, { session: true });
-  }
-
-  /** Closing the sheet (Escape, a tap outside, Cancel) with words not yet saved keeps them for this
-   *  tab: the next Draft follow-up email on this call opens on them, without asking Claude again. A save
-   *  still running keeps them itself if it fails (saveDraft). */
-  function keepUnsaved(sheet, st) {
-    if (st.saved || st.saving) return;
-    var form = sheet.querySelector("#cd-gd-form");
-    if (!form || form.hidden) return;
-    var subject = sheet.querySelector("#cd-gd-subject").value, body = sheet.querySelector("#cd-gd-text").value;
-    if (!subject.trim() && !body.trim()) return;
-    stash(st, subject, body);
-  }
-
-  /** The sheet's "written from" line for the header's email: the call Claude wrote from, or a check-in. */
-  function sourceHtml(st) {
-    if (st.call === undefined) return "";
-    if (st.call === null) return '<span class="cd-gd-k">Check-in</span> No call with a summary yet, so Claude wrote a short check-in.';
-    var it = interactionOf(st.call);
-    return '<span class="cd-gd-k">From the call</span> ' + esc(it ? kindWord(it) + ", " + dayWord(it.occurred_at) : "A logged call");
-  }
-
-  function showSource(sheet, st) {
-    var line = sheet.querySelector("#cd-gd-src");
-    if (!line || !isHead(st.id)) return;
-    line.innerHTML = sourceHtml(st);
-    line.hidden = !line.innerHTML;
-  }
-
-  /** The email sheet for call `id` (or the header's, `id` "contact"): Claude's words (or the ones kept
-   *  from a refused save), Subject and Body to change, then Save to Gmail drafts. `auto`: opened by
-   *  itself on the way back from Google, with no button pressed, so closing it puts focus on the button. */
+  /** The email pop-up (BDDraft, the shared part, #989) for call `id` (or the header's, `id` "contact"):
+   *  Claude's words (or the ones kept from a refused save), Subject and Body to change, then Save to Gmail
+   *  drafts. `auto`: opened by itself on the way back from Google, with no button pressed, so closing it
+   *  puts focus on the button. This page decides whether it may open, which routes write and save it,
+   *  and where focus goes. */
   function openDraft(id, auto) {
-    if ($("cd-gd-sheet")) return;
+    if (window.BDDraft.isOpen()) return;
     var head = isHead(id);
     var it = head ? null : interactionOf(id);
     // confirmFirst(): a second guard; startDraft and resumeDraft already send an Unconfirmed email to the
     // confirm box, so this only stops a future caller from opening the sheet To it.
     if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock() || confirmFirst()) return;
     var c = S.c, g = S.gmail;
-    var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
-      : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
-    var sheet = document.createElement("div");
-    // A centred pop-up on a computer or tablet, a bottom sheet on a phone (Hanz, 2026-12-09).
-    sheet.className = "sheet sheet-pop cd-gd-sheet";
-    sheet.id = "cd-gd-sheet";
-    sheet.setAttribute("aria-labelledby", "cd-gd-title");
-    sheet.hidden = true;
-    var from = g && g.connected && g.email ? '<p class="cd-gd-line"><span class="cd-gd-k">From</span> ' + esc(g.email) + "</p>" : "";
-    sheet.innerHTML = '<div class="sheet-grab" aria-hidden="true"></div>' +
-      '<div class="sheet-head"><h2 class="sheet-title" id="cd-gd-title">' + (head ? "Email to " : "Follow-up email to ") + esc(first()) + "</h2>" +
-      '<button type="button" class="btn btn-icon" data-act="gd-close" aria-label="Close">' + ico("x", 20) + "</button></div>" +
-      '<div class="sheet-body" id="cd-gd-body-wrap">' +
-      '<div class="cd-gd-head">' + from + '<p class="cd-gd-line"><span class="cd-gd-k">To</span> ' + esc(c.name) + " &lt;" + esc(c.email) + "&gt;</p>" +
-      src + "</div>" +
-      '<p class="cd-gd-wait" id="cd-gd-wait" role="status"><span class="spinner" aria-hidden="true"></span>' +
-      (head ? "Claude is writing the email..." : "Claude is writing the email from the call...") + "</p>" +
-      '<form id="cd-gd-form" class="cd-gd-form" novalidate hidden>' +
-      '<div class="field" data-field="subject"><label for="cd-gd-subject">Subject</label>' +
-      '<input class="input" id="cd-gd-subject" name="subject" type="text" maxlength="200" autocomplete="off" />' +
-      '<p class="field-error" id="cd-gd-subject-err" hidden></p></div>' +
-      '<div class="field" data-field="body"><label for="cd-gd-text">Email</label>' +
-      '<textarea class="textarea cd-gd-text" id="cd-gd-text" name="body" rows="12" maxlength="10000" aria-describedby="cd-gd-hint"></textarea>' +
-      '<p class="field-hint" id="cd-gd-hint">Your Gmail signature goes under it when it is saved. Nothing is sent: you send it from Gmail.</p>' +
-      '<p class="field-error" id="cd-gd-body-err" hidden></p></div>' +
-      '<div class="cd-gd-err" id="cd-gd-err" role="alert" hidden></div></form>' +
-      '<div class="cd-gd-done" id="cd-gd-done" hidden></div></div>' +
-      '<div class="sheet-bar" id="cd-gd-bar"><button type="button" class="btn btn-tertiary" data-act="gd-close">Cancel</button>' +
-      '<button type="submit" form="cd-gd-form" class="btn btn-primary" data-act="gd-save" disabled>Save to Gmail drafts</button></div>';
-    document.body.appendChild(sheet);
-    var st = { id: id, open: true, saving: false };
-    var kept = takeStash(id);
-    if (kept && "call" in kept) st.call = kept.call;
-    showSource(sheet, st);
-    if (kept) showWords(sheet, kept, "");
-    sheet.addEventListener("click", function (e) {
-      var b = e.target.closest && e.target.closest("[data-act]");
-      if (!b || !sheet.contains(b)) return;
-      var act = b.getAttribute("data-act");
-      if (act === "gd-close") BD.sheet.close(sheet, "close");
-      else if (act === "gd-retry") askClaude(sheet, st, b);
-      else if (act === "gd-connect") connectFromSheet(sheet, st, b);
-    });
-    sheet.querySelector("form").addEventListener("submit", function (e) {
-      e.preventDefault();
-      saveDraft(sheet, st);
-    });
-    BD.sheet.open(sheet, {
-      // While Claude writes, focus waits on Close (the one thing to do); kept words open on the email.
-      initialFocus: kept ? "#cd-gd-text" : '[data-act="gd-close"]',
+    window.BDDraft.open({
+      key: id,
+      contact: head ? S.id : null,
+      fromCall: head,
+      title: (head ? "Email to " : "Follow-up email to ") + first(),
+      from: g && g.connected && g.email ? g.email : "",
+      to: { name: c.name, email: c.email },
+      source: head ? null : { k: "From the call", text: kindWord(it) + ", " + dayWord(it.occurred_at) },
+      sourceFor: headSource,
+      waitText: head ? "Claude is writing the email..." : "Claude is writing the email from the call...",
+      again: head ? "Draft email" : "Draft follow-up email",
+      preview: function () {
+        return head ? Api.post(Api.path("contacts", S.id, "gmail-draft", "preview"), {})
+          : Api.post(Api.path("interactions", id, "gmail-draft", "preview"), {});
+      },
+      save: function (w) {
+        return head
+          ? Api.post(Api.path("contacts", S.id, "gmail-draft"), { subject: w.subject, body: w.body, interaction_id: w.call == null ? null : w.call })
+          : Api.post(Api.path("interactions", id, "gmail-draft"), { subject: w.subject, body: w.body });
+      },
+      connectTo: draftReturnTo(id),
+      auto: auto,
       returnFocus: function () { return draftButton(id) || root.querySelector(draftHome(id)); },
-      onClose: function () {
-        st.open = false;
-        keepUnsaved(sheet, st);
-        setTimeout(function () { if (sheet.parentNode) sheet.parentNode.removeChild(sheet); }, 220);
-        // Opened by itself on the way back from Google, it had no button to return to: focus its button.
-        var a = document.activeElement;
-        if (auto || !a || a === document.body || !document.contains(a)) focusOn(draftButton(id), draftHome(id));
+      refocus: function () { focusOn(draftButton(id), draftHome(id)); },
+      saved: function () { return reload(); },
+      gmailRefused: function () {
+        BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } });
+      },
+      addressChanged: function () { addressChanged().then(null, fail); },
+      // The company was archived since the page was drawn (#1019: the server's 409 "Restore <Company>
+      // first.", fields.company): the pop-up has closed (keeping any words typed for after a restore), the
+      // refusal is a toast, and the page reads the contact again: the archived notice shows, with focus on it.
+      companyRefused: function (e) {
+        BD.toast(errText(e), { kind: "error" });
+        addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
       },
     });
-    if (!kept) askClaude(sheet, st, null);
-  }
-
-  /** Claude's subject and body for the call (nothing is saved). A failure keeps the boxes open, empty,
-   *  so the person can write it themselves or ask again. */
-  function askClaude(sheet, st, btn) {
-    var wait = sheet.querySelector("#cd-gd-wait"), form = sheet.querySelector("#cd-gd-form");
-    var body = sheet.querySelector("#cd-gd-body-wrap");
-    wait.hidden = false;
-    form.hidden = true;
-    body.setAttribute("aria-busy", "true");
-    sheet.querySelector('[data-act="gd-save"]').disabled = true;
-    if (btn) setBusy(btn, true);
-    var asked = isHead(st.id) ? Api.post(Api.path("contacts", S.id, "gmail-draft", "preview"), {})
-      : Api.post(Api.path("interactions", st.id, "gmail-draft", "preview"), {});
-    asked.then(function (r) {
-      if (!st.open) return;
-      var e = r.email || {};
-      // The header's: the call Claude wrote from, or null for a check-in (sent back with the save).
-      if (isHead(st.id)) { st.call = typeof e.interaction_id === "number" ? e.interaction_id : null; showSource(sheet, st); }
-      showWords(sheet, { subject: e.subject || "", body: e.body || "" }, "");
-    }, function (e) {
-      if (!st.open) return;
-      if (e && e.fields && e.fields.company) { companyRefused(sheet, e); return; }
-      var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
-      // The address is the problem (none, wrong, or "Confirm the email first", #1068): the page was out of
-      // date, so it reads the contact again, and asking Claude again would not help.
-      var stale = !!(e && e.fields && e.fields.to);
-      showWords(sheet, { subject: subj.value, body: text.value }, errText(e), !stale);
-      if (stale) addressChanged().then(null, fail);
-    });
-  }
-
-  /** The boxes, filled; `problem` (with Ask Claude again when `retry`) above the bar. */
-  function showWords(sheet, words, problem, retry) {
-    var wait = sheet.querySelector("#cd-gd-wait"), form = sheet.querySelector("#cd-gd-form");
-    sheet.querySelector("#cd-gd-body-wrap").setAttribute("aria-busy", "false");
-    wait.hidden = true;
-    form.hidden = false;
-    var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
-    subj.value = words.subject;
-    text.value = words.body;
-    sheet.querySelector('[data-act="gd-save"]').disabled = false;
-    sheetProblem(sheet, problem, retry ? '<button type="button" class="btn" data-act="gd-retry">' + ico("sparkles", 18) + "Ask Claude again</button>" : "");
-    var f = problem ? sheet.querySelector('[data-act="gd-retry"]') || subj : (words.subject ? text : subj);
-    focusInSheet(sheet, f);
-  }
-
-  /** Focus `el` in the sheet once it shows: BD.sheet slides it in over two frames and focuses its first
-   *  control then, so an answer that comes back sooner waits for that before moving focus. */
-  function focusInSheet(sheet, el) {
-    var tries = 0;
-    var go = function () {
-      if (!el || !document.contains(el) || !sheet._bdSheet) return;
-      if (sheet.classList.contains("is-open")) {
-        try { el.focus({ preventScroll: true }); } catch (x) { el.focus(); }
-        if (document.activeElement === el) return;
-      }
-      if (tries++ < 30) requestAnimationFrame(go);
-    };
-    go();
-  }
-
-  /** The company was archived since the page was drawn (#1019: the server's 409 "Restore <Company> first.",
-   *  fields.company). Nothing can be written To anyone there, so the sheet closes (onClose keeps any words
-   *  typed for after a restore), the refusal is a toast, and the page reads the contact again: the archived
-   *  notice shows, with focus on it. */
-  function companyRefused(sheet, e) {
-    BD.sheet.close(sheet, "close");
-    BD.toast(errText(e), { kind: "error" });
-    addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
-  }
-
-  /** The sheet's one problem line (with an optional button after it), or none. */
-  function sheetProblem(sheet, words, actHtml) {
-    var box = sheet.querySelector("#cd-gd-err");
-    if (!words) { box.hidden = true; box.innerHTML = ""; return; }
-    box.innerHTML = '<p class="cd-gd-err-text">' + esc(words) + "</p>" + (actHtml || "");
-    box.hidden = false;
-  }
-
-  function fieldProblem(sheet, key, words) {
-    var wrap = sheet.querySelector('.field[data-field="' + key + '"]');
-    var err = sheet.querySelector("#cd-gd-" + key + "-err");
-    var box = sheet.querySelector(key === "subject" ? "#cd-gd-subject" : "#cd-gd-text");
-    wrap.classList.toggle("has-error", !!words);
-    err.textContent = words || "";
-    err.hidden = !words;
-    var described = (key === "body" ? ["cd-gd-hint"] : []).concat(words ? [err.id] : []);
-    if (described.length) box.setAttribute("aria-describedby", described.join(" ")); else box.removeAttribute("aria-describedby");
-    if (words) box.setAttribute("aria-invalid", "true"); else box.removeAttribute("aria-invalid");
-  }
-
-  /** Save to Gmail drafts: one POST with the boxes' words. A refused connection offers Connect Gmail and
-   *  keeps the words for this tab; the server's field words go under their box. */
-  function saveDraft(sheet, st) {
-    if (st.saving) return;
-    var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
-    var subject = subj.value.trim(), body = text.value.replace(/\s+$/, "");
-    var errs = {};
-    if (!subject) errs.subject = "Write a subject.";
-    else if (/[\r\n]/.test(subject)) errs.subject = "Keep the subject on one line.";
-    if (!body.trim()) errs.body = "Write the email first.";
-    fieldProblem(sheet, "subject", errs.subject);
-    fieldProblem(sheet, "body", errs.body);
-    // A box left empty keeps any problem above (Claude's, with Ask Claude again) where it was.
-    if (errs.subject) { subj.focus(); return; }
-    if (errs.body) { text.focus(); return; }
-    sheetProblem(sheet, "");
-    var save = sheet.querySelector('[data-act="gd-save"]');
-    st.saving = true;
-    setBusy(save, true);
-    var saved = isHead(st.id)
-      ? Api.post(Api.path("contacts", S.id, "gmail-draft"), { subject: subject, body: body, interaction_id: st.call == null ? null : st.call })
-      : Api.post(Api.path("interactions", st.id, "gmail-draft"), { subject: subject, body: body });
-    saved.then(function (r) {
-      st.saving = false;
-      st.saved = true;
-      if (!st.open) { BD.toast("Saved to your Gmail drafts.", { kind: "ok" }); return reload(); }
-      showSaved(sheet, r.draft || {});
-      return reload().then(null, function () { /* the email is saved; History shows it next time */ });
-    }, function (e) {
-      st.saving = false;
-      setBusy(save, false);
-      var f = e && e.fields || {};
-      var recheck = function () { BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } }); };
-      if (!st.open) {
-        // Closed while saving: the save failed with nobody watching, so say so and keep the words.
-        stash(st, subject, body);
-        if (f.gmail) recheck();
-        if (f.company) addressChanged().then(null, fail);    // archived since (#1019)
-        BD.toast(errText(e) + " Your email is kept: press " + (isHead(st.id) ? "Draft email" : "Draft follow-up email") + " again.", { kind: "error" });
-        return;
-      }
-      if (f.gmail) {
-        stash(st, subject, body);
-        recheck();
-        sheetProblem(sheet, f.gmail, '<button type="button" class="btn btn-primary" data-act="gd-connect">' + ico("mail", 18) + "Connect Gmail</button>");
-        focusOn(sheet.querySelector('[data-act="gd-connect"]'));
-        return;
-      }
-      if (f.company) { companyRefused(sheet, e); return; }   // archived since (#1019); onClose keeps the words
-      if (f.to) addressChanged().then(null, fail);   // the address changed under the page (#1068)
-      if (f.subject || f.body) {
-        fieldProblem(sheet, "subject", f.subject);
-        fieldProblem(sheet, "body", f.body);
-        (f.subject ? subj : text).focus();
-        return;
-      }
-      sheetProblem(sheet, errText(e));
-      save.focus();
-    });
-  }
-
-  /** Connect Gmail from the sheet (the save was refused): the words wait in this tab. */
-  function connectFromSheet(sheet, st, btn) {
-    setBusy(btn, true);
-    BD.gmail.connect(draftReturnTo(st.id)).then(null, function (e) {
-      setBusy(btn, false);
-      sheetProblem(sheet, errText(e));
-    });
-  }
-
-  /** "Saved to your Gmail drafts", with Open in Gmail (Google's own address only) and Close. */
-  function showSaved(sheet, d) {
-    var url = /^https:\/\/mail\.google\.com\//.test(String(d.gmail_url || "")) ? d.gmail_url : "";
-    var done = sheet.querySelector("#cd-gd-done");
-    sheet.querySelector("#cd-gd-form").hidden = true;
-    sheet.querySelector("#cd-gd-wait").hidden = true;
-    done.innerHTML = '<div class="cd-gd-done-ico" aria-hidden="true">' + ico("check-circle", 24) + "</div>" +
-      '<h3 class="cd-gd-done-title" id="cd-gd-done-title" tabindex="-1">Saved to your Gmail drafts</h3>' +
-      '<p class="cd-gd-done-text">' + esc(d.from ? "It is in " + d.from + "'s drafts. " : "") +
-      "Look it over in Gmail and send it from there.</p>" +
-      (url ? '<a class="btn btn-primary cd-gd-open" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' +
-        ico("external", 18) + "Open in Gmail</a>" : "");
-    done.hidden = false;
-    sheet.querySelector("#cd-gd-bar").innerHTML = '<button type="button" class="btn" data-act="gd-close">Close</button>';
-    BD.announce("Saved to your Gmail drafts.");
-    focusOn(done.querySelector(".cd-gd-open") || done.querySelector("#cd-gd-done-title"));
   }
 
   /** Back from Google with &draft=<call> (or &draft=contact, the header's): once connected, that email
@@ -1738,18 +2138,46 @@
   }
   function plain(v) { return v == null || v === "" ? '<span class="cd-none-val">None</span>' : esc(v); }
 
+  /** Results waiting (#1104): the email or phone is empty and the results box below holds one of that kind to
+   *  pick. Only while the box is there (Find email's switch on; the server says false with it off anyway) and
+   *  the account is not archived (nobody picks there until it is restored: the box has no Use). */
+  function waitingField(kind) {
+    var f = S.find;
+    if (!f || archived() || !S.c) return false;
+    // The box's own flag (FindEmail's results_waiting_*), which every Use / Not them answer brings, beside
+    // the contact's still-empty field.
+    var mark = {}; mark["results_waiting_" + kind] = f["results_waiting_" + kind];
+    mark.email = S.c.email; mark.phone = S.c.phone; mark.phone_e164 = S.c.phone_e164;
+    return BD.waiting.on(mark, kind);
+  }
+  /** Opened from a list's "Found, pick one" (#1104, BD.waiting: its link ends in #cd-find): the results box,
+   *  Details unfolded on a phone, the focus on it. Once, on the first draw. */
+  function landOnFind() {
+    if (location.hash !== "#cd-find" || !$("cd-find")) return;
+    var fold = $("cd-details-fold");
+    if (fold) fold.open = true;
+    focusOn("#cd-find");
+  }
+
+  /** The empty field's link to the box, "Found on the web, pick one" (#1104). */
+  function waitingHtml(c, kind) {
+    return BD.waiting.linkHTML({ kind: kind, name: c.name, href: "#cd-find", page: true, act: "find-go" });
+  }
+
   function detailsHtml(c) {
     var phone = c.phone || c.phone_e164;
     var href = BD.telHref(c);
     var num = BD.fmtPhone(phone);
     var phoneVal = phone && href
-      ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>" : plain(phone);
+      ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>"
+      : !phone && waitingField("phone") ? waitingHtml(c, "phone") : plain(phone);
     // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
     if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
     // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8);
     // so is anyone's at an Archived account, until it is restored (#1019).
     var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
-      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
+      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>"
+      : !c.email && waitingField("email") ? waitingHtml(c, "email") : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
@@ -1822,86 +2250,12 @@
   }
 
   // ── Find email (#998) ──────────────────────────────────────────────────────────────────────
-  var FIND_POLL_MS = 4000;
-  /** What the contact is missing, of "email" and "phone". */
-  function findMissing() {
-    var c = S.c || {}, out = [];
-    if (!String(c.email || "").trim()) out.push("email");
-    if (!String(c.phone || "").trim()) out.push("phone");
-    return out;
-  }
-  /** The button's words name what is missing (decision 6). */
-  function findLabel() {
-    var m = findMissing();
-    return m.length === 2 ? "Find email and phone" : m[0] === "phone" ? "Find phone" : "Find email";
-  }
-  /** Find and Search again: Find email on, can.edit_contact (never a BD manager), not archived (Maintenance
-   *  contacts too), and something missing. */
-  function mayFind() { return !!S.find && S.canEdit && !archived() && findMissing().length > 0; }
-  /** Use and Not them under a found detail (#999): the same people as Find, on a contact not archived,
-   *  whether or not anything is still missing. */
+  /** Use and Not them under a found detail (#999): anyone who can edit the contact (can.edit_contact, never
+   *  a BD manager), on a contact not archived, whether or not anything is still missing. */
   function mayTake() { return !!S.find && S.canEdit && !archived(); }
-  function findOpen() { return !!(S.find && S.find.open); }
-  /** "email", "phone" or "email and phone". */
-  function findWhat() { return findMissing().join(" and ") || "details"; }
 
-  /** Find email's state from the server; a search seen open is watched, so its end gets a line. */
-  function setFind(v) {
-    S.find = v || null;
-    // A search open (from here or another tab) answers any earlier refusal (#1001).
-    if (findOpen()) { S.findWatched = true; S.findRefused = ""; }
-  }
-
-  /** The header's button, straight after Draft email: what is missing, or the same button off and busy,
-   *  with a spinner and "Searching...", while a search is open (so the row keeps its shape). */
-  function findButtonHtml() {
-    if (!mayFind()) return "";
-    if (findOpen()) {
-      return '<button type="button" class="btn cd-find-btn is-searching" data-act="find-email" disabled aria-busy="true" aria-label="' +
-        esc("Searching for " + S.c.name + "'s " + findWhat()) + '"><span class="spinner cd-find-spin" aria-hidden="true"></span>' +
-        findWords("Searching…", findLabel()) + "</button>";
-    }
-    return '<button type="button" class="btn cd-find-btn" data-act="find-email" aria-label="' + esc(findLabel() + " for " + S.c.name) + '">' +
-      ico("search", 18) + findWords(findLabel(), "Searching…") + "</button>";
-  }
-
-  /** The button's words, sized for the other state's words too (bd.css draws `alt` unseen under them),
-   *  so pressing it does not change its width and the row does not reflow. */
-  function findWords(words, alt) {
-    return '<span class="cd-find-words" data-alt="' + esc(alt) + '">' + esc(words) + "</span>";
-  }
-
-  /** The header's one line about a search (HTML), or "": while it runs, and, for a search this page
-   *  watched, how it ended. Results from an earlier visit are the box's to show, not the header's. */
-  function findSay() {
-    var f = S.find;
-    if (!f) return "";
-    if (findOpen()) return esc("Searching the web for " + first() + "'s " + findWhat() + ". It takes about a minute.");
-    // Once nothing is missing (the found email saved), how the search went is old news.
-    if (!findMissing().length) return "";
-    // The last press was over the person's limits (#1001): the server's sentence, until a press starts one.
-    if (S.findRefused) return esc(S.findRefused);
-    if (!S.findWatched) return "";
-    if (S.findLost) return esc("The page lost track of the search. Reload the page to see how it went.");
-    var run = f.run || {}, details = f.details || [];
-    if (run.state === "failed") {
-      return esc(["The search didn't work.", run.failure || "", mayFind() ? "Press " + findLabel() + " to try again." : ""]
-        .filter(Boolean).join(" "));
-    }
-    if (run.state !== "done") return "";
-    var n = details.filter(function (d) { return d.run_id === run.id; }).length;
-    if (n) {
-      return esc("Found " + n + (n === 1 ? " result" : " results") + " on the web.") +
-        ' <button type="button" class="btn-link cd-find-see" data-act="find-see">See Details</button>.';
-    }
-    return esc("Nothing " + (details.length ? "new " : "") + "was found for " + first() + " on the web.");
-  }
-
-  /** The line, in Draft email's hint slot under the action row (the row's last thing), or "". */
-  function findSayHtml() {
-    var say = findSay();
-    return say ? '<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">' + say + "</p>" : "";
-  }
+  /** Find email's state from the server (the contact's find_email, or a Use / Not them answer). */
+  function setFind(v) { S.find = v || null; }
 
   // An http or https link as it may be put in an href, or "" (then it is shown as text only): BD's shared
   // check (BD.webHref, moved there for the Unconfirmed values' page link, #1066), and its host.
@@ -1963,30 +2317,43 @@
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
   }
 
-  /** The box in Details, under Email (a named group, as See Details takes the focus there): nothing
-   *  until a search has ended or found something (while the first one runs, the header's line says so),
-   *  except that Search again pressed in the box keeps it, so the person is not sent away from it. The
-   *  header's line is the one read out; the box's own lines are quiet. */
+  /** The foot's word on the next look (#1105): for an empty field that waits, the Central date after which the
+   *  Nightly search looks again (FindEmail's looks_again_email / _phone), led by "Nothing found yet." when a
+   *  finished search found nothing for it (nothing_found_email / _phone). A date already past (the contact waits
+   *  its turn) reads "on one of the coming nights". One line when both fields read the same, else one per field
+   *  ("Email: ", "Phone: "). Null for a field with no date. */
+  function findNextWords(date, nothing) {
+    if (!date) return null;
+    var when = date < S.today ? "on one of the coming nights." : "after " + monDay(date) + ".";
+    return (nothing ? "Nothing found yet. " : "") + "The nightly search looks again " + when;
+  }
+
+  function findNextHtml(f) {
+    var e = findNextWords(f.looks_again_email, f.nothing_found_email);
+    var p = findNextWords(f.looks_again_phone, f.nothing_found_phone);
+    function line(words) { return '<p class="cd-find-when cd-find-next">' + esc(words) + "</p>"; }
+    if (e && p && e !== p) return line("Email: " + e) + line("Phone: " + p);
+    return e || p ? line(e || p) : "";
+  }
+
+  /** The box in Details, under Email (a named group, so the focus can land on it after Not them): nothing
+   *  until a search has ended or found something. A search the Nightly search has open shows nothing of its
+   *  own (#1103: the page does not watch it); its results show the next time the contact is read. */
   function findBoxHtml() {
     var f = S.find;
     var run = (f && f.run) || {}, details = (f && f.details) || [];
     var ended = run.state === "done" || run.state === "failed";
-    if (!f || (!details.length && (findOpen() ? !S.findInBox : !ended))) return "";
+    if (!f || (!details.length && !ended)) return "";
     var lines = '<p class="cd-find-warn">' + ico("warning", 16) + "Check this is the right person before you use it.</p>";
-    if (findOpen()) {
-      lines += '<p class="cd-find-wait">Searching the web again. New results will show here.</p>';
-    } else if (run.state === "failed") {
-      // What happened only: Search again, right under it, is the way to try again.
+    if (run.state === "failed") {
       lines += '<p class="cd-find-failed">' + esc(["The search didn't work.", run.failure || ""].filter(Boolean).join(" ")) + "</p>";
     } else if (run.state === "done" && !details.length) {
       lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
     }
     var list = details.length ? '<ul class="cd-find-list">' + details.map(findItemHtml).join("") + "</ul>" : "";
-    var when = f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) +
-      (f.older_than_90_days ? ' <span class="pill pill-warn cd-find-old">older than 90 days</span>' : "") + "</p>" : "";
-    var again = mayFind() && !findOpen() ? '<button type="button" class="btn-link cd-find-again" data-act="find-email">Search again</button>' : "";
+    var when = (f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) + "</p>" : "") + findNextHtml(f);
     return '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
-      lines + list + (when || again ? '<div class="cd-find-foot">' + when + again + "</div>" : "") + "</div>";
+      lines + list + (when ? '<div class="cd-find-foot">' + when + "</div>" : "") + "</div>";
   }
 
   /** Where the focus is inside `el` (Details, or the header: `scope`, a selector for it), as a selector
@@ -1998,62 +2365,14 @@
     // A found detail's Use / Not them (#999): that detail's own button, not the first of its kind.
     var det = a.getAttribute("data-detail") ? '[data-detail="' + a.getAttribute("data-detail") + '"]' : "";
     if (a.getAttribute("data-act")) return (scope || "#" + el.id) + ' [data-act="' + a.getAttribute("data-act") + '"]' + det;
-    if (a.classList.contains("cd-find-wait")) return "#cd-find .cd-find-wait";
     return null;
   }
 
-  /** Put `html` in place of `el` (its outer markup, or its inner with `inner`) only when it differs, so
-   *  an unchanged line is not read out again. Returns the element now there. */
-  function swapHtml(el, html, inner) {
-    var t = document.createElement("div");
-    t.innerHTML = html;
-    if (inner) {
-      if (t.innerHTML !== el.innerHTML) el.innerHTML = html;
-      return el;
-    }
-    var n = t.firstElementChild;
-    if (!n || n.outerHTML === el.outerHTML) return el;
-    el.parentNode.replaceChild(n, el);
-    return n;
-  }
-
-  /** Find email's part of the header: the button, Draft email's reason and the line. In place, so the
-   *  line (a live region) says its new words where it stands and the other header buttons are left as
-   *  they are (one mid-save stays off and busy). The line is always the row's last thing, so it comes
-   *  and goes at the end. The whole header again only when the button or Draft email's reason comes or
-   *  goes, keeping the focus on the control that had it. */
-  function redrawHeadFind() {
-    var head = root.querySelector(".cd-head");
-    if (!head) return;
-    var row = head.querySelector(".cd-head-actions");
-    var btn = row && row.querySelector('[data-act="find-email"]'), say = $("cd-find-say"), why = $("cd-gd-why-" + HEAD);
-    var nb = findButtonHtml(), ns = findSay(), nw = headDraftShown() ? headDraftWhy() : "";
-    if (row && !!btn === !!nb && !!why === !!nw) {
-      if (btn) {
-        var had = document.activeElement === btn;
-        btn = swapHtml(btn, nb);
-        if (had) focusOn(btn);
-      }
-      if (say && ns) swapHtml(say, ns, true);
-      else if (say) {
-        var hadSay = document.activeElement === say;
-        row.removeChild(say);
-        if (hadSay) focusOn('.cd-head [data-act="find-email"]', "#cd-title");
-      } else if (ns) row.insertAdjacentHTML("beforeend", findSayHtml());
-      if (why && why.textContent !== nw) why.textContent = nw;
-      return;
-    }
-    var sel = focusWithin(head, ".cd-head");
-    head.outerHTML = headHtml(S.c);
-    if (sel) focusOn(sel, "#cd-title");
-  }
-
-  /** Draw Find email's parts again: the header's, then Details (the box), keeping a phone's fold as it
-   *  was and the focus on the control that had it (the box itself when that control is gone, as when
-   *  the results arrive). */
+  /** Draw Find email's box again (Details), keeping a phone's fold as it was and the focus on the control
+   *  that had it (the box itself when that control is gone, as after Not them). The header shows nothing of
+   *  Find email any more (#1103). */
   function redrawFind() {
     if (!S.c) return;
-    redrawHeadFind();
     var el = $("cd-details");
     if (!el) return;
     var fold = $("cd-details-fold"), open = !!(fold && fold.open);
@@ -2063,80 +2382,6 @@
     if (again && open) again.open = true;
     syncFold();
     if (hadAny) focusOn(had || "#cd-find", "#cd-find", "#cd-det-h");
-  }
-
-  /** What Find email shows: the box, the header's button and its line. */
-  function findShown() { return findBoxHtml() + findButtonHtml() + findSay(); }
-
-  /** See Details, on the header's line: the box (Details unfolded on a phone). */
-  function seeFound() {
-    var fold = $("cd-details-fold");
-    if (fold && !fold.open) fold.open = true;
-    focusOn("#cd-find", "#cd-det-h");
-  }
-
-  /** While a search is open, look again every few seconds (only while the tab is shown). Find email's
-   *  parts are drawn again only when what they show changed, so a look that brings nothing new leaves
-   *  every control, and the focus, where they were. */
-  function pollFind() {
-    if (S.findTimer) { clearTimeout(S.findTimer); S.findTimer = null; }
-    if (!findOpen()) return;
-    S.findTimer = setTimeout(function () {
-      S.findTimer = null;
-      if (document.hidden) { pollFind(); return; }
-      var id = S.id, press = S.findPress;
-      Api.get(Api.path("contacts", id, "find-email")).then(function (r) {
-        if (id !== S.id || !S.c) return;
-        // Use or Not them was pressed after this look went out: its answer is older than what is on
-        // screen, and would bring back the buttons or the hidden detail. Look again from now instead.
-        if (press !== S.findPress) { pollFind(); return; }
-        var was = findShown();
-        setFind(r.find_email);
-        if (findShown() !== was) redrawFind();
-        pollFind();
-      }, function (e) {
-        var status = e && e.status;
-        // Switched off meanwhile: the button, the line and the box go.
-        if (status === 409) { S.find = null; redrawFind(); return; }
-        // The contact deleted for good elsewhere, or the sign-in ended: stop looking (and keep a later
-        // redraw from starting again). Anything else: look again later.
-        // The button comes back and the line says the page lost track, so no spinner turns for nothing.
-        if (status === 401 || status === 403 || status === 404) {
-          if (S.find) { S.find.open = false; S.findLost = true; redrawFind(); }
-          return;
-        }
-        pollFind();
-      });
-    }, FIND_POLL_MS);
-  }
-
-  /** Find (the header) or Search again (the box). The focus goes to the header's line, or, pressed in
-   *  the box, to the box's own "searching again" line so the page does not jump away from it. */
-  function startFind(btn) {
-    var inBox = !!btn.closest("#cd-find");
-    setBusy(btn, true);
-    Api.post(Api.path("contacts", S.id, "find-email"), {}).then(function (r) {
-      S.findInBox = inBox;
-      S.findLost = false;
-      S.findRefused = "";
-      setFind(r.find_email);
-      redrawFind();
-      if (inBox) focusOn("#cd-find .cd-find-wait", "#cd-find-say", "#cd-find");
-      else focusOn("#cd-find-say", "#cd-find");
-      pollFind();
-    }, function (e) {
-      setBusy(btn, false);
-      // Over the person's limits (#1001): nothing started, so the button and the box stay as they were and
-      // the header's line says why. The focus goes to that line from either button: it is the press's only
-      // answer, and the box has nothing new to show.
-      if (e && e.status === 429) {
-        S.findRefused = errText(e);
-        redrawHeadFind();
-        focusOn("#cd-find-say", btn);
-        return;
-      }
-      fail(e);
-    });
   }
 
   function foundDetail(id) {
@@ -2150,9 +2395,7 @@
     if (!d) return;
     var shown = d.kind === "phone" ? BD.fmtPhone(d.value) : d.value;
     setBusy(btn, true);
-    S.findPress++;
     Api.post(Api.path("contacts", S.id, "found-details", d.id, "use"), replace ? { replace: true } : {}).then(function (r) {
-      S.findPress++;      // a look sent while the server was saving may not have seen it either
       var dup = (r && r.possible_duplicates || [])[0];
       // On a phone Details is a fold the person opened to press Use: the page drawn again keeps it open.
       var fold = $("cd-details-fold"), open = !!(fold && fold.open);
@@ -2164,7 +2407,6 @@
         else BD.toast(d.kind === "email" ? "Email saved to Details." : "Phone saved to Details.", { kind: "ok" });
       });
     }, function (e) {
-      S.findPress++;
       setBusy(btn, false);
       if (!replace && e && e.status === 409 && e.fields && e.fields.replace) {
         return BD.dialog({ title: "Replace " + first() + "'s " + d.kind + "?",
@@ -2183,15 +2425,15 @@
     var d = foundDetail(btn.getAttribute("data-detail"));
     if (!d) return;
     setBusy(btn, true);
-    S.findPress++;
     Api.post(Api.path("contacts", S.id, "found-details", d.id, "not-them"), {}).then(function (r) {
-      S.findPress++;
       setFind(r.find_email);
       redrawFind();
+      // The last email to pick gone: Draft email's reasons (the header's and each call's) say to add one now.
+      syncHeadDraft();
+      if (!S.editing) redrawHistory();
       focusOn("#cd-find", "#cd-det-h");
       BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
-      pollFind();         // a look this answer made stale was dropped; keep looking while the search is open
-    }, function (e) { S.findPress++; setBusy(btn, false); fail(e); });
+    }, function (e) { setBusy(btn, false); fail(e); });
   }
 
   // ── Unconfirmed email and phone (#1066, spec #1064) ────────────────────────────────────────
@@ -2234,13 +2476,10 @@
     var d = foundDetail(btn.getAttribute("data-detail"));
     if (!d) return;
     setBusy(btn, true);
-    S.findPress++;
     Api.post(act === "confirm" ? Api.path("contacts", S.id, "found-details", d.id, "confirm-value")
       : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function (r) {
-      S.findPress++;
       return settledValue(d.kind, act, null, r);
     }, function (e) {
-      S.findPress++;
       setBusy(btn, false);
       fail(e);
       if (e && e.status === 409) reload();
@@ -2255,14 +2494,13 @@
     document.body.classList.toggle("cd-has-callbar", !!bar);
     root.removeAttribute("aria-busy");
     root.innerHTML = backHtml() + headHtml(c) +
-      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + noticesHtml(c) +
+      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + returnWeekHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
       '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
     Array.prototype.forEach.call(root.querySelectorAll("[data-w]"), function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
     mountNext();
     syncFold();
-    pollFind();
   }
 
   function redrawOthers() {
@@ -2301,7 +2539,7 @@
     var o = {
       contact: S.c, task: taskOpen() ? S.task : null, mode: mode, startedAt: BD.bizNowISO(S.today),
       recommendation: S.rec, missed: S.missed, aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
-      returnFocus: callFocusTarget,
+      returnFocus: callFocusTarget, noAnswerPopup: true,
     };
     if (extra) Object.keys(extra).forEach(function (k) { o[k] = extra[k]; });
     window.BDCall.open(o);
@@ -2320,7 +2558,6 @@
       case "log-message": openCall("message", { logPast: true }); break;
       case "nrp": openCall("nrp"); break;
       case "log-note": startNote(); break;
-      case "snooze": snooze(); break;
       default: break;
     }
   }
@@ -2332,12 +2569,76 @@
     if (ta && ta.scrollIntoView) ta.scrollIntoView({ block: "center" });
   }
 
+  /** Custom cadence (#1107): the same picker as This Week (BD.customCadence, named for the company), then
+   *  the company's row comes off this week with the return week it named. Cancel changes nothing. While the
+   *  choice is being saved and the page read again, a second press does nothing (S.snoozing), so it never
+   *  answers "Only an open task can be skipped." for the press that is still on its way. With no open row it
+   *  may act on (#1108), it sets the company's return week on the contact's owner's list instead (setReturnWeek). */
   function snooze() {
     var t = S.task;
-    if (!t) return;
-    Api.post(Api.path("tasks", t.id, "snooze"), {}).then(function () {
-      return reload().then(function () { focusOn('[data-act="snooze-undo"]', "#cd-title"); });
-    }, fail);
+    if (S.snoozing) return;
+    if (!t || !taskOpen() || !mayActOnTask()) { setReturnWeek(false); return; }
+    var co = companyName();
+    BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today }).then(function (pick) {
+      if (!pick || S.snoozing) return;
+      S.snoozing = true;
+      Api.post(Api.path("tasks", t.id, "snooze"), { return_week: pick.return_week }).then(function (res) {
+        return reload().then(function () {
+          S.snoozing = false;
+          focusOn('[data-act="snooze-undo"]', "#cd-title");
+          var week = (res && res.return_week) || pick.week;
+          BD.toast(co + " is off this week's list. " + BD.backWords(week, S.today) + ".", { kind: "ok" });
+        });
+      }, function (e) { S.snoozing = false; fail(e); }).catch(function () { S.snoozing = false; });
+    });
+  }
+
+  /** Set (no row to take off) or Change the company's return week on the contact's owner's list (#1108): the
+   *  same picker, then PUT .../accounts/{id}/return-week naming the contact, so its history gets the line. A
+   *  week whose Friday batch is built puts the company on that list at once (`placed`). The server takes off
+   *  any open row of the company on that list, a Change too, and from the Friday batch to Monday the open copy
+   *  of a carried row: the picker says "It comes off this week's list now" when this page's row is open or
+   *  carried, and the toast says what came off (BD.returnWeekWords). */
+  function setReturnWeek(change) {
+    var c = S.c, co = companyName();
+    var owner = change && S.rw ? S.rw.owner : c && c.owner;
+    if (!c || !c.company || !owner || owner.id == null || S.snoozing) return;
+    var offNow = taskOpen() || !!(S.task && S.task.status === "carried");
+    BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today,
+      text: offNow ? "" : "When should " + co + " come back on This Week? It does not count as done." }).then(function (pick) {
+      if (!pick || S.snoozing) return;
+      S.snoozing = true;
+      Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+        { return_week: pick.return_week, owner: owner.id, contact_id: c.id }).then(function (r) {
+        var words = BD.returnWeekWords(co, r, S.today);
+        return reload().then(function () {
+          S.snoozing = false;
+          focusOn('[data-act="rw-change"]', '[data-act="snooze-undo"]', "#cd-title");
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        });
+      }, function (e) { S.snoozing = false; fail(e); if (e && e.status === 409) reload(); }).catch(function () { S.snoozing = false; });
+    });
+  }
+
+  /** Clear (#1108): the return week goes, and nothing reopens; the company comes up as usual again. While a
+   *  Custom cadence or Change is still being saved, or this Clear is, a press does nothing (S.snoozing), so the
+   *  last write never quietly wins. */
+  function clearReturnWeek(btn) {
+    var c = S.c, co = companyName();
+    if (!c || !c.company || !S.rw || S.snoozing) return;
+    S.snoozing = true;
+    setBusy(btn, true);
+    Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+      { return_week: null, owner: S.rw.owner.id, contact_id: c.id }).then(function () {
+      var words = co + " has no return week now. It comes up on This Week as usual.";
+      return reload().then(function () {
+        S.snoozing = false;
+        focusOn('[data-act="snooze"]', "#cd-title");
+        BD.toast(words, { kind: "ok" });
+        BD.announce(words);
+      });
+    }, function (e) { S.snoozing = false; setBusy(btn, false); fail(e); }).catch(function () { S.snoozing = false; });
   }
 
   function unsnooze(btn) {
@@ -2373,11 +2674,14 @@
   function logSent(btn) {
     var kind = S.asking;
     setBusy(btn, true);
-    Api.post(Api.path("contacts", S.id, "interactions"), { kind: kind, occurred_at: BD.bizNowISO(S.today) }).then(function () {
+    Api.post(Api.path("contacts", S.id, "interactions"), { kind: kind, occurred_at: BD.bizNowISO(S.today) }).then(function (ans) {
       S.asking = null;
+      // A text (or email) that reaches the count opens the No-answer email it made due, as the Log menu does (#992).
+      var na = noAnswerFor({ noAnswer: ans && ans.no_answer_email, iid: ans && ans.interaction ? ans.interaction.id : null });
       return reload().then(function () {
         focusOn("#cd-hist-h");
         BD.toast((kind === "email" ? "Email" : "Text") + " logged. It is not a live talk.", { kind: "ok" });
+        if (na) openNoAnswer(na, false);
       });
     }, function (e) { setBusy(btn, false); fail(e); });
   }
@@ -2828,6 +3132,10 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
+      case "na-write": writeNoAnswer(); break;
+      case "na-connect": connectNoAnswer(btn); break;
+      case "na-confirm": confirmNoAnswer(btn); break;
+      case "na-add": focusAddEmail(); break;
       case "primary-person": togglePrimary(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
@@ -2837,6 +3145,9 @@
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
       case "snooze-undo": unsnooze(btn); break;
+      case "snooze": snooze(); break;
+      case "rw-change": setReturnWeek(true); break;
+      case "rw-clear": clearReturnWeek(btn); break;
       case "done": markDone(btn); break;
       case "done-undo": undoDone(btn); break;
       case "step-change":
@@ -2862,6 +3173,10 @@
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
       case "make-transcript": makeTranscript(btn); break;
+      case "pick-outcome": pickOutcome(btn); break;
+      case "check-accept": acceptCall(btn); break;
+      case "check-edit": openCheckEdit(btn); break;
+      case "redo-summary": redoSummary(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -2875,8 +3190,9 @@
       case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "gmail-draft": startDraft(draftEntry(btn)); break;
-      case "find-email": startFind(btn); break;
-      case "find-see": seeFound(); break;
+      // Results waiting's link (#1104): to the results box, the focus on it (a link to #cd-find alone would
+      // only scroll there).
+      case "find-go": e.preventDefault(); focusOn("#cd-find", "#cd-det-h"); break;
       case "find-use": useFound(btn, false); break;
       case "find-not-them": notThem(btn); break;
       case "find-confirm": settleFound(btn, "confirm"); break;
@@ -2915,7 +3231,7 @@
       }
     });
     root.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && e.target && e.target.id === "cd-entry-text" && S.editing != null) {
+      if (e.key === "Escape" && e.target && (e.target.id === "cd-entry-text" || e.target.id === "cd-entry-tx") && S.editing != null) {
         e.preventDefault();
         cancelEntry(S.editing);
         return;
@@ -2981,7 +3297,13 @@
       S.settings = r[0];
       S.gmail = r[2];
       render();
-      if (S.canSend) resumeDraft(BD.gmail.takeReturn());
+      watchRedo(true);      // a call already waiting for Redo summary's new summary (#1098)
+      landOnFind();
+      var back = S.canSend ? BD.gmail.takeReturn() : null;
+      if (S.canSend) resumeDraft(back);
+      takeAddEmail();
+      // The No-answer email (#992): back from Google with &noanswer=, else one never shown opens once.
+      if (S.canSend && !naResume(back)) naAutoOpen();
       return loadOthers().then(redrawOthers);
     }, function (e) {
       if (e && e.status === 404) renderNotFound(); else renderError(e);

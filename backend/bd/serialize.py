@@ -23,7 +23,8 @@ Objects and the functions that make them:
     AccountPerson      account_person(row)           contacts_summary row
     (Done tab line)    done_account(...)             a Done tab line (#1020, bd/done_tab.py)
     (company move)     account_move(...)             what POST /api/bd/contacts/accounts/{id}/move answers
-    Interaction        interaction(row)              INTERACTION_SELECT row
+    Interaction        interaction(row, viewer)      INTERACTION_SELECT row (+ the signed-in user, #1096)
+    (call check)       call_check(row, viewer)       INTERACTION_SELECT row: a Recorded call's check, or None
     TaskBatch          task_batch(row)               BATCH_SELECT row
     Task               task(row, contact)            tasks row + an already-serialised ContactCompact
     WeekRow            week_row(...)                 one company row of This Week (#828)
@@ -56,6 +57,8 @@ import decimal
 from collections.abc import Mapping
 from typing import Any
 
+from .auth import may_change_entry
+from .call_check import redo_state
 from .bizdate import iso_date, to_iso_central
 from .matching import filled_detail
 
@@ -130,12 +133,29 @@ def company(row: Row) -> dict:
 # writer of a different value (Details, Use, the Workbook import, the Unmatched call attach) ends it on its
 # own, and an empty field is never unconfirmed. The test is matching.filled_detail, the one every match reads
 # (#1070), so the page never calls a value unconfirmed that a match treats as confirmed, or the other way.
-# The lateral columns carry names of their own (ue_*, up_*), so a WHERE or ORDER BY written against
+# The lateral and Results waiting columns carry names of their own (ue_*, up_*, rw_*), so a WHERE or ORDER BY written against
 # contacts_summary's columns never reads one of them by mistake.
 _FILLED = ("select fd.id as {p}_id, fd.source_url as {p}_source_url, fd.found as {p}_found from found_details fd"
            " where {where} order by fd.id desc limit 1")
+#
+# Results waiting (#1104, spec #1102 S1; GLOSSARY.md "Results waiting"): the field is empty and the contact has a
+# Found detail of that kind still shown (not used, not Not them, not filled), so the page says results are
+# waiting to be picked instead of "None". Worked out here on every read, never stored, like the unconfirmed
+# state; find_email.state reads the same SQL (results_waiting_sql), so the results box and the field agree.
+# An empty field is null or only spaces; the phone is the text the person sees, not phone_e164.
+
+
+def results_waiting_sql(c: str, kind: str) -> str:
+    """SQL, true while contact `c`'s email (kind "email") or phone ("phone") is "results waiting". `c` is the
+    alias of a contacts or contacts_summary row in the caller's query (a constant of the caller's own)."""
+    return ("(nullif(btrim(" + c + "." + kind + "), '') is null and exists (select 1 from found_details fdw"
+            " where fdw.contact_id = " + c + ".id and fdw.kind = '" + kind + "' and fdw.status = 'shown'))")
+
+
 CONTACT_SELECT = ("select cs.*,"
-                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found"
+                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found,"
+                  " " + results_waiting_sql("cs", "email") + " as rw_email,"
+                  " " + results_waiting_sql("cs", "phone") + " as rw_phone"
                   " from contacts_summary cs"
                   " left join lateral (" + _FILLED.format(p="ue", where=filled_detail("fd", "cs", "email"))
                   + ") ue on true"
@@ -155,7 +175,14 @@ def unconfirmed(row: Row, kind: str) -> dict | None:
 
 
 def _unconfirmed_pair(row: Row) -> dict:
-    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone")}
+    """The Unconfirmed marks and, beside them, the Results waiting flags (#1104): every contact shape has both.
+    Results waiting is false with Find email's switch off: there is no results box then and Use is refused, so
+    nothing can be picked (an Unconfirmed value still shows: Confirmed and Wrong, remove work with it off)."""
+    from . import find_email    # here, not at the top: find_email imports this module
+    on = find_email.enabled()
+    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone"),
+            "results_waiting_email": on and bool(row.get("rw_email")),
+            "results_waiting_phone": on and bool(row.get("rw_phone"))}
 
 
 def _co_owner(row: Row) -> dict | None:
@@ -294,12 +321,27 @@ def account_person(row: Row) -> dict:
     }
 
 
+def return_week(row: Row | None) -> dict | None:
+    """A return week (#1107, #1108; bd/return_weeks.py view): the Monday the company comes back on one
+    salesperson's This Week, whose list (`owner`), who chose it (`set_by`, null once that login is gone) and
+    when. None for no row."""
+    if row is None:
+        return None
+    return {
+        "week_start": iso_date(row["week_start"]),
+        "owner": user_ref(row["owner_id"], row.get("owner_name")),
+        "set_by": user_ref(row["set_by"], row.get("set_by_name")) if row.get("set_by") is not None else None,
+        "set_at": ts(row.get("set_at")),
+    }
+
+
 def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list,
-            account_owner: dict | None = None) -> dict:
+            account_owner: dict | None = None, return_weeks: list | None = None) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
     how many other people own someone there ("+N"), the last live talk and the Last connection
-    with anyone there, its Start week (#866; null when it has none) and the account's owner
-    (`account_owner`, contacts_service.account_owner_refs: who may delete it besides a BD admin)."""
+    with anyone there, its Start week (#866; null when it has none), the account's owner
+    (`account_owner`, contacts_service.account_owner_refs: who may delete it besides a BD admin) and every
+    list's return week at it (#1108, `return_weeks`: bd/return_weeks.py for_companies rows, soonest first)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -314,6 +356,7 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "start_week": iso_date(row.get("start_week")),
         "account_owner": account_owner,
         "people": [account_person(p) for p in people],
+        "return_weeks": [return_week(r) for r in (return_weeks or [])],
     }
 
 
@@ -334,13 +377,18 @@ def archived_account(row: Row, owner: dict | None, other_owners: int, people: li
 
 
 def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, people: list,
-                 account_owner: dict | None, back: dict, undo: bool) -> dict:
+                 account_owner: dict | None, back: dict, undo: bool, no_answer_email: dict | None = None,
+                 return_weeks: list | None = None) -> dict:
     """A Done tab line (#1020, bd/done_tab.py): an account (the Done tab's `category`, "done") with its people on
     `tab` (the done row's tab, "bd" or "maintenance", or the other one when the company was moved after its Done
     and nobody is left on the row's tab), the row Undo reopens (`task_id`, `week_start`, whose list:
     `week_owner`), who pressed Done and when, when it comes back (`back_week` for maintenance, `due_again_from`
-    for BD, `waiting` once that week has come or that date has passed) and whether the asker gets Undo."""
-    out = account(row, "done", owner, other_owners, people, account_owner)
+    for BD, `waiting` once that week has come or that date has passed), whether the asker gets Undo, and the
+    company's No-answer email (#991: NoAnswer or None; it stays due after Done, so the line says "Email to write"),
+    and `return_week` (#1108): the return week on the line's list (`week_owner`), else null; when set it is when
+    the company comes back, and the line is not waiting."""
+    out = account(row, "done", owner, other_owners, people, account_owner, return_weeks)
+    mine = next((r for r in (return_weeks or []) if r["owner_id"] == row["owner_id"]), None)
     out.update({
         "tab": tab,
         "task_id": row["task_id"],
@@ -351,8 +399,10 @@ def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, peop
         "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "back_week": iso_date(back["back_week"]),
         "due_again_from": iso_date(back["due_again_from"]),
-        "waiting": bool(back["waiting"]),
+        "waiting": bool(back["waiting"]) and mine is None,
+        "return_week": iso_date(mine["week_start"]) if mine is not None else None,
         "undo": bool(undo),
+        "no_answer_email": no_answer_email,
     })
     return out
 
@@ -409,12 +459,25 @@ INTERACTION_SELECT = (
     " i.transcript, i.recording_url, i.provider, i.external_id, i.user_id, u.name as user_name,"
     " i.followup_status, i.followup_at, i.created_at,"
     " cr.format as recording_format, cr.size_bytes as recording_size, cr.duration_s as recording_duration_s,"
-    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at"
+    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at,"
+    " cr.outcome_picked_at as recording_outcome_picked_at,"
+    " cc.interaction_id as check_id, cc.accepted_at as check_accepted_at, cc.accepted_by as check_accepted_by,"
+    " ab.name as check_accepted_by_name, cc.edited_at as check_edited_at, cc.edited_by as check_edited_by,"
+    " eb.name as check_edited_by_name, cc.first_transcript as check_first_transcript,"
+    " cc.transcript_changed as check_transcript_changed, cc.redo_at as check_redo_at,"
+    " hs.id as held_id, hs.action as held_action, hs.due_date as held_due_date, hs.reason as held_reason,"
+    " hs.promised as held_promised, sr.done_at as summary_done_at"
     " from interactions i"
     " join contacts c on c.id = i.contact_id"
     " join companies co on co.id = c.company_id"
     " left join users u on u.id = i.user_id"
     " left join call_recordings cr on cr.interaction_id = i.id"
+    " left join call_checks cc on cc.interaction_id = i.id"
+    " left join users ab on ab.id = cc.accepted_by"
+    " left join users eb on eb.id = cc.edited_by"
+    " left join call_summary_runs sr on sr.interaction_id = i.id"
+    " left join lateral (select r.id, r.action, r.due_date, r.reason, r.promised from ai_recommendations r"
+    " where r.interaction_id = i.id and r.status = 'held' order by r.id desc limit 1) hs on true"
 )
 
 
@@ -428,15 +491,57 @@ def recording(row: Row) -> dict | None:
     """A call's recording made with Record a Call (#884), from INTERACTION_SELECT's recording_* columns:
     {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes,
     transcribed_at (when its transcript was made, #885; null until then, and the page offers Make
-    transcript)}, or None for a call with no recording (every other entry)."""
+    transcript), outcome_picked_at (when a person picked how it went, #993; null until then)}, or None for a
+    call with no recording (every other entry). With both times null its outcome is not confirmed yet, so it is
+    no Unanswered try (bd_no_answer_walk, migration 036) and History offers the pick."""
     if not row.get("recording_format"):
         return None
     return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),
             "format": row["recording_format"], "duration_s": row.get("recording_duration_s"),
-            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
+            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at")),
+            "outcome_picked_at": ts(row.get("recording_outcome_picked_at"))}
 
 
-def interaction(row: Row) -> dict:
+def call_check(row: Row, viewer: Any = None) -> dict | None:
+    """A Recorded call's check (#1096), from INTERACTION_SELECT's check_* and held_* columns, or None for an
+    entry with no check (anything that is not a Recorded call). `can_check`: may `viewer` (the signed-in BD
+    user) Accept or edit it (the rule for editing a logged call). `held_step`: Claude's step held until
+    Accept, else None. `summary_coming`: Claude's summary is still to be written (a transcript, no summary,
+    and the summary worker not done with the call). `edited_by` / `edited_at`: the last person to edit its summary,
+    held step or transcript, and when (#1097, "Edited by"); `first_transcript`: the transcript as the machine made
+    it, kept the first time a person changed it, else None. Both are for everyone who can read the call.
+    `redoing`: the summary still to be written was asked for with Redo summary (#1098), so the call says Claude is
+    writing a NEW summary. `can_redo`: may `viewer` press Redo summary now (they may edit the call, and its
+    transcript was edited since the summary worker last finished with it: call_check.redo_state "ready")."""
+    if row.get("check_id") is None:
+        return None
+    held = None
+    state = redo_state(row.get("transcript"), row.get("summary"), row.get("summary_done_at"),
+                       bool(row.get("check_transcript_changed")))
+    can_check = may_change_entry(viewer, row.get("user_id"))
+    if row.get("held_id") is not None:
+        held = {"id": row["held_id"], "action": row["held_action"], "due_date": iso_date(row.get("held_due_date")),
+                "reason": row.get("held_reason") or "", "promised": bool(row.get("held_promised"))}
+    return {
+        "state": "checked" if row.get("check_accepted_at") is not None else "waiting",
+        "accepted_at": ts(row.get("check_accepted_at")),
+        "accepted_by": user_ref(row["check_accepted_by"], row.get("check_accepted_by_name"))
+        if row.get("check_accepted_by") is not None else None,
+        "edited_at": ts(row.get("check_edited_at")),
+        "edited_by": user_ref(row["check_edited_by"], row.get("check_edited_by_name"))
+        if row.get("check_edited_by") is not None else None,
+        "first_transcript": row.get("check_first_transcript") or None,
+        "can_check": can_check,
+        "held_step": held,
+        "summary_coming": state == "queued",
+        "redoing": state == "queued" and row.get("check_redo_at") is not None,
+        "can_redo": can_check and state == "ready",
+    }
+
+
+def interaction(row: Row, viewer: Any = None) -> dict:
+    """An Interaction. `viewer` is the signed-in BD user the answer is for: a Recorded call's `check` says
+    whether they may check it (None: nobody may)."""
     return {
         "id": row["id"],
         "contact_id": row["contact_id"],
@@ -455,6 +560,7 @@ def interaction(row: Row) -> dict:
         "provider": row["provider"],
         "external_id": row.get("external_id"),
         "user": user_ref(row["user_id"], row.get("user_name")) if row.get("user_id") is not None else None,
+        "check": call_check(row, viewer),
     }
 
 
@@ -496,6 +602,8 @@ def task(row: Row, contact: Any = None) -> dict:
         "carried_from_week": iso_date(row.get("carried_from_week")) if row.get("carried_from_task_id") is not None else None,
         # Taken off by its company's archive (#1017): the week reads its row "Archived".
         "closed_by_archive": bool(row.get("closed_by_archive")),
+        # Taken off with Custom cadence (#1107): snoozed until its return week's Monday (snoozed_until).
+        "custom_cadence": bool(row.get("custom_cadence")),
     }
 
 
@@ -530,13 +638,23 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
     }
 
 
+def _taken_off(status: str, tasks: list) -> str | None:
+    """Why a snoozed row is off (week_row's `taken_off`): its archive first, then Custom cadence."""
+    if status != "snoozed":
+        return None
+    if any(t.get("closed_by_archive") for t in tasks):
+        return "archived"
+    return "custom_cadence" if any(t.get("custom_cadence") for t in tasks if t["status"] == "snoozed") else None
+
+
 def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
-             account_owner: dict | None = None, category: str = "bd") -> dict:
+             account_owner: dict | None = None, category: str = "bd", no_answer: dict | None = None) -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
     is the person suggested first: the row's id, kind, reason and score are its), `company` a
     company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons,
     `account_owner` the account's owner (not always the week's owner: account delete goes by it), and
-    `category` the row's tab ("maintenance" for a "Due now" row, else "bd")."""
+    `category` the row's tab ("maintenance" for a "Due now" row, else "bd"), and `no_answer` the company's
+    entry of no_answer.load ({"tries", "email"}, #990): its Unanswered tries and its No-answer email."""
     first = tasks[0]
     facts = facts or {}
     # The done task the row reads: one with a name first (#1011). In the week #1011 ships, a row can hold
@@ -558,9 +676,13 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
                               None),
         # The week a carried-over row came from (#1012; the page's "From last week"), else null.
         "carried_from_week": next((t.get("carried_from_week") for t in tasks if t.get("carried_from_week")), None),
-        # Why a snoozed row is off (#1017): "archived" when its company's archive took it off (the page reads
-        # "Archived", not "Not this week"), else null.
-        "taken_off": "archived" if status == "snoozed" and any(t.get("closed_by_archive") for t in tasks) else None,
+        # Why a snoozed row is off: "archived" when its company's archive took it off (#1017: the page reads
+        # "Archived"), "custom_cadence" when Custom cadence did (#1107: "Back the week of <date>"), else null
+        # (an old "Not this week").
+        "taken_off": _taken_off(status, tasks),
+        # The week it comes back (#1107): the Monday a Custom cadence took it off until, else null.
+        "return_week": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t.get("custom_cadence")),
+                            None) if status == "snoozed" else None,
         "reason": first["reason"],
         "reasons": list(first["reasons"]),
         "score": first["score"],
@@ -571,6 +693,10 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "account_owner": account_owner,
         "category": category,
         "people": people,
+        # The company's Unanswered tries ({count, needed}, or null where nothing is counted) and its No-answer
+        # email (#990, spec #988): the row's status still moves only on Done or Custom cadence (#1011, #1107).
+        "tries": (no_answer or {}).get("tries"),
+        "no_answer_email": (no_answer or {}).get("email"),
     }
 
 
@@ -798,9 +924,9 @@ def fetch_company(conn: Any, company_id: Any) -> dict | None:
     return company(row) if row else None
 
 
-def fetch_interaction(conn: Any, interaction_id: Any) -> dict | None:
+def fetch_interaction(conn: Any, interaction_id: Any, viewer: Any = None) -> dict | None:
     row = conn.execute(INTERACTION_SELECT + " where i.id = %s", (interaction_id,)).fetchone()
-    return interaction(row) if row else None
+    return interaction(row, viewer) if row else None
 
 
 def fetch_tasks(conn: Any, where: Any = None, params: Any = (), order: str = "id",

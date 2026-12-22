@@ -1,10 +1,10 @@
 """Migration 027 (BD search suggestions, #1066, spec #1064) on a database that already holds rows, the way it
 reaches prod (by hand, with bd.migrate) and staging (the regenerated schema_pg.sql).
 
-027 is additive: find_runs gains `automatic` (false for every run already there: a person pressed it), an
-automatic run has no starter, at most one automatic run per contact may finish (failed ones are allowed
-beside it: settled question 2), and a found detail may now be 'filled' (the one the Nightly search put into
-the contact's field). All data is made up (example.com addresses, 555-01xx phones).
+027 is additive: find_runs gains `automatic` (false for every run already there: a person pressed it), an automatic
+run has no starter, at most one automatic run per contact may finish (failed ones are allowed beside it: settled
+question 2; dropped by 034, #1105), and a found detail may now be 'filled' (the one the Nightly search put into the
+contact's field). All data is made up (example.com addresses, 555-01xx phones).
 """
 from __future__ import annotations
 
@@ -126,9 +126,11 @@ def test_an_automatic_run_has_no_starter(fresh_db):
             _run(conn, cid2, started_by=uid, automatic=True)
 
 
-def test_one_finished_automatic_search_per_contact_failed_ones_do_not_count(fresh_db):
-    """Settled question 2: a failed or stopped automatic run does not use up the contact's one search."""
-    _bd_db.migrate(fresh_db)
+def test_one_finished_automatic_search_per_contact_failed_ones_do_not_count(fresh_db, tmp_path):
+    """Settled question 2: a failed or stopped automatic run does not use up the contact's one search. The rule as
+    027 made it: 034 (#1105) drops it, so a contact can be searched again after 90 days
+    (test_bd_migrate_034_nightly_retry.py)."""
+    _through_027(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         uid, cid = _contact(conn)
         _run(conn, cid, state="failed")

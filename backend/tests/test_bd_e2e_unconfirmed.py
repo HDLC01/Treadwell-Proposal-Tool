@@ -305,3 +305,40 @@ def test_the_find_email_box_shows_no_buttons_to_a_bd_manager(page_as, expect):
     [item] = pg.locator("#cd-find .cd-find-item").all()
     expect(item.locator(".cd-find-filled")).to_have_text("Filled in by the nightly search, not confirmed")
     expect(item.locator("button")).to_have_count(0)
+
+
+def test_after_wrong_remove_the_other_results_stay_and_use_on_one_saves_it_and_turns_draft_email_on(page_as, expect):
+    """Spec #1102 S2, kept by #1103: Wrong, remove marks only that value Not them; the search's other results
+    stay in the box, and Use on one saves a normal, confirmed email straight away (no warning sign), which turns
+    Draft email on. Gmail is answered as connected, so only the address could keep Draft email off."""
+    open_, url = page_as
+    [row] = run_sql(url, "select run_id from found_details where contact_id = %s", (MARISA,))
+    rid = row["run_id"] if isinstance(row, dict) else row[0]
+    for value, source, found in (("marisa.cole@cottonwoodpaving.example.com", "https://cottonwoodpaving.example.com/team",
+                                  True), ("marisa@cottonwoodpaving.example.com", None, False)):
+        run_sql(url, "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                     " values (%s, %s, 'email', %s, %s, %s, 'Another result.')", (MARISA, rid, value, source, found))
+    pg = open_(MARISA, AVERY)
+    pg.route(re.compile(r"/api/bd/gmail(\?.*)?$"), lambda r: r.fulfill(status=200, json={"ok": True, "gmail": {
+        "available": True, "connected": True, "email": AVERY, "connected_at": "2026-11-04T09:00:00-06:00",
+        "message": None}}))
+    pg.reload()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    items = pg.locator("#cd-find .cd-find-item")
+    expect(items).to_have_count(3)
+    items.filter(has_text=GUESS).get_by_role("button", name="Wrong, remove").click()
+    # The others wait to be picked (#1104): the field says so instead of "None".
+    expect(field(pg, "Email")).to_have_text("Found on the web, pick one")
+    expect(items).to_have_count(2)
+    expect(items.nth(0).locator("button")).to_have_text(["Use this email", "Not them"])
+    expect(items.nth(1).locator("button")).to_have_text(["Use this email", "Not them"])
+    expect(pg.locator(".cd-head .cd-draft")).to_be_disabled()
+
+    items.nth(0).get_by_role("button", name="Use this email").click()
+    expect(pg.locator('#cd-details [data-act="mail-detail"]')).to_have_text("marisa.cole@cottonwoodpaving.example.com")
+    expect(field(pg, "Email").locator(".unc-val")).to_have_count(0)
+    expect(field(pg, "Email").locator("button.unc-sign")).to_have_count(0)
+    expect(pg.locator(".cd-head .cd-draft")).to_be_enabled()
+    expect(pg.locator("#cd-gd-why-contact")).to_have_count(0)
+    expect(items.nth(0).locator(".cd-find-used")).to_have_text("Used")
+    expect(items.nth(1).locator("button")).to_have_text(["Use this email", "Not them"])

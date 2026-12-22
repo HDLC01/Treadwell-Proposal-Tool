@@ -2,10 +2,18 @@
 
 WHAT THIS MODULE DOES:
 
-  * Today's item builder (notifications.collect_items) runs on the notification worker's clock
-    (#972, backend/notification_worker.py, record_todays_items), never on a feed request, and each
-    item goes into the notification store under a unique source key (its item id), so running it
-    again never records it twice. THE FEED READS THE STORE AND NOTHING ELSE.
+  * Today's items run on the notification worker's clock (#972, backend/notification_worker.py,
+    record_todays_items), never on a feed request: Basisboard and the Lead inbox
+    (notifications.collect_items). Each item goes into
+    the notification store under a unique source key (its item id), so running it again never
+    records it twice. THE FEED READS THE STORE AND NOTHING ELSE.
+  * A Customer's steps, and what staff do in the portal, come from the portal's staff-event outbox
+    (#974, bell_outbox): one row per moment, with its actor and its real time. Nothing is guessed
+    from a diff of the portal's rows any more. So do the portal follow-up worker's "Follow-ups
+    done" and each "Decide the other scopes" reminder (#975): the bell no longer reads the
+    follow-up task list.
+  * The worker's timers (#975, bell_timers): a Customer question with no staff reply for 4 office
+    hours, raised again as Urgent, and a deposit still not in 7 days after approval.
   * The worker's Project scan (scan_projects), over every Project: bid dates (unsent only, one per
     Project, within 7 days, today and overdue, each raised once, closed by the system when the fact
     clears), "No bid date set", and holds ending.
@@ -31,8 +39,9 @@ WHAT THIS MODULE DOES:
     not on the intake's first autosave, which comes before the bid date is typed.
   * The first run records everything as already seen, so launch day is quiet.
   * Mine names the unread Urgent count and the pop-up candidates (#971).
-  * The old /api/notifications and /api/notifications/seen routes are untouched, for tabs opened
-    before this shipped.
+  * The old /api/notifications and /api/notifications/seen routes answer in their old shape from
+    this store (old_feed, old_mark_seen), for tabs opened before the bell shipped. They go in the
+    release after (#980).
 
 The person is always the verified sign-in (main.py passes it from the auth gate); an email the
 browser sends is never read. Logs carry fixed text and exception types, never an email or a card.
@@ -63,32 +72,27 @@ TOOL_SOURCE = "tool"            # what staff do in this tool, recorded as it hap
 NOT_SET_UP = "The bell isn't set up on this server yet. Nothing is lost: it starts once it is."
 MINE, TEAM = "mine", "team"
 
-# What the main app lends this module (set_hooks): the portal call; the board's cached copy of the
-# portal's rows (None until someone has opened the board, never [] for "not known"); and the app's
-# one pipeline read (`pipeline`: the sent Proposals' rows, raising when the portal did not answer),
-# which the bell's minute read goes through instead of a second fetch of its own. All optional:
-# without them routing reads the Project's own data and the roster is empty. `portal_ready`
-# (tests) says whether there is a portal to ask; by default, whether its address and token are set.
+# What the main app lends this module (set_hooks): the portal call, and the board's cached copy of
+# the portal's rows (None until someone has opened the board, never [] for "not known"). Both
+# optional: without them routing reads the Project's own data and the roster is empty.
+# `portal_ready` (tests) says whether there is a portal to ask; by default, whether its address and
+# token are set.
 _HOOKS: Dict[str, Optional[Callable[..., Any]]] = {"portal": None, "portal_rows": None,
-                                                   "pipeline": None, "portal_ready": None}
+                                                   "portal_ready": None}
 
 
 def set_hooks(portal: Optional[Callable[..., Any]] = None,
-              portal_rows: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None,
-              pipeline: Optional[Callable[[], List[Dict[str, Any]]]] = None) -> None:
+              portal_rows: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None) -> None:
     if portal is not None:
         _HOOKS["portal"] = portal
     if portal_rows is not None:
         _HOOKS["portal_rows"] = portal_rows
-    if pipeline is not None:
-        _HOOKS["pipeline"] = pipeline
 
 
-# ── which rule an item of today's builder is ───────────────────────────────
-# The builder's own deadline items are not here: bid dates are the Project scan's (#972,
-# scan_projects), one per Project, unsent only, from every Project and not the board's 300.
+# ── which rule one of today's items is ─────────────────────────────────────
+# A Customer's steps are not here: they come from the portal's outbox (bell_outbox). Bid dates are
+# the Project scan's (#972, scan_projects).
 _KIND_RULE = {
-    "followup_task": "decide_scopes",
     "pipeline_awarded": "basisboard_awarded",
     "pipeline_sweep": "basisboard_moved",          # one sweep's moves and new ones (#973)
     "pipeline_stage": "basisboard_moved",
@@ -96,36 +100,11 @@ _KIND_RULE = {
     "lead_new": "lead_new",
     "lead_estimate": "lead_estimate",
 }
-# A CRM step's rule: the item id carries the field and the value.
-_STEP_RULE = {
-    "crm:sent:": "proposal_sent",
-    "crm:proposal_status:viewed:": "proposal_viewed",
-    "crm:proposal_status:approved:": "proposal_approved",
-    "crm:proposal_status:closed_lost:": "proposal_lost",
-    "crm:deposit_status:requested:": "deposit_invoice",
-    "crm:deposit_status:received:": "deposit_received",
-    "crm:contacts_status:received:": "contacts_received",
-}
-_CUSTOMER_RULES = ("customer_question", "deposit_details", "proposal_viewed", "proposal_approved",
-                   "contacts_received")
 
 
 def rule_of(item: Mapping[str, Any]) -> str:
-    """The routing rule for one of today's items, "" for one the bell no longer takes from the
-    builder: what staff did (closed Lost, reopened, filed to Dropbox) is recorded when it happens
-    (on_tool_event), and bid dates and "No bid date set" come from the Project scan
-    (scan_projects)."""
-    kind = str(item.get("kind") or "")
-    if kind == "portal_message":
-        return "deposit_details" if item.get("msg_type") == "deposit_submitted" \
-            else "customer_question"
-    if kind == "crm_step":
-        iid = str(item.get("id") or "")
-        for prefix, rule in _STEP_RULE.items():
-            if iid.startswith(prefix):
-                return rule
-        return ""
-    return _KIND_RULE.get(kind, "")
+    """The routing rule for one of today's items, "" for any other kind."""
+    return _KIND_RULE.get(str(item.get("kind") or ""), "")
 
 
 def level_of(item: Mapping[str, Any]) -> str:
@@ -146,22 +125,35 @@ def _day_words(day: date) -> str:
 
 # ── the facts routing needs ───────────────────────────────────────────────
 _TTL_S = 60
-_CACHE: Dict[str, Any] = {"staff_at": 0.0, "staff": None}
+_CACHE: Dict[str, Any] = {"staff_at": 0.0, "staff": None, "accounts": None}
 _CACHE_LOCK = threading.Lock()
 
 
-def active_staff() -> List[str]:
-    """Every active staff account's email (not paused, not banned), read at most once a minute."""
+def _read_profiles() -> Tuple[List[str], List[str]]:
+    """(active staff, every account whatever its status), read at most once a minute."""
     with _CACHE_LOCK:
         if _CACHE["staff"] is not None and time.monotonic() - _CACHE["staff_at"] < _TTL_S:
-            return list(_CACHE["staff"])
+            return list(_CACHE["staff"]), list(_CACHE["accounts"] or [])
     rows = profiles.list_users()
     emails = sorted({(u.get("email") or "").strip().lower() for u in rows
                      if (u.get("status") or "active") == "active" and not u.get("banned_at")
                      and (u.get("email") or "").strip()})
+    accounts = sorted({(u.get("email") or "").strip().lower() for u in rows
+                       if (u.get("email") or "").strip()})
     with _CACHE_LOCK:
-        _CACHE.update(staff_at=time.monotonic(), staff=emails)
-    return list(emails)
+        _CACHE.update(staff_at=time.monotonic(), staff=emails, accounts=accounts)
+    return list(emails), list(accounts)
+
+
+def active_staff() -> List[str]:
+    """Every active staff account's email (not paused, not banned), read at most once a minute."""
+    return _read_profiles()[0]
+
+
+def all_accounts() -> List[str]:
+    """Every account's email, active, paused or banned: who HAS a sign-in (#976). A paused account
+    is somebody who has left, never a person with no sign-in."""
+    return _read_profiles()[1]
 
 
 _EMPTY_ROSTER: Dict[str, Any] = {"opt_ins": {}, "adds": {}, "mutes": {}}
@@ -271,22 +263,23 @@ def _read_roster() -> Dict[str, Any]:
     return out
 
 
+STATUS_PATH = "/api/admin/proposal-status"
+
+
 def _read_sent_rows() -> Dict[str, Mapping[str, Any]]:
-    """The portal's row of every sent Proposal, by Proposal id: where a sent Project's estimator is
-    read (an assignment made from the board lands on the row only)."""
-    if not _portal_configured():
+    """The portal's row of every SENT Proposal, by Proposal id, from its slim status read (#974),
+    never the whole board: where a sent Project's estimator is read (an assignment made from the
+    board lands on the row only), what the bid date check leaves out, and a sent Proposal's pause.
+    A scope waiting for its group's combined email is not sent yet (`sent` false), and a deleted
+    Proposal is not on the read at all."""
+    portal = _HOOKS.get("portal")
+    if not _portal_configured() or portal is None:
         return {}
-    pipeline, portal = _HOOKS.get("pipeline"), _HOOKS.get("portal")
-    if pipeline is not None:
-        rows = pipeline()
-    elif portal is not None:
-        rows = (portal("/api/admin/pipeline", "GET") or {}).get("proposals")
-    else:
-        return {}
+    rows = (portal(STATUS_PATH, "GET") or {}).get("proposals")
     if not isinstance(rows, list):
-        raise ValueError("the pipeline came back without its proposals")
+        raise ValueError("the portal's status read came back without its proposals")
     return {str(r.get("proposal_id")): r for r in rows
-            if isinstance(r, Mapping) and r.get("proposal_id")}
+            if isinstance(r, Mapping) and r.get("proposal_id") and r.get("sent", True)}
 
 
 _ROSTER = _PortalRead("notification roster", _read_roster)
@@ -303,7 +296,7 @@ def roster(refresh: bool = True) -> Optional[Dict[str, Any]]:
 
 def reset_for_tests() -> None:
     with _CACHE_LOCK:
-        _CACHE.update(staff_at=0.0, staff=None)
+        _CACHE.update(staff_at=0.0, staff=None, accounts=None)
     _ROSTER.reset()
     _SENT_ROWS.reset()
 
@@ -323,7 +316,8 @@ def _portal_rows(refresh: bool = True) -> Optional[Dict[str, Mapping[str, Any]]]
         except Exception as exc:  # noqa: BLE001 - as good as not known yet
             log.warning("bell: the board's portal rows could not be read (%s)", type(exc).__name__)
     if board is not None:
-        return {str(r.get("proposal_id")): r for r in board if r.get("proposal_id")}
+        return {str(r.get("proposal_id")): r for r in board
+                if r.get("proposal_id") and not r.get("scope_send_pending")}
     return None if _portal_configured() else {}
 
 
@@ -395,6 +389,26 @@ def _only_staff(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[Tupl
     return [p for p in pairs if (not staff or p[0] in staff) and (only is None or p[0] in only)]
 
 
+def _email_only(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[str]:
+    """The Urgent recipients with no sign-in (#976): routed to, with no account at all, when the
+    staff list could be read, and allowed by BELL_WORKER_ONLY. They get the email at once and no
+    bell card (notification_store). A Normal or Info item for such a person is not sent anywhere.
+    A paused or banned account is NOT one of them: that person has left, and _only_staff leaves
+    them out of the bell, so they are left out of the email too."""
+    if not set(staff):
+        return []
+    try:
+        accounts = set(all_accounts())
+    except Exception as exc:  # noqa: BLE001 - nobody is emailed on a list that can't be read
+        log.warning("bell: the account list could not be read (%s)", type(exc).__name__)
+        return []
+    if not accounts:
+        return []
+    only = only_people()
+    return [p for p, lvl in pairs if lvl == store.URGENT and p not in accounts
+            and (only is None or p in only)]
+
+
 def _page(subject_kind: str, rule: str, summary: Optional[Mapping[str, Any]]) -> str:
     """The page an event belongs to, which decides who sees it on All team."""
     if subject_kind == "project":
@@ -459,6 +473,7 @@ def to_events(items: Iterable[Mapping[str, Any]], summaries: Iterable[Mapping[st
         occurred = project_facts.to_central(it.get("ts")) or now
         body = it.get("body") or ""
         facts = _facts(pid, summary, rows or _NO_ROWS, roles, rost or _EMPTY_ROSTER)
+        routed = routing.route(rule, facts)
         out.append({
             "type": kind or "item",
             "level": routing.level_of(rule),
@@ -466,15 +481,16 @@ def to_events(items: Iterable[Mapping[str, Any]], summaries: Iterable[Mapping[st
             "subject_key": subject[1],
             "project_key": project_key or None,
             "proposal_id": pid or None,
-            "actor_kind": "customer" if rule in _CUSTOMER_RULES else "system",
+            "actor_kind": "system",
             "occurred_at": occurred.isoformat(),
             "source": SOURCE,
             "source_key": key,
             "data": {"title": it.get("title") or "", "body": body,
                      "icon": it.get("icon") or "info", "link": it.get("link") or "",
-                     "rule": rule, "page": _page(subject[0], rule, summary)},
+                     "rule": rule, "page": _page(subject[0], rule, summary),
+                     "email_only": _email_only(routed, staff)},
             "is_test": bool((summary or {}).get("is_test")),
-            "to": _only_staff(routing.route(rule, facts), staff),
+            "to": _only_staff(routed, staff),
         })
     return out
 
@@ -610,6 +626,7 @@ def _project_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]], ke
                    at: str, source_key: str, body: str, link: str,
                    new_estimator: str = "") -> Dict[str, Any]:
     facts = _facts(pid, summary, rows, roles, rost, actor=actor, new_estimator=new_estimator)
+    routed = routing.route(rule, facts)
     return {
         "type": rule, "level": routing.level_of(rule),
         "subject_kind": "project", "subject_key": key, "project_key": key, "proposal_id": pid,
@@ -617,9 +634,10 @@ def _project_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]], ke
         "occurred_at": at, "source": TOOL_SOURCE, "source_key": source_key,
         "data": {"title": str((summary or {}).get("project_name") or "A project"), "body": body,
                  "icon": _ACTION_ICON.get(rule, "info"), "link": link, "rule": rule,
-                 "page": _page("project", rule, summary)},
+                 "page": _page("project", rule, summary),
+                 "email_only": _email_only(routed, staff)},
         "is_test": bool((summary or {}).get("is_test")),
-        "to": _only_staff(routing.route(rule, facts), staff),
+        "to": _only_staff(routed, staff),
     }
 
 
@@ -908,41 +926,71 @@ drafts_mod.add_event_listener(on_tool_event)
 # ── today's items, recorded by the worker ──────────────────────────────────
 def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
                         rows: Optional[Mapping[str, Mapping[str, Any]]],
-                        health: Optional[Dict[str, Any]] = None, baseline: Collection[str] = (),
+                        baseline: Collection[str] = (),
                         found: Optional[Dict[str, Any]] = None) -> int:
-    """Run today's builder and record what is new, routed: the notification worker's job on its own
-    clock (#972), never a feed request's. `rost` and `rows` are the roster and the sent Proposals'
-    rows as the worker holds them (None: not known yet, see to_events). `basisboard` says whether
-    this run reads Basisboard and the Lead inbox (the worker decides, on its office-hours clock,
-    #973); `baseline` names the sources ("pipeline", "inbox") that read is a first read for, which
-    announces nothing, and `found` is given what it read (notifications.collect_items). `health`
-    collects whether the portal answered.
-    A sweep's Basisboard moves and new opportunities are one item (group_sweeps).
+    """Record today's items, routed: the notification worker's job on its own clock (#972), never a
+    feed request's. Basisboard and the Lead inbox when `basisboard` says this run reads them (the
+    worker decides, on its office-hours clock, #973; `baseline` names the reads that are a first
+    read, `found` is given what was read: notifications.collect_items). `rost` and `rows` are the
+    roster and the sent Proposals' rows as the worker holds them (None: not known yet, see
+    to_events). The portal's follow-up decision tasks are no longer read here: each reminder is
+    its own outbox row (#975, bell_outbox).
+    A sweep's Basisboard moves and new opportunities are one item (group_sweeps). Basisboard's
+    snapshots are saved only after their items are recorded.
 
     The first run is the baseline: everything that already exists is recorded as seen, so nobody's
-    badge starts at sixty; it waits for the portal's first answer, or it would miss items. Answers
-    how many events were new. Raises NotSetUp."""
+    badge starts high; it waits for the portal's first answer, or it would miss items. Answers how
+    many events were new. Raises NotSetUp."""
     src = store.source(SOURCE)
     first = src is None
+    if first and (rost is None or rows is None):
+        # Before Basisboard is read: a read this run would throw away spends the shared daily
+        # quota.
+        return 0
+    items, saves = notifications.collect_items(basisboard=basisboard, baseline=baseline,
+                                               found=found)
+    items = list(items)
     try:
         summaries = drafts_mod.list_drafts()
-    except Exception as exc:  # noqa: BLE001 - the builder still runs on the portal's news
+    except Exception as exc:  # noqa: BLE001 - the items still record, routed on what is known
         log.warning("bell: the drafts list could not be read (%s)", type(exc).__name__)
         summaries = []
-    items, _ = notifications.collect_items(summaries, from_audit_log=False,
-                                           basisboard=basisboard, health=health,
-                                           baseline=baseline, found=found)
-    if first and (rost is None or rows is None):
-        return 0
     items = group_sweeps(items)
     events = to_events(items, summaries, roles=_roles(), rost=rost, rows=rows,
                        staff=_staff_or_none(), extra=_projects_outside_the_list(items, summaries))
     new = store.record(events, seen=first)
+    for save in saves:
+        save()
     if first:
         now = project_facts.now_utc()
         store.save_source(SOURCE, now=now, baseline_at=now.isoformat(),
                           last_good_at=now.isoformat())
     return new
+
+
+# ── an estimate drafted from a Lead (the Lead autopilot) ─────────────────────
+def record_lead_estimate(draft_id: str, title: str, body: str = "") -> int:
+    """The Lead autopilot drafted an estimate from a Lead: one Normal item for the Estimating head,
+    on the new Project's card, recorded at once (nothing about the inbox changes when a draft is
+    made, so no read would ever notice it). Keyed on the draft: recorded once. Never raises into
+    the autopilot's sweep; answers how many events were new."""
+    did = str(draft_id or "").strip()
+    if not did:
+        return 0
+    try:
+        summary, groups = _summary_for(did)
+        item = {"id": "lead:est:" + did, "kind": "lead_estimate", "icon": "calculator",
+                "proposal_id": did, "ts": project_facts.now_utc().isoformat(),
+                "link": "/?d=%s&edit=1" % did, "title": title or "A lead",
+                "body": body or "Estimate drafted from a lead"}
+        events = to_events([item], [summary] if summary else [], roles=_roles(), rost=None,
+                           rows=_NO_ROWS, staff=_staff_or_none())
+        return store.record(events)
+    except store.NotSetUp:
+        return 0
+    except Exception as exc:  # noqa: BLE001 - a bell item is not worth the sweep
+        log.warning("bell: the lead estimate item was not recorded (%s)", type(exc).__name__)
+        return 0
 
 
 # ── Basisboard and Leads (#973) ─────────────────────────────────────────────
@@ -1192,7 +1240,8 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
     clock and records what is new; this never calls the portal, Basisboard, the Lead inbox or the
     Projects list, so a slow source can never hold the bell. Never raises for a missing table: that
     is "not set up"."""
-    import notification_worker      # here: the worker imports this module
+    import bell_timers              # here: both import this module
+    import notification_worker
     person = (person or "").strip().lower()
     try:
         if view == TEAM:
@@ -1203,10 +1252,53 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
         else:
             out = store.feed(person, now=now)
         lines = notification_worker.source_lines(now)
+        # The Handled button (#975, decision 20 on #967): a card of your own holding a Customer
+        # question, or its 4-office-hour escalation, while that question still waits for a reply
+        # (bell_timers.handle_cards), whatever the card's newest line and read or not.
+        offers = bell_timers.handle_cards(person, out.get("cards") or [])
     except store.NotSetUp:
         return not_set_up()
+    for card in out.get("cards") or []:
+        card["handle"] = card.get("id") in offers
     return {"ok": True, "set_up": True, "view": TEAM if view == TEAM else MINE, **out,
             "sources": lines}
+
+
+# ── the old routes, for one release (#974; removed by #980) ───────────────────
+# /api/notifications and /api/notifications/seen, as a tab opened before the bell shipped still
+# calls them (the old sign-in script): the same shape as before, served from THIS store and for the
+# signed-in person only. The old JSON state file and its one team-wide "last seen" are gone.
+_OLD_SEVERITY = {store.URGENT: "high", store.NORMAL: "medium", store.INFO: "info"}
+
+
+def old_feed(person: str, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """{"notifications": [...], "unread": n, "last_seen_at": stamp}: the person's own cards as the
+    old panel drew its items, newest news first, and their badge as the count. `last_seen_at` is
+    now, so the old panel's own "newer than last seen" test toasts nothing a second time. Raises
+    NotSetUp."""
+    person = (person or "").strip().lower()
+    now = now or project_facts.now_utc()
+    if not person:
+        return {"notifications": [], "unread": 0, "last_seen_at": now.isoformat()}
+    found = store.feed(person, now=now)
+    items = [{"id": c["id"], "kind": c.get("kind") or "", "icon": c.get("icon") or "info",
+              "severity": _OLD_SEVERITY.get(c.get("level"), "info"), "title": c.get("title") or "",
+              "body": c.get("body") or "", "link": c.get("link") or "",
+              "ts": c.get("occurred_at") or "", "proposal_id": None}
+             for c in found["cards"]]
+    return {"notifications": items, "unread": int(found.get("badge") or 0),
+            "last_seen_at": now.isoformat()}
+
+
+def old_mark_seen(person: str) -> int:
+    """The old "seen" (it cleared the whole team's badge): now this person's own cards, seen up to
+    their newest row, exactly what the new panel's seen does once it is open. Answers the badge.
+    Raises NotSetUp."""
+    person = (person or "").strip().lower()
+    if not person:
+        return 0
+    newest = max([int(c.get("row_id") or 0) for c in store.feed(person)["cards"]] or [0])
+    return store.mark_seen(person, newest)
 
 
 # ── the role lists (the Notification Sending page) ─────────────────────────

@@ -113,12 +113,14 @@ CONTACT_SPEC = {
     "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
     "cadence_from": opt(is_date), "primary": is_bool, "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
+    "results_waiting_email": is_bool, "results_waiting_phone": is_bool,
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
     "phone_e164": opt(is_str), "email": opt(is_str), "category": is_str, "confirmed": is_bool,
     "lead_source": opt(is_str), "last_live_at": opt(is_ts), "cadence_status": is_str, "primary": is_bool,
     "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
+    "results_waiting_email": is_bool, "results_waiting_phone": is_bool,
 }
 CONTACT_REF_SPEC = {"id": is_int, "name": is_str, "company": is_dict}
 DUPLICATE_MATCH_SPEC = {"contact_id": is_int, "name": is_str, "company": is_str, "city": opt(is_str),
@@ -127,13 +129,16 @@ INTERACTION_SPEC = {
     "id": is_int, "contact_id": is_int, "contact": is_dict, "kind": is_str, "direction": opt(is_str),
     "counts_as_touch": is_bool, "occurred_at": is_ts, "duration_s": opt(is_int), "outcome": opt(is_str),
     "summary": opt(is_str), "transcript": opt(is_str), "recording_url": opt(is_str), "recording": opt(is_dict), "provider": is_str,
-    "external_id": opt(is_str), "user": opt(is_dict),
+    "external_id": opt(is_str), "user": opt(is_dict), "check": opt(is_dict),
 }
+CHECK_SPEC = {"state": is_str, "accepted_at": opt(is_ts), "accepted_by": opt(is_dict), "edited_at": opt(is_ts),
+              "edited_by": opt(is_dict), "first_transcript": opt(is_str), "can_check": is_bool, "held_step": opt(is_dict),
+              "summary_coming": is_bool, "redoing": is_bool, "can_redo": is_bool}
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
              "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date),
-             "closed_by_archive": is_bool}
+             "closed_by_archive": is_bool, "custom_cadence": is_bool}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
@@ -141,14 +146,22 @@ WEEK_ROW_PERSON_SPEC = {
     "task_id": opt(is_int), "not_right_person": is_bool, "primary": is_bool, "owner": opt(is_dict),
     "maintenance_due": is_bool, "score": is_int,
     "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
+    "results_waiting_email": is_bool, "results_waiting_phone": is_bool,
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
-    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str), "reason": is_str,
+    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str),
+    "return_week": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
+    "tries": opt(is_dict), "no_answer_email": opt(is_dict),
+}
+NO_ANSWER_SPEC = {
+    "id": is_int, "company_id": is_int, "contact_id": is_int, "to": is_dict, "owner": opt(is_dict),
+    "tries": is_int, "needed": is_int, "state": is_str, "kind": opt(is_str), "blocked": opt(is_str),
+    "shown": is_bool, "for_me": is_bool,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,
@@ -218,6 +231,7 @@ CONTRACT_EXAMPLES = {
     "task_batch": (BATCH_SPEC, _contract_batch),
     "week_row": (WEEK_ROW_SPEC, lambda: _block_after("### WeekRow")),
     "week_row_person": (WEEK_ROW_PERSON_SPEC, lambda: _block_after("### WeekRow")["people"][0]),
+    "no_answer": (NO_ANSWER_SPEC, lambda: _block_after("### NoAnswer")),
     "recommendation": (RECOMMENDATION_SPEC, lambda: _block_after("### Recommendation")),
     "followup_draft": (FOLLOWUP_SPEC, lambda: _block_after("### FollowupDraft")),
     "potential_contact": (POTENTIAL_SPEC, lambda: _block_after("### PotentialContact\n")),
@@ -547,7 +561,7 @@ FULL_CONTACT = {
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
     "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
     "start_week": None, "cadence_from": None, "primary": False, "unconfirmed_email": None,
-    "unconfirmed_phone": None,
+    "unconfirmed_phone": None, "results_waiting_email": False, "results_waiting_phone": False,
 }
 
 
@@ -576,6 +590,7 @@ def test_contact_minimal_row_every_optional_column_absent():
         "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
         "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "cadence_from": None,
         "primary": False, "unconfirmed_email": None, "unconfirmed_phone": None,
+        "results_waiting_email": False, "results_waiting_phone": False,
     }
 
 
@@ -738,6 +753,7 @@ def test_contact_compact_exact_output():
         "category": "bd", "confirmed": True, "lead_source": "Current Account",
         "last_live_at": "2026-10-22T11:20:00-05:00", "cadence_status": "complete", "primary": False,
         "unconfirmed_email": None, "unconfirmed_phone": None,
+        "results_waiting_email": False, "results_waiting_phone": False,
     }
     for leak in ("notes", "tags", "owner", "stage", "city", "importance"):
         assert leak not in out
@@ -789,30 +805,97 @@ def test_interaction_exact_output():
         "occurred_at": "2026-11-02T09:20:00-06:00", "duration_s": 480, "outcome": "answered",
         "summary": "Spring bid list is out in January.", "transcript": "Troy: Hi Megan.",
         "recording_url": "https://example.com/recordings/AC002701.mp3", "recording": None, "provider": "quo",
-        "external_id": "AC002701", "user": {"id": 1, "name": "Troy"},
+        "external_id": "AC002701", "user": {"id": 1, "name": "Troy"}, "check": None,
     }
+
+
+def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its_held_step():
+    """#1096: the check_* and held_* columns INTERACTION_SELECT joins from call_checks, ai_recommendations
+    (status held) and call_summary_runs. An entry with no check row has `check` null."""
+    row = interaction_row(id=1111, provider="treadwell-recorder", user_id=1, summary=None, transcript="Avery: Hi.",
+                          check_id=1111, check_accepted_at=None, check_accepted_by=None, held_id=None,
+                          summary_done_at=None)
+    avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
+    out = check_shape(serialize.interaction(row, avery)["check"], CHECK_SPEC)
+    assert out == {"state": "waiting", "accepted_at": None, "accepted_by": None, "edited_at": None, "edited_by": None,
+                   "first_transcript": None, "can_check": True, "held_step": None, "summary_coming": True,
+                   "redoing": False, "can_redo": False}
+    assert serialize.interaction(row, blair)["check"]["can_check"] is False
+    assert serialize.interaction(row)["check"]["can_check"] is False, "no viewer: nobody may"
+    for role in ("admin", "super_admin"):
+        assert serialize.interaction(row, {"id": 9, "role": role})["check"]["can_check"] is True
+    held = dict(row, summary="Wants the spec sheet.", summary_done_at=utc(2026, 11, 4, 16, 31), held_id=7,
+                held_action="Call Dana", held_due_date=dt.date(2026, 11, 16), held_reason="She asked.",
+                held_promised=True)
+    out = serialize.interaction(held, avery)["check"]
+    assert out["held_step"] == {"id": 7, "action": "Call Dana", "due_date": "2026-11-16", "reason": "She asked.",
+                                "promised": True}
+    assert out["summary_coming"] is False
+    done = dict(held, held_id=None, check_accepted_at=utc(2026, 11, 4, 17, 0), check_accepted_by=1,
+                check_accepted_by_name="Avery Quill")
+    out = check_shape(serialize.interaction(done, avery)["check"], CHECK_SPEC)
+    assert (out["state"], out["accepted_at"], out["accepted_by"]) == (
+        "checked", "2026-11-04T11:00:00-06:00", {"id": 1, "name": "Avery Quill"})
+    nobody = dict(done, check_accepted_by=None, check_accepted_by_name=None)
+    assert serialize.interaction(nobody, avery)["check"]["accepted_by"] is None, "the migration's rows: no person"
+    # #1097: Edited by, and the first transcript, for everyone who reads the call.
+    edited = dict(done, check_edited_at=utc(2026, 11, 4, 17, 5), check_edited_by=5, check_edited_by_name="Emery Stoll",
+                  check_first_transcript="Avery: Hi, J Hawk.")
+    for viewer in (avery, blair, None):
+        out = check_shape(serialize.interaction(edited, viewer)["check"], CHECK_SPEC)
+        assert (out["edited_at"], out["edited_by"], out["first_transcript"]) == (
+            "2026-11-04T11:05:00-06:00", {"id": 5, "name": "Emery Stoll"}, "Avery: Hi, J Hawk.")
+    empty = dict(edited, check_first_transcript="")
+    assert serialize.interaction(empty, avery)["check"]["first_transcript"] is None, "kept, but there was none"
+
+
+def test_redo_summary_shows_to_who_may_edit_once_the_transcript_changed_and_says_when_a_new_summary_is_coming():
+    """#1098: `can_redo` (the viewer may edit the call, and its transcript changed since the summary worker last
+    finished with it) and `redoing` (the summary still to be written was asked for with Redo summary)."""
+    avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
+    base = interaction_row(id=1112, provider="record-a-call", user_id=1, summary="Wants the spec sheet.",
+                           transcript="Hi, J Hawk.", check_id=1112, check_accepted_at=None, check_accepted_by=None,
+                           held_id=None, summary_done_at=utc(2026, 11, 4, 16, 31), check_transcript_changed=False,
+                           check_redo_at=None)
+    out = serialize.interaction(base, avery)["check"]
+    assert (out["can_redo"], out["redoing"], out["summary_coming"]) == (False, False, False)
+    changed = dict(base, check_transcript_changed=True)
+    assert serialize.interaction(changed, avery)["check"]["can_redo"] is True
+    assert serialize.interaction(changed, {"id": 5, "role": "admin"})["check"]["can_redo"] is True
+    assert serialize.interaction(changed, blair)["check"]["can_redo"] is False, "may not edit the call"
+    assert serialize.interaction(changed, None)["check"]["can_redo"] is False
+    assert serialize.interaction(dict(changed, transcript=" "), avery)["check"]["can_redo"] is False, "no words"
+    redone = dict(changed, summary=None, summary_done_at=None, check_redo_at=utc(2026, 11, 4, 17, 0))
+    out = check_shape(serialize.interaction(redone, avery)["check"], CHECK_SPEC)
+    assert (out["summary_coming"], out["redoing"], out["can_redo"]) == (True, True, False), "queued: no second Redo"
+    first = dict(redone, check_redo_at=None)
+    assert serialize.interaction(first, avery)["check"]["redoing"] is False, "the first summary is not a new one"
 
 
 def test_a_call_made_with_record_a_call_carries_its_recording():
     """#884: the recording_* columns INTERACTION_SELECT joins from call_recordings; #885: when its
-    transcript was made (null until then)."""
+    transcript was made (null until then); #993: when a person picked its outcome (null until then)."""
     row = interaction_row(id=1110, provider="record-a-call", recording_format="webm", recording_size=581632,
-                          recording_duration_s=192, recording_deleted_at=None, recording_transcribed_at=None)
+                          recording_duration_s=192, recording_deleted_at=None, recording_transcribed_at=None,
+                          recording_outcome_picked_at=None)
     out = check_shape(serialize.interaction(row), INTERACTION_SPEC)
     assert out["recording"] == {"url": "/api/bd/interactions/1110/recording", "format": "webm",
-                                "duration_s": 192, "size_bytes": 581632, "transcribed_at": None}
+                                "duration_s": 192, "size_bytes": 581632, "transcribed_at": None,
+                                "outcome_picked_at": None}
     gone = serialize.interaction(dict(row, recording_deleted_at=utc(2027, 2, 2, 12, 0)))
     assert gone["recording"] == {"url": None, "format": "webm", "duration_s": 192, "size_bytes": 581632,
-                                 "transcribed_at": None}
+                                 "transcribed_at": None, "outcome_picked_at": None}
     heard = serialize.interaction(dict(row, recording_transcribed_at=utc(2026, 11, 4, 16, 10)))
     assert heard["recording"]["transcribed_at"] == "2026-11-04T10:10:00-06:00"
+    picked = serialize.interaction(dict(row, recording_outcome_picked_at=utc(2026, 11, 4, 16, 12)))
+    assert picked["recording"]["outcome_picked_at"] == "2026-11-04T10:12:00-06:00"
 
 
 def test_interaction_minimal_row_and_null_columns_agree():
     minimal = {k: interaction_row()[k] for k in INTERACTION_REQUIRED}
     out = check_shape(serialize.interaction(minimal), INTERACTION_SPEC)
     for key in ("direction", "duration_s", "outcome", "summary", "transcript", "recording_url", "recording",
-                "external_id", "user"):
+                "external_id", "user", "check"):
         assert out[key] is None
     nulls = dict.fromkeys(interaction_row()) | minimal
     assert serialize.interaction(nulls) == out
@@ -874,6 +957,7 @@ def test_task_exact_output_passes_the_contact_through_untouched():
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
         "done_by_name": None, "snoozed_until": None, "carried_from_week": None, "closed_by_archive": False,
+        "custom_cadence": False,
     }
 
 
@@ -995,6 +1079,24 @@ def test_week_row_says_archived_only_for_a_snoozed_row_an_archive_took_off():
     assert serialize.week_row("ten", [skip], "snoozed", company, None, [])["taken_off"] is None
     assert serialize.week_row("ten", [arch], "open", company, None, [])["taken_off"] is None
     assert serialize.week_row("ten", [arch], "done", company, None, [])["taken_off"] is None
+
+
+def test_week_row_says_custom_cadence_and_its_return_week():
+    """#1107: a snoozed row Custom cadence took off says so, with the Monday it comes back; an archive wins;
+    an old Not this week row says nothing, and an open or done row neither."""
+    company = serialize.company_ref(10, "X")
+    back = serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 16), custom_cadence=True))
+    assert back["custom_cadence"] is True
+    skip = serialize.task(task_row(id=402, status="snoozed", snoozed_until=dt.date(2026, 11, 9)))
+    arch = serialize.task(task_row(id=403, status="snoozed", closed_by_archive=True))
+    out = check_shape(serialize.week_row("ten", [back], "snoozed", company, None, []), WEEK_ROW_SPEC)
+    assert (out["taken_off"], out["return_week"]) == ("custom_cadence", "2026-11-16")
+    assert serialize.week_row("ten", [back, arch], "snoozed", company, None, [])["taken_off"] == "archived"
+    out = serialize.week_row("ten", [skip], "snoozed", company, None, [])
+    assert (out["taken_off"], out["return_week"]) == (None, None)
+    for status in ("open", "done"):
+        out = serialize.week_row("ten", [back], status, company, None, [])
+        assert (out["taken_off"], out["return_week"]) == (None, None)
 
 
 def test_week_row_reads_the_done_task_that_has_a_name_over_an_older_nameless_one():

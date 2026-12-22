@@ -402,7 +402,8 @@ DOORS = [
     # state, under /bd/; it opens neither the spreadsheet nor the intake.
     # #846 adds one: the Call recorder's warning is drawn only when the card is not being edited.
     # #1066 adds one: after Wrong, remove the focus goes back to the Edit details button.
-    ("bd/js/bd-contact.js", '"edit"', 9, NOT_A_DOOR,
+    # #991 adds one: Add an email lands on Edit details when Find email is not offered.
+    ("bd/js/bd-contact.js", '"edit"', 10, NOT_A_DOOR,
      "the BD contact page's Edit details action and step-editor state, not the intake's ?edit"),
     # #1026: a Potential BD Contacts card's Edit button is a data-act name under /bd/; it corrects the
     # card's name, company and phone in place and opens neither the spreadsheet nor the intake.
@@ -412,6 +413,11 @@ DOORS = [
     # /api/bd/review/candidates/edit route; "edit" is the route key, it opens neither the spreadsheet nor the intake.
     ("js/bd-drawer-add.js", '"edit"', 1, NOT_A_DOOR,
      "the drawer's Add to BD pop-up names the Potential BD Contacts edit route, not the intake's ?edit"),
+    # #1099: a Recorded call's check box (This Week's Calls to check) has an Edit button per part (summary,
+    # next step, transcript): a data-chk name under /bd/ that opens a text box in place. It opens neither
+    # the spreadsheet nor the intake.
+    ("bd/js/bd-check.js", '"edit"', 3, NOT_A_DOOR,
+     "a Recorded call's check box Edit buttons (summary, next step, transcript), not the intake's ?edit"),
 ]
 
 

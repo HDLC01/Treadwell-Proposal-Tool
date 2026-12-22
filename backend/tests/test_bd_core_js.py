@@ -306,6 +306,8 @@ CADENCE_OF_CASES = [
 
 
 # ── follow-ups: when a maintenance contact is due ───────────────────────────────────────────
+# These rows pass no clock inputs (no release day), so they are the rule from before #994, which still holds
+# for entries dated before release day. MAINTENANCE_CLOCK_CASES below are the rule from release day on.
 # last_followup_at = the latest call, voicemail, meeting, hosted, email or text (any outcome,
 # never a note) dated on or before today. maintenance_due_date = that day + 120 (maintenance
 # only); maintenance_due = never followed up, or the date has come (today counts).
@@ -621,6 +623,42 @@ MAINT_INTERACTIONS = [
 ]
 
 
+# The maintenance clock from release day on (#994; GLOSSARY.md "Maintenance follow-up"): the 120 days run from
+# the later of the last Real conversation and the round's email To them (`round_emails`); our own voicemails,
+# unanswered calls, emails and texts dated from release day on restart nothing. The server's copy is
+# contacts_summary.maintenance_clock_at (tests/test_bd_maintenance_clock.py runs a longer table through both).
+# (case id, interactions, clock inputs, today, maintenance_due_date, maintenance_due)
+CLOCK_RELEASE = "2026-11-01"
+MAINTENANCE_CLOCK_CASES = [
+    ("our_voicemail_after_release_day_restarts_nothing",
+     [act(M1, "call", "2026-07-01", "answered"), act(M1, "voicemail", "2026-11-02", "voicemail")],
+     {"release_day": CLOCK_RELEASE, "round_emails": []}, TODAY, "2026-10-29", True),
+    ("our_email_after_release_day_restarts_nothing",
+     [act(M1, "call", "2026-07-01", "answered"), act(M1, "email", "2026-11-03", direction="out")],
+     {"release_day": CLOCK_RELEASE, "round_emails": []}, TODAY, "2026-10-29", True),
+    ("an_email_they_sent_restarts_it",
+     [act(M1, "call", "2026-07-01", "answered"), act(M1, "email", "2026-11-03", direction="in")],
+     {"release_day": CLOCK_RELEASE, "round_emails": []}, TODAY, "2027-03-03", False),
+    ("the_rounds_email_restarts_it",
+     [act(M1, "call", "2026-07-01", "answered"), act(M1, "voicemail", "2026-11-02", "voicemail")],
+     {"release_day": CLOCK_RELEASE, "round_emails": ["2026-11-03T16:00:00Z"]}, TODAY, "2027-03-03", False),
+    ("before_release_day_our_voicemail_still_restarts_it",
+     [act(M1, "call", "2026-07-01", "answered"), act(M1, "voicemail", "2026-10-01", "voicemail")],
+     {"release_day": CLOCK_RELEASE, "round_emails": []}, TODAY, "2027-01-29", False),
+]
+
+# Spec #994's due order through the browser twin: Kaw Valley's Nora (last live talk Jul 1, due Oct 29), tried once
+# on Monday Nov 2 (after release day Nov 1), and Older Co's Pat (last live talk Jun 1, due Sep 29). Built on Friday
+# Nov 6 for the week of Nov 9; the server's copy is test_bd_no_answer_maintenance.py's
+# test_one_marked_done_after_its_first_try_comes_back_in_the_normal_due_order. Both are due, most overdue first:
+# [Older Co, Kaw Valley]. Without the clock inputs the old rule lets Nora's Nov 2 call restart her 120 days.
+DUE_ORDER_CONTACTS = [contact(31, 3, category="maintenance", company_id=17),
+                      contact(41, 3, category="maintenance", company_id=40)]
+DUE_ORDER_INTERACTIONS = [act(31, "call", "2026-07-01", "answered"), act(41, "call", "2026-06-01", "answered"),
+                          act(31, "call", "2026-11-02", "no_answer")]
+DUE_ORDER_INPUTS = {"release_day": CLOCK_RELEASE, "round_emails": {}}
+
+
 # deriveContact end to end: the cadence fields, the derived frequency, and what reads it.
 LIVE_OCT1 = [act(1, "call", "2026-10-01", "answered")]
 # (case id, args, expected fields)
@@ -687,6 +725,17 @@ def build_cases():
                       "args": [contact(M1, 3, category=category), acts, today, "quarterly"]})
     for cid, args, *_ in DERIVE_CASES:
         cases.append({"id": "derive:" + cid, "fn": "deriveContact", "args": args})
+    for cid, acts, inputs, today, *_ in MAINTENANCE_CLOCK_CASES:
+        cases.append({"id": "mclock:" + cid, "fn": "deriveContact",
+                      "args": [contact(M1, 3, category="maintenance"), acts, today, "quarterly", None, inputs]})
+    for name, inputs in (("clock", DUE_ORDER_INPUTS), ("old_rule", None)):
+        cases.append({"id": "dueorder:rank:" + name, "fn": "rankContacts", "args": [
+            DUE_ORDER_CONTACTS, DUE_ORDER_INTERACTIONS, [], "2026-11-06", "quarterly", "2026-11-09", 2, inputs]})
+        cases.append({"id": "dueorder:pick:" + name, "fn": "pickWeekly", "args": [
+            DUE_ORDER_CONTACTS, DUE_ORDER_INTERACTIONS, [], "2026-11-06", 5, 5, "quarterly", "2026-11-09", 2, 0, 0,
+            inputs]})
+        cases.append({"id": "dueorder:next:" + name, "fn": "pickNext", "args": [
+            DUE_ORDER_CONTACTS, DUE_ORDER_INTERACTIONS, [], "2026-11-06", 10, "quarterly", "2026-11-09", 2, inputs]})
     for cid, cadence, *_ in GLOBAL_CHANGE_CASES:
         cases.append({"id": "global:" + cid, "fn": "pickWeekly", "args": [
             [contact(1, 2)], [act(1, "call", "2026-10-01", "answered")], [], TODAY, 5, 5, cadence]})
@@ -844,6 +893,25 @@ def test_maintenance_due(harness, cid, category, acts, today, last, due_date, du
     assert got["last_followup_at"] == last
     assert got["maintenance_due_date"] == due_date
     assert got["maintenance_due"] is due
+
+
+@pytest.mark.parametrize("cid, acts, inputs, today, due_date, due", MAINTENANCE_CLOCK_CASES,
+                         ids=[c[0] for c in MAINTENANCE_CLOCK_CASES])
+def test_maintenance_clock_from_release_day(harness, cid, acts, inputs, today, due_date, due):
+    got = result(harness, "mclock:" + cid)
+    assert (got["maintenance_due_date"], got["maintenance_due"]) == (due_date, due)
+
+
+def test_the_twin_ranks_a_tried_once_maintenance_person_in_the_normal_due_order(harness):
+    """rankContacts, pickWeekly and pickNext hand each contact its clock inputs, so they agree with the server."""
+    ranked = result(harness, "dueorder:rank:clock")
+    assert [r["contact"]["id"] for r in ranked] == [41, 31]
+    assert [r["reasons"][0] for r in ranked] == ["Follow-up was due Tue, Sep 29", "Follow-up was due Thu, Oct 29"]
+    assert ids_of(result(harness, "dueorder:pick:clock")) == [41, 31]
+    assert result(harness, "dueorder:next:clock") == [], "Give me another never adds a maintenance follow-up"
+    # Without the clock inputs Nora's Nov 2 call restarts her 120 days (the old rule): only Older Co is due.
+    assert [r["contact"]["id"] for r in result(harness, "dueorder:rank:old_rule")] == [41]
+    assert ids_of(result(harness, "dueorder:pick:old_rule")) == [41]
 
 
 @pytest.mark.parametrize("cid, args, expected", DERIVE_CASES, ids=[c[0] for c in DERIVE_CASES])

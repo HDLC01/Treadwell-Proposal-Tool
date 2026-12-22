@@ -268,7 +268,7 @@ def test_a_refused_save_offers_connect_and_keeps_the_words_for_the_way_back(env,
     connect = s.get_by_role("button", name="Connect Gmail")
     expect(connect).to_be_focused()
     kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
-    assert kept == {"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy own words."}
+    assert kept == [{"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy own words."}]
 
     # Back from Google, connected again: the kept words, and Claude is not asked a second time.
     g.status = dict(CONNECTED)
@@ -397,7 +397,7 @@ def test_closing_while_saving_then_the_save_failing_says_so_and_keeps_the_words(
     Gmail._json(g.held.pop(), 503, {"ok": False, "error": "unavailable", "message": "Gmail isn't answering. Try again in a minute."})
     expect(toasts(pg)).to_contain_text("Gmail isn't answering. Try again in a minute. Your email is kept: press Draft follow-up email again.")
     kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
-    assert kept == {"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy words, mid save."}
+    assert kept == [{"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy words, mid save."}]
     g.hold = False
     draft_button(pg).click()
     expect(sheet(pg).get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nMy words, mid save.")
@@ -560,8 +560,8 @@ def test_words_kept_on_one_contacts_header_draft_never_open_on_another_contact(e
     pg.keyboard.press("Escape")
     expect(s).to_have_count(0)
     kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
-    assert kept == {"id": "contact", "contact": str(DANA), "call": CALL, "subject": "Spring floor schedule",
-                    "body": "Hi Dana,\n\nKept on Dana's page."}, kept
+    assert kept == [{"id": "contact", "contact": str(DANA), "call": CALL, "subject": "Spring floor schedule",
+                     "body": "Hi Dana,\n\nKept on Dana's page."}], kept
 
     pg.goto(base + "/bd/contact.html?id=%d" % PRIYA)
     pg.locator("#cd-title").wait_for(timeout=15000)

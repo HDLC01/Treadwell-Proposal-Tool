@@ -28,7 +28,7 @@ import pytest
 
 from bd import config as bd_config
 from bd import normalize, sent_proposals
-from test_bd_find_email import AVERY, CASEY, FakeClaude, ok, tick  # noqa: F401
+from test_bd_find_email import AVERY, CASEY, FakeClaude, ok, queued_search, tick  # noqa: F401
 from test_bd_import_workbook import BD_HEADER, ok_import, upload, users, workbook_bytes  # noqa: F401
 from test_bd_unconfirmed_values import confirm_url, filled
 
@@ -229,7 +229,7 @@ def test_the_company_email_pattern_leaves_out_an_unconfirmed_email(seeded, bd_as
     if state == "confirmed":
         settle(bd_db, did)
     bd_db.execute("update bd.contacts set email = null where id = %s", (LENA,))
-    ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/find-email" % LENA))
+    queued_search(LENA, by=None)
     claude = FakeClaude({"results": []})
     tick(claude)
     [call] = claude.calls

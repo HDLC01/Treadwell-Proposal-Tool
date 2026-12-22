@@ -153,6 +153,8 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "primary": false,
   "unconfirmed_email": null,
   "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://prairiefoldfoods.example.com/contact", "found": true },
+  "results_waiting_email": false,
+  "results_waiting_phone": false,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -189,12 +191,14 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `touches_this_year` | int | *derived* touches in the current Central calendar year. |
 | `next_due_date` | date\|null | *derived* the clock start + `floor(365 / frequency)` days (4 a year: + 91, 12: + 30, 52: + 7), where `frequency` is the derived `frequency_per_year`; maintenance: + 120 days. The clock start is the Central date of `last_live_at`, or `cadence_from` when that is later (#1018: a restored account starts fresh). Null if never reached. |
 | `cadence_status` | string | *derived* `never` (no touch ever) → `complete` (touches this year ≥ frequency; **maintenance: ≥ 3, whatever its frequency**) → `behind` (`next_due_date` is before today) → else `on_track`. Checked in that order. |
-| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **latest** of the account's `start_week`, the Central date of `last_followup_at` + 120 days and `cadence_from` + 120 days (#1018). `null` for BD and for a maintenance contact never followed up whose account has no start week and was never restored. |
-| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier, and, for a restored account, whose `cadence_from` + 120 days is today or earlier (#1018); always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
+| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **latest** of the account's `start_week`, the Central date of `maintenance_clock_at` + 120 days and `cadence_from` + 120 days (#1018). `null` for BD and for a maintenance contact with no clock whose account has no start week and was never restored. |
+| `maintenance_clock_at` | timestamp\|null | *derived* maintenance only (#994, migration 036, the last column of `contacts_summary`): what the person's 120 days run from, the latest of their `last_connection_at` (a Real conversation), the last saved round's email To them at their company (`no_answer_emails.saved_at`), their last own "I sent it" email that was itself the try reaching the count (`own_email`), and any follow-up (`last_followup_at`'s kinds) dated **before release day** (settings `no_answer_tries_from`; with no release day every follow-up counts, the old rule). From release day our own voicemails, calls nobody answered, emails and texts no longer move it. Nothing dated after today counts. `null` for BD. |
+| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who has no `maintenance_clock_at` or whose `maintenance_clock_at` + 120 days is today or earlier (#994; before it, `last_followup_at`), and, for a restored account, whose `cadence_from` + 120 days is today or earlier (#1018); always `false` for BD. So before its start week a contact is never due, whatever its history, and once they have a Real conversation, or the round's email goes To them, the next is due 120 days after it. From release day our own voicemails, calls nobody answered, emails and texts do not clear it; saving the email To one person clears only them. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
 | `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
 | `cadence_from` | date\|null | *derived* the Central day the contact's account was last restored from archive (#1017, `companies.cadence_from`), or `null` when it never was. The cadence starts fresh from it (#1018): `next_due_date`, `cadence_status`, `attempts_since_live`, the maintenance due date and the score's cadence part ("Restored 3 weeks ago; needs 4 a year") count from it when it is later than the last live talk. "Never contacted" still applies to anyone never reached. Full Contact only. |
 | `primary` | bool | *derived* the contact is a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first there; an account may have several. Stored on the person (`contacts.primary_at` / `primary_by`, migration 026; the view's `is_primary`). A company change clears it; a merge keeps it. Set with `PUT /api/bd/contacts/{id}/primary`. |
 | `unconfirmed_email`, `unconfirmed_phone` | object\|null | *derived* the **Unconfirmed email** / **Unconfirmed phone** (#1066, spec #1064, GLOSSARY.md): the field holds the value the Nightly search filled in, and nobody has pressed Confirmed. `{found_detail_id, source_url, found}`: the Found detail it came from (see Find email), the page (http or https, or `null`) and `found` (`true` "Found on <page>"; `false` with a page: a guess from the company website's email pattern; `false` with none: a guess from co-workers' emails). `null` when the field is normal or empty. Worked out from the Found detail, never stored on the contact: the email compared in lower case, the phone in E.164, so writing a different value anywhere (Details, Use, the Workbook import's phone update, the Unmatched call attach with `save_number`) turns it normal, saving the same value keeps it, and clearing the field ends it. While unconfirmed the value counts as empty for every match (#1070, `backend/bd/matching.py`): the possible-duplicate check (`GET /api/bd/contacts/duplicates`, Add contact, Details, Use, Add to BD), Potential BD Contacts' "already in BD" and company by email domain, the company email pattern Find email tells Claude, the hints on Likely duplicate accounts and the Workbook import's match. Free-text search (`?q=`, `/api/bd/contacts/search`) still finds it. Settled with `POST .../found-details/{detail_id}/confirm-value` (Confirmed, which then runs the possible-duplicate check) or `.../remove-value` (Wrong, remove). Not `confirmed`, which is about the contact. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
+| `results_waiting_email`, `results_waiting_phone` | bool | *derived* **Results waiting** (#1104, spec #1102 S1, GLOSSARY.md): the field is empty (null or only spaces; the phone is the text shown, not `phone_e164`) and the contact has at least one Found detail of that kind still `shown` (not `used`, not `not_them`, not `filled`): a result the Nightly search's fill passed over (a generic address, a company line, a co-worker's phone, a phone guess) or one left after Wrong, remove. `false` when the field holds a value (confirmed or unconfirmed), when every detail of that kind is used, Not them or filled, and when nothing was found or no search has run. Worked out from the found details on every read, never stored, like the unconfirmed marks. `false` with Find email's switch off (`BD_FIND_EMAIL_ENABLED`): there is no results box then and Use is refused, so nothing can be picked. The pages draw it in BD's caution style, in words ("Found on the web, pick one" on the contact page, linking to the results box; "Found, pick one" on the lists, linking to the contact page's results box, `#cd-find`) instead of "None", "No email" or "No phone". Still served `true` on an Archived account's people: the pages do not draw it there (nobody can Use a result until the account is restored). Picking is Use (a confirmed value), which ends it; so does typing a value in Details or Not them on the last shown one; clearing the field in Details starts it again. Also in FindEmail. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -219,7 +223,9 @@ Used inside tasks and lists that need just enough to act (call button, chips):
   "cadence_status": "on_track",
   "primary": false,
   "unconfirmed_email": null,
-  "unconfirmed_phone": null
+  "unconfirmed_phone": null,
+  "results_waiting_email": false,
+  "results_waiting_phone": false
 }
 ```
 
@@ -245,7 +251,8 @@ newest first.
   "recording": null,
   "provider": "quo",
   "external_id": "AC002701",
-  "user": { "id": 1, "name": "Troy" }
+  "user": { "id": 1, "name": "Troy" },
+  "check": null
 }
 ```
 
@@ -257,9 +264,10 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
-| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at", "outcome_picked_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech), and `outcome_picked_at` when a person picked how it went (#993; `null` until then). With both `null` its outcome is not confirmed: it is no Unanswered try, and History offers "How did it go?"; `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
+| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "first_transcript", "can_check", "held_step", "summary_coming", "redoing", "can_redo" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript, and when (#1097, GLOSSARY.md "Edited by"; a UserRef, a BD admin named as themselves), else `null`. `first_transcript`: the transcript as the machine made it, kept the first time a person changed the transcript and never overwritten, else `null`. Both are for everyone who can read the call. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call). `redoing` (#1098): that summary was asked for with Redo summary, so the call says Claude is writing a new summary. `can_redo` (#1098, GLOSSARY.md "Redo summary"): may the signed-in user press Redo summary now: they may edit the call (`can_check`'s rule) and a person changed its transcript since the summary worker last finished with it (`summary_coming` is then false) |
 
 ### Task, TaskBatch
 
@@ -294,6 +302,7 @@ suggested first there, the company comes from that person, and This Week shows t
   "done_by_name": null,
   "snoozed_until": null,
   "closed_by_archive": false,
+  "custom_cadence": false,
   "carried_from_week": null
 }
 ```
@@ -301,6 +310,9 @@ suggested first there, the company comes from that person, and This Week shows t
 - `closed_by_archive` (#1017): true on a task an Archive company took off (it is `snoozed`); a Restore
   the same week opens it again and sets it back to false. A task an archive closed on an earlier week
   keeps it.
+- `custom_cadence` (#1107, migration 033): true on a task taken off with **Custom cadence** (it is
+  `snoozed`, and `snoozed_until` is the Monday of its company's return week). Undo and Done set it back
+  to false. A task taken off with the old "Not this week" (before #1107) is `snoozed` with it false.
 - `kind`: `maintenance` (a **due** maintenance contact: `category` is `maintenance` and
   `maintenance_due` is true) | `new` (never had a live talk: `last_live_at` is null) | `followup`
   (everyone else). Whether the contact is confirmed does **not** change the kind: an unconfirmed
@@ -310,7 +322,7 @@ suggested first there, the company comes from that person, and This Week shows t
   follow-up is due (`maintenance_due`); it is made first in a Friday batch, sits above the
   business-development picks and is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of
   them maintenance; see WeekView `done_count`/`total`/`due_count`). **Only Done closes it** (#1011):
-  Done, "Not this week" and Undo work on it as on any task, also while the contact is still due, and
+  Done, Custom cadence and Undo work on it as on any task, also while the contact is still due, and
   nothing logged closes it (a follow-up clears the contact's `maintenance_due`, and the row stays for
   Done). Done logs nothing, so a contact still due stays due and comes up again in a later Weekly 10. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
@@ -354,7 +366,7 @@ suggested first there, the company comes from that person, and This Week shows t
   removes its copy from next week's batch and leaves the other rows alone; Undo (reopen) restores both.
   It is 409 `"This row moved to next week."` when the copy was already done or taken off, and from
   Monday it is 409 `"This row moved to this week."` and changes nothing. Undo on a carried row is 409
-  with the same words, and so is "Not this week" (snooze) on it. Undo on a last-week row that was done
+  with the same words, and so is Custom cadence (snooze) on it. Undo on a last-week row that was done
   or snoozed before the build, and Give me another pressed before Monday, each carry the row to the top
   of next week's batch at once: the reopen answers `"status": "carried"`. Undo there on a row with
   nobody who qualifies (see above) is 409 `"This row can't move to next week. Nobody there is on your
@@ -473,7 +485,8 @@ What the This Week page draws.
     "label": "2026 BD Pace: 31% — 2 companies behind pace"
   },
   "weekly_meetings": { "count": 1, "goal": 5 },
-  "touches_this_week": 2
+  "touches_this_week": 2,
+  "calls_to_check": []
 }
 ```
 
@@ -489,16 +502,26 @@ What the This Week page draws.
 - `done_count`/`total` are **every ROW of the live Friday batch** (`section` `ten`: the latest Friday
   batch of the week, its maintenance rows included since #859; one a forced re-run replaced is still
   listed but not counted): the headline "did I do my 10?", counted in companies. Only Done and Undo
-  move `done_count` (#1011): nothing logged, no "Not the right person" and no "Not this week" does.
+  move `done_count` (#1011): nothing logged, no "Not the right person" and no Custom cadence does.
   Give me another never makes the 10 look half done; the page counts "Extra companies" from its own
   rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
   `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
   made before #859) is not one of the 10, so `tasks` can hold more than `total`.
 - `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
   per company (the "Due now: N" line beside the headline). It drops when such a row is marked Done or
-  taken off with "Not this week" (#1011: logging never closes it). It is `0` before the first batch.
+  taken off with Custom cadence (#1011: logging never closes it). It is `0` before the first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
+- `calls_to_check` (#1099, spec #1095; GLOSSARY.md "Calls to check") is every **Recorded call the week's owner
+  logged** (`interactions.user_id`) that still **waits for its check**, from **any week** and with no time limit,
+  oldest first (by `occurred_at`, then id), as **Interaction** objects with their `check` (the example leaves it
+  empty; when there is none it is `[]` and This Week hides the list). It is the same whatever `week_start` is asked
+  for. Each item's `check.can_check` says whether the caller may Accept or edit it (the rule for editing a logged
+  call: the person who logged it, or a BD admin; a BD manager looking at someone's week gets `false`). A call leaves
+  the list the moment it is accepted or deleted, and Redo summary on an accepted call puts it back (it waits
+  again). An **Archived account's** calls are left out while it is archived, still waiting, and come back on Restore
+  (spec #1095 open question 9, its recommended answer). It is **not a row**: nothing in it is counted in
+  `done_count`, `total`, `due_count` or `pace`, and it never opens or closes a row.
 - `pace` (#1013, spec #1009 P1 to P3 and P8) counts the **companies the owner marked Done**, from **that
   person's own start date** (#941, `users.pace_start`, "Pace counts from" on BD Admin) to today, against ten
   companies a week. Touches no longer count, logged or imported (Hanz, 2026-12-15: "we are not ahead"); the
@@ -572,6 +595,7 @@ week built before it can hold two people at one company, and they are one row al
   "snoozed_until": null,
   "carried_from_week": null,
   "taken_off": null,
+  "return_week": null,
   "reason": "Never contacted. Key account.",
   "reasons": ["Never contacted", "Key account"],
   "score": 60,
@@ -581,6 +605,8 @@ week built before it can hold two people at one company, and they are one row al
   "last_connection_at": "2026-06-01T10:00:00-05:00",
   "account_owner": { "id": 1, "name": "Avery Quill" },
   "category": "bd",
+  "tries": { "count": 1, "needed": 1 },
+  "no_answer_email": { "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "shown": false, "for_me": true },
   "people": [
     {
       "id": 2,
@@ -603,7 +629,9 @@ week built before it can hold two people at one company, and they are one row al
       "score": 48,
       "owner": { "id": 1, "name": "Avery Quill" },
       "unconfirmed_email": null,
-      "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://kestrelwoodgear.example.com/team", "found": true }
+      "unconfirmed_phone": { "found_detail_id": 41, "source_url": "https://kestrelwoodgear.example.com/team", "found": true },
+      "results_waiting_email": false,
+      "results_waiting_phone": false
     },
     {
       "id": 7,
@@ -626,7 +654,9 @@ week built before it can hold two people at one company, and they are one row al
       "score": 61,
       "owner": { "id": 1, "name": "Avery Quill" },
       "unconfirmed_email": null,
-      "unconfirmed_phone": null
+      "unconfirmed_phone": null,
+      "results_waiting_email": false,
+      "results_waiting_phone": true
     }
   ]
 }
@@ -653,9 +683,15 @@ week built before it can hold two people at one company, and they are one row al
   pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
   #1011). The page reads "Done by <name>", or "Done" with the date alone.
 - `taken_off` (#1017): `"archived"` on a `snoozed` row an Archive company took off (any of its tasks has
-  `closed_by_archive`), else `null`. The page lists it under "Taken off this week" as "Archived", with no
-  Undo (Restore the company instead). The row stays in `total` and is never done, so "N of 10 done" does
-  not move when a company is archived.
+  `closed_by_archive`), else `"custom_cadence"` on a `snoozed` row taken off with Custom cadence (#1107: a
+  snoozed task with `custom_cadence`), else `null` (an old "Not this week" row, which the page still reads
+  as "Not this week"). The page lists an archived row under "Taken off this week" as "Archived", with no
+  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo (just
+  "Taken off this week" once its return week was cleared, #1108). The row stays in `total` and is never done,
+  so "N of 10 done" does not move.
+- `return_week` (#1107): on a row `taken_off` `"custom_cadence"`, the Monday of the week it comes back
+  (`YYYY-MM-DD`, its task's `snoozed_until`, which a Change on the contact page or the Contacts list moves,
+  #1108), else `null` (also after a Clear).
 - `misses` and `last_live_at` are the **company's**, over everyone there, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
@@ -671,6 +707,13 @@ week built before it can hold two people at one company, and they are one row al
   row's first person moved to the maintenance tab mid-week (a mid-week move changes nothing on the
   week), and for a row an older build made for a company's old star (#1010: the page draws a row light
   green by its category, never by its reason).
+- `tries` and `no_answer_email` (#990, spec #988): the company's Unanswered tries counted toward the
+  No-answer email, `{ "count", "needed" }`, and its NoAnswer (below) or `null`. Both are worked out when
+  the week is read, for the person reading it (`for_me`). Both are `null` on an Archived account;
+  `no_answer_email` is `null` while nothing is due and nothing was saved this week. A Maintenance account
+  counts too since #994 (`needed` 2 by default): while `count` is 1 or more, short of `needed`, and no email
+  is due, the open row and Next up show "1 of 2 tries" and "No email until 2 tries with no answer." The page
+  opens the email by itself after a call box closes (below).
 - `people`: the people the row's tasks are for, and the other people **the week's owner** owns at the
   company on the row's tab (`category`) who are not archived, in the order the row leads with them,
   read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary contacts** by `score`,
@@ -687,6 +730,76 @@ week built before it can hold two people at one company, and they are one row al
   they are a maintenance contact due now (as on a Contact); `score` their priority
   score now, scored as the Friday build scores them (`priority.score` with the company's facts, as of
   today); `owner` (UserRef or null) who owns them, for the primary star (`BD.mayMarkPrimary`).
+
+### NoAnswer
+
+The company's No-answer email (#990, spec #988): a short email that says we tried to reach them, saved in
+its owner's Gmail drafts and never sent. Nothing stores the count or whether one is due: both are worked
+out on every read from the logged entries. Only the shown mark and the save are stored
+(`no_answer_emails`, migration 031).
+
+```json
+{ "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "shown": false, "for_me": true }
+```
+
+- An **Unanswered try** is a call with outcome `no_answer`, a voicemail, or an email or text logged as "I sent
+  it" (#992), that we made (`direction` not `in`; a call or voicemail they made to us, or an email or text
+  they sent us, is not a try). Notes never count. A call the Call recorder files counts like a logged one. A
+  Record a Call recording counts only once its outcome is confirmed (#993): its `recording.transcribed_at` (the
+  transcript decided it) or `recording.outcome_picked_at` (a person picked it with `PATCH`) is set. Until then its
+  `no_answer` is only a placeholder. Every other entry counts as confirmed.
+- The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
+  there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
+  last **round's email** (below), the company's `cadence_from`, and **release day** (settings
+  `no_answer_tries_from`, set to the day migration 031 runs, so the entries before the feature never
+  count; with no such row nothing counts). After a saved email, a try counts only when it was logged
+  after the save and is dated from the save on: a try logged before it, whatever time it carries, was
+  answered by it. `needed` is settings `tries_before_email`: a BD account 1, a Maintenance account 2 (#994),
+  each 1 to 5, read on every count, so a change applies at once. At a Maintenance account the tries can fall
+  in different weeks, and a try counts only when the person tried is due at that moment: dated on or after
+  the latest of their clock (`maintenance_clock_at` as it stood then) + 120 days, `cadence_from` + 120 days
+  and the Start week. Open question (spec #988 does not decide it): a BD-category person at a Maintenance
+  account has no due date, so for now their tries always count toward the account's number.
+  The whole count is one walk in SQL (`bd_no_answer_walk`, migration 036) that both this count and the
+  view's clock read.
+- **The round's email** (#992) ends a round of tries, in three kinds (`kind`): a saved No-answer email
+  (`no_answer`); a header Draft email (`POST /api/bd/contacts/{id}/gmail-draft`) saved by the email's owner
+  while it is `due`, To anyone at the company (`header_draft`, kept in `no_answer_emails` like the save and
+  claiming the week the same way); and an email logged as "I sent it" that is itself the try that reaches
+  `needed` (`own_email`: no pop-up, nothing due; worked out from the entries, never stored, so changing or
+  deleting that entry makes the email due again). Each starts the count again, fills the company's week and
+  leaves the row open. After a saved `no_answer` or `header_draft`, the first email logged as "I sent it" To
+  the person it went To, before any other try, is that email being sent: not a try. A later one is, and so
+  is that first one once a Real conversation dated after the save, or a restore after its day, began a new round.
+- `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
+  "email" }`) and `contact_id` are the person that try was to: the email goes To them.
+- `owner` (UserRef or `null`) is that person's owner, and `for_me` is true only for them: only the owner
+  may preview or save it, from their own Gmail. Everyone else sees the email as the owner's.
+- `tries` is the count so far, `needed` the count it takes.
+- `state`: `due` | `next_week` (the company already had its round's email this week and a later try
+  reached the count: one per company a week, so it is due on Monday) | `saved` (this week's round's email
+  is done and nothing has been counted since: in the owner's Gmail drafts, or, for `own_email`, sent by
+  them; then `id` is that "I sent it" entry and `to` its person). The row stays open in every state: only Done
+  takes it off This Week.
+- `kind`: `null` unless `saved`, then `no_answer`, `header_draft` or `own_email` (the round's email above).
+- `blocked` (#991): on a `due` email read by its **owner** (`for_me`), why it cannot be saved yet, or
+  `null` when it can be. Everyone else reads `null`: it is about the owner's own Gmail connection, and
+  nobody else gets a button for it. In the order a save meets them: `GMAIL_OFF` (Gmail drafts are not set up on this
+  server), `NO_EMAIL` (the person tried has no email), `BAD_EMAIL` (one that is not a plain address),
+  `UNCONFIRMED_EMAIL` (#1068: an Unconfirmed email, the Nightly search's, nobody has confirmed),
+  `GMAIL_NOT_CONNECTED` (the owner never connected Gmail, or disconnected) and `GMAIL_ENDED` (Google
+  ended the owner's connection: "Reconnect Gmail"). Always `null` on `saved` and `next_week`. Worked out
+  on read, so connecting Gmail or fixing the address clears it at once. The email stays due whatever it
+  says; the row picks its button from it: **Write the email** (`null`), **Add an email** (`NO_EMAIL`,
+  `BAD_EMAIL`: the person's contact page with Edit details ready, `&add=email`; it never starts a search),
+  **Confirm the email first** (`UNCONFIRMED_EMAIL`: the email's confirm box), **Connect Gmail**
+  (`GMAIL_NOT_CONNECTED`), **Reconnect Gmail** (`GMAIL_ENDED`), or the words "Gmail drafts are not set up
+  on this server yet." (`GMAIL_OFF`). The preview still writes it while the owner's Gmail is not
+  connected (only the save needs Gmail); every other reason is the preview's own refusal.
+- `shown` (#991): whether the pop-up for this email (this `id`) was ever shown: its preview was asked by
+  its owner, which records `shown_at`. The page opens the pop-up by itself only for a `due`, `for_me`
+  email that was never shown, once, for the first such row in list order; every later opening is by
+  its button, and a reload does not open it again.
 
 ### Recommendation
 
@@ -930,6 +1043,7 @@ Will's metric list, for a date range and optionally one owner.
   "maintenance_touch_days": 120,
   "weekly": { "new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": true },
   "weekly_meeting_goal": 5,
+  "tries_before_email": { "bd": 1, "maintenance": 2 },
   "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
   "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
   "stages": ["Meeting Set", "Met", "Proposal", "Won"],
@@ -1067,7 +1181,8 @@ against its route, person by person):
   contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
   `edit_contact` (the manager) gets the cadence sheet alone.
-- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
+- `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged (and, by
+  the same rule, Accept and Redo summary on a Recorded call somebody else logged, #1096, #1098).
   Each logged entry's Delete, and its Edit when it is not this person's own.
 - `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
   deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
@@ -1169,6 +1284,8 @@ this order: an `owner` that is no user is 404 `"That user does not exist."`, one
 salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistant is 403
 `"The weekly list is the salesperson's."`; a salesperson asking for someone else's week is 403
 `"You can see only your own week."`; a `week_start` that is not a Monday is 400 (`fields.week_start`).
+The answer's `calls_to_check` (#1099) lists the owner's Recorded calls still waiting for their check, any week:
+This Week's Calls to check, with Accept (`POST /api/bd/interactions/{id}/accept`) and the check box in place.
 
 #### `POST /api/bd/week/ten-more` (salesperson)
 
@@ -1199,8 +1316,8 @@ opens them all, and the state checks read the row's `status`. **Only Done closes
 work on any row of the asker's week, a maintenance row included while its people are still due (the
 old 409 for a due maintenance row is gone; Done logs nothing, so they stay due). Done stores who
 pressed it (`done_by`, the salesperson or the BD admin acting on the week) with `done_at` on every task
-of the row; reopen (Undo) clears both. `snooze` takes `{ "reason"? }` (text, 500 characters at most) and
-runs to the Monday after the task's week. Done twice is 409 `"That task is already done."`; only an
+of the row; reopen (Undo) clears both. `snooze` is **Custom cadence** (#1107, spec #1106; it replaced
+"Not this week", see below). Done twice is 409 `"That task is already done."`; only an
 open row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
 refilled. A `carried` row (#1012) is the exception: see Task `status` for Done and Undo on it
 between the Friday build and Monday, and the 409s `"This row moved to next week."` /
@@ -1208,9 +1325,58 @@ between the Friday build and Monday, and the 409s `"This row moved to next week.
 409 `"Restore <Company> first."` and change nothing. Each answers with the task named in the path:
 
 - done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
-- snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until" }, "done_count", "total" }`
-- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`;
+- snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until", "custom_cadence": true }, "return_week", "done_count", "total" }`
+- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null, "custom_cadence": false } }`;
   `status` is `"carried"` when the reopen carried the row to next week's batch (#1012).
+
+**Custom cadence (`snooze`, #1107; GLOSSARY.md "Custom cadence", "Return week").** Body
+`{ "return_week": "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD" }`, worked out on the server
+in Central: `1_week` and `2_weeks` are the Mondays one and two weeks after the task's week; `1_month` and
+`3_months` are today plus that many months (the same day, or the month's last day), kept as its week's
+Monday; a picked day is kept as its week's Monday. Any other value, or none, is 400 with
+`fields.return_week` `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`; a picked
+day in the task's week or earlier is 400 `"Pick a day after this row's week."`; one more than a year after
+today is 400 `"Pick a day within a year from today."` (a guard against a typo). The old `reason` is
+ignored. The body is checked after the list and before the archive and the state, as before. It takes the
+whole row off: every open task becomes `snoozed` until the return week's Monday with `custom_cadence` true
+and no `snooze_reason`, and the company's **return week** on the row owner's list is set (one per company
+and list owner, `bd.return_weeks`; set again it changes, with no early week, and keeps the one it replaced
+for Undo). It is not Done: `done_count`,
+`total` and the pace read as after any take-off. It logs a history line on the task's person
+(`return_week_set`, or `return_week_changed` when one was set; detail "Custom cadence: back on This Week the
+week of <day>"). When the return week's Friday batch is already built, the company's row goes on it at
+once (after what is there; a return row, below) unless the company is on that week's lists already in
+any state, and the return week is cleared; when nobody there is on the owner's list now, it is dropped with
+a history line (`return_week_dropped`, by nobody), as the Friday batch does. Undo (`reopen`) of a Custom
+cadence row puts back the return week that choice replaced, as it was (its early week too; a history line
+`return_week_changed`, and its row at once when that week's Friday batch is already built), or clears the
+company's return week on that list when it replaced none (`return_week_cleared`), and otherwise works
+exactly as before, including the carry after the Friday batch and the `"This row can't move to next
+week..."` 409. Archiving the company clears its return weeks, and a task Custom cadence took off on this
+week's list or a later one becomes the archive's (`closed_by_archive` true, `custom_cadence` false: the row
+reads "Archived", and Restore opens it with the rest).
+
+**The return week's Friday batch** (`backend/bd/weekly.py` RETURN WEEKS): after the carry-over and before
+it picks, the build adds one row for each company on the owner's list whose return week is the week being
+built (or an earlier one a missed build left behind) and that is not on that week's live lists in any
+state, right after the carried rows. It comes whatever the score, the 3-day rest or a maintenance
+follow-up not being due say; it counts toward the ten like a carried row (the picks fill only what is
+left; a maintenance one uses one of the 3 maintenance places), and every one comes even past ten. It leads
+with the best-ranked Primary contact, else the best-ranked person; a company with due maintenance people
+is a maintenance row of all of them, one whose people are maintenance and none due leads with one of them.
+Its first reason is `You chose this week`. Its tasks are marked return rows (`tasks.return_row`), so a
+forced re-run moves an open one to the new batch as it moves carried copies. Every return week of that
+week is then deleted; a company archived or merged away, or with nobody left on the owner's list, gets no
+row and a history line (`return_week_dropped`, by nobody). **Until the return week** (the provisional
+default of spec #1106's open question) the Friday batch and Give me another leave the company out of that
+owner's picks, whatever its score or an older next step; a next step or promised call a person saves after
+the date (the contact edit `PATCH /api/bd/contacts/{id}`, a confirmed suggestion, which the call sheet
+and the tray both send, or a Recorded call's held step taken on Accept, `POST /api/bd/interactions/{id}/accept`)
+dated in an earlier week lets the company be scored normally from that step's week, and the return week
+still holds. A suggestion still waiting does not, nor does a date that person already had when the date was
+chosen (`return_weeks.old_steps`): the pages send old dates again on saves that do not change them (a step's
+wording edited, the Undo of "Clear next step", the call sheet putting back the kept step). Another salesperson's list is
+never touched.
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
 
@@ -1245,7 +1411,11 @@ a Find email found detail a person used ("Email found on the web" / "Phone found
 `source_url` (the page it came from, or `null`) and `found` (`true` when it was written on that page,
 `false` for a guess). A `contact_made_primary` / `contact_primary_removed` event (#1015) is "Made a
 primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
-included). The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
+included). The Custom cadence lines (#1107) are `return_week_set` / `return_week_changed` (`detail`
+"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo, or Clear on
+the contact page or the Contacts list, #1108: "Return week of <day> cleared", `by` who; Undo that puts back the
+replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
+company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:
 the Nightly search, #1069), `email_checked` / `phone_checked` ("<name> confirmed the email", a person
@@ -1262,8 +1432,10 @@ email or text the contact sent us is logged with `in` ("They sent it", #867): it
 (#1011, spec #1009 A1), whatever the kind, BD or maintenance, on any week's list: only Done (or "Not
 this week") takes a row off This Week. A follow-up still clears a maintenance contact's
 `maintenance_due`. Answers `{ "ok": true, "interaction": Interaction, "contact": Contact, "task": null,
-"recommendation": Recommendation | null, "missed_call": bool }`; `task` is always `null`, kept for one
-release for pages that still read it. PATCH never closes one either. A manager is 403; an assistant logging anything but a note is 403
+"recommendation": Recommendation | null, "missed_call": bool, "no_answer_email": NoAnswer | null }`; `task` is always `null`, kept for one
+release for pages that still read it. `no_answer_email` (#990) is the contact's company's NoAnswer for the
+caller, read after the entry is logged: This Week opens it when it is `due`, `for_me`, and its `id` is the
+entry just logged. PATCH never closes one either. A manager is 403; an assistant logging anything but a note is 403
 `"Assistants can add notes only."`.
 
 #### `PATCH /api/bd/interactions/{id}` (whoever logged it; admin)
@@ -1274,11 +1446,104 @@ else's entry is 403 `"Only the person who logged this can change it."`. `directi
 so its Last connection follows; left out (or `null`), the direction is kept. It is for an email or text
 only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
 keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
-kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
+kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction,
+"no_answer_email": NoAnswer | null, "task": { "task_id", "status", "company": { "id", "name" } } | null }` (#990: an
+outcome changed to No answer can make the email due). `task` (#993) is the row the contact's company holds on the
+**contact owner's** This Week list this week (an open one first), or `null` when it holds none, for a page to redraw
+that row's badge from it (no page reads it yet: the contact page reloads after an edit). An edit never opens, closes or reopens a row. Changing an entry into a Real conversation sets the
+Unanswered try count back to 0 and clears the email due, and the row stays open; changing a live talk to no answer
+after the row was marked Done makes the email due on the Done row (its `status` stays `done` until Undo). A change of
+`kind` or `outcome` on a Record a Call recording is the person's pick (`call_recordings.outcome_picked_at`): it
+confirms the recording, so its no answer or voicemail now counts as an Unanswered try, and a transcript made later
+never changes it. A change of anything else (`summary`, `transcript`, `occurred_at`) is no pick.
+
+On a **Recorded call** (#1097, GLOSSARY.md "Edited by"), a change to its `summary` or `transcript` records the
+caller and the time as the call's last editor (`check.edited_by`, `check.edited_at`; a BD admin is named as
+themselves). The first time the transcript changes, the transcript as it was is kept as `check.first_transcript`,
+once: a later edit never overwrites it. Saving what is already there is not an edit. A transcript edit never
+changes the summary, never runs the opening-words rule again, so the outcome and any Unanswered try stay as they
+are, and is not a person picking the outcome. Emptying the transcript of a Recorded call that has one is 400
+`{"transcript": "The transcript can't be empty."}`, and saves nothing. An edited summary is the person's words: the call summary worker
+never writes over it (a call with a summary is never asked about, and one typed while Claude runs wins). An edit
+never accepts the call: it keeps waiting until Accept.
+
+`held_step` (#1097) changes Claude's step held on a call that waits for its check, before Accept: `{ "id": the
+check.held_step.id the page showed, "action": text, "due_date": "YYYY-MM-DD" | null, "promised"?: bool }`.
+`promised` left out is kept while the date stays and dropped when the date changes or goes. Checked after who may
+(403 as above): not an object with an id is 400 `{"held_step": "Send the step as {id, action, due_date}."}`; an
+empty `action` 400 `{"action": "Say what's next."}`, over 500 characters `{"action": "Use at most 500
+characters."}`; a `due_date` that is not a date 400 `{"due_date": "Use a date (YYYY-MM-DD)."}`, one before today
+(Central) `{"due_date": "Pick today or a later day."}` unless it is the step's own day (a call left waiting past its
+step's day keeps that day while its words are fixed; Accept moves it to today); a `promised` that is not true or false 400 `{"promised":
+"Use true or false."}`. An entry with no check is 409 `"That call has nothing to check."`; a call already checked
+is 409 `"This call is already checked. Change its next step on the contact."` (its step lives on the contact, and
+the contact's step editor changes it); a call that holds no step, or another than the one named, is 409 `"Claude's
+suggested next step changed after you opened this call. Look at it again."`. Any refusal saves nothing of the
+body. A change is a new held step with a new `id` (the old one is set to `dismissed`, as Redo summary does), so a
+page that showed the step before the change can neither accept it nor write over it: its Accept and its own edit
+get the 409s above, and the page reads the call again. The step stays held (nothing reaches the contact) and is
+the caller's from then (`decided_by`): Accept applies it by Option B, and the next Recorded call never replaces it.
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
-`{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact.
+`{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact. A Recorded
+call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later. The Unanswered
+try count is worked out on read, so a deleted try lowers it (#993) and a deleted Real conversation brings back the
+tries before it; the delete never moves a row.
+
+#### `POST /api/bd/interactions/{id}/accept` (whoever logged it; admin)
+
+**Accept** on a Recorded call that waits for its check (#1096, GLOSSARY.md "Waiting for you to check"). Body:
+`{ "held_step_id": number | null }`, the `check.held_step.id` the page showed (`null` when it showed none).
+Someone else's call is 403 `"Only the person who logged this can change it."` (`PATCH`'s rule: the person who
+logged it, or an admin); then a body with no `held_step_id`, or one that is not an id or `null`, is 400 with
+`fields.held_step_id` `"Say which suggested next step you saw (null for none)."`; an entry with no check (anything
+that is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. When the call now
+holds another step than the one named (Claude's summary arrived, or was redone, or someone changed the step, after
+the page loaded), nothing is
+accepted: 409 `"Claude's suggested next step changed after you opened this call. Look at it again, then accept."`,
+and the page reads the contact again so the person sees the new step. A step nobody saw never lands. While Redo
+summary's new summary is still being written (`check.redoing`, #1098) nothing is accepted either: 409 `"Claude is
+writing a new summary. Check it when it comes."` (a stale tab still showing the old summary, or a press before the
+page hid Accept); the check box shows no Accept meanwhile. A first summary may still be accepted before it arrives.
+
+The call is checked, by the caller, now, and Claude's held step is applied by **Option B** worked out at this
+moment, not when Claude answered (see "The call summary" below): with no person's step ahead it becomes the
+contact's `next_step` (a held date already past becomes today), with a person's step still ahead it becomes the
+`pending_recommendation` under it, and only then is the Info bell sent (spec #967). Accepting an older call never
+replaces a step a newer Recorded call set, or a suggestion a newer one left pending: its step is set aside
+(`dismissed`). A step accepted unchanged stays Claude's (`decided_by: null`), so the next Recorded call can replace it;
+one a person changed before Accept (`PATCH` `held_step`, #1097) is theirs. A call
+already checked changes nothing and answers as it is (two tabs, a double click). Accept never changes the call's
+outcome, transcript or summary, never counts or uncounts an Unanswered try, and never opens or closes a This Week
+row. It logs one `call_accepted` audit row with no contact (who, which call, which contact, what happened to the
+step; no word of the call). Answers `{ "ok": true, "changed": bool, "step": "confirmed" | "pending" | "set_aside" |
+null, "interaction": Interaction, "contact": Contact }`; `step` is `null` when there was no held step (Claude has
+not written the summary yet, or suggested none) or nothing changed. Accepted before Claude's summary arrives,
+the call is checked with no summary, and the summary's step is applied by Option B as soon as it is written.
+
+#### `POST /api/bd/interactions/{id}/redo-summary` (whoever logged it; admin)
+
+**Redo summary** on a Recorded call (#1098, GLOSSARY.md "Redo summary"): Claude writes the Call summary and the
+next step again from the transcript as it is now. No body. Someone else's call is 403 `"Only the person who logged
+this can change it."` (`PATCH`'s rule: the person who logged it, or an admin); an entry with no check (anything that
+is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. It is allowed only once a
+person changed the transcript (`PATCH` `transcript`) since the summary worker last finished with the call
+(`check.can_redo`): otherwise 409 `"Fix the transcript first. Redo summary writes the summary again from the fixed
+transcript."`, and nothing changes.
+
+The route never calls Claude. It clears the call's `summary` and sets Claude's held step to `dismissed`, and resets
+the call's summary run (no attempts, no retry time, not done), so the call summary worker (see "The call summary"
+below) asks Claude at its next tick, with the first summary's runner, model, prompt, timeout, retry and backoff;
+until the reply lands the call has `check.summary_coming` and `check.redoing` true. The call waits for its check
+again, an accepted one too (`accepted_at` and `accepted_by` cleared): Claude's new words are unchecked, so its new
+step is held until Accept, like the first one. A step already on the contact stays until that Accept. Pressed again
+while the call is still queued (a transcript, no summary, the worker not done with it), nothing changes:
+`"changed": false`. A summary a person types meanwhile (`PATCH` `summary`) wins: Claude is not asked and the run is
+marked done unchanged. Redo never changes the call's outcome or transcript, never counts or uncounts an Unanswered
+try and never opens or closes a This Week row. It logs one `call_summary_redone` audit row with no contact (who,
+which call, which contact, whether it was checked; no word of the call). Answers `{ "ok": true, "changed": bool,
+"interaction": Interaction }`.
 
 ### Contacts (#807, #808)
 
@@ -1387,15 +1652,26 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "find_email": FindEmail | null, "account": AccountBlock }`. `account` (#1017) is the person's
+null, "find_email": FindEmail | null, "account": AccountBlock, "tries": { "count", "needed" } | null,
+"no_answer_email": NoAnswer | null, "return_week": ReturnWeek | null, "may_set_return_week": bool }`.
+`return_week` (#1108, GLOSSARY.md "Return week") is the contact's company's return week on the **contact's
+owner's** list (Custom cadence), else `null`: the page says "Back on This Week the week of <date>", with
+**Change** and **Clear** when `may_set_return_week` is true (that salesperson or a BD admin, the owner is a
+salesperson, the company is not archived), and the line alone for anyone else (the manager, the assistant,
+another salesperson). The page's **Custom cadence** button shows while the row is open on this week's list for
+whom the task routes let act on it (`/snooze`, as on This Week), and otherwise, with no return week set, while
+`may_set_return_week` is true (`PUT /api/bd/contacts/accounts/{id}/return-week`, which also works with no row
+this week). `tries` and `no_answer_email` (#991, spec #988) are the contact's
+company's, as on its WeekRow, for the reader (`for_me` for the email's owner alone): the page says
+"Email to write" while one is due, also after the row was marked Done. `account` (#1017) is the person's
 company as the contact page's Archive company and its notice read it: `{ "id", "name", "owner"
 (UserRef or null: the account's owner, who may archive or restore it besides a BD admin), "people" (how
 many people are there: the confirm's "3 people."), "archived_at" (or null), "archived_by" (UserRef or
 null), "archive_reason" (or null) }`. The Contact's own `archived_at` is the company's. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
-switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
+switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no results box. The `account` key
 (the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing read it;
-#1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
+#1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and Custom cadence (the same picker as This Week, #1107) to them only, maintenance included (#1011). A `snoozed` one with `custom_cadence` reads "Taken off this week. Back the week of <its snoozed_until>." When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1518,6 +1794,10 @@ seed on its day, Wednesday 2026-11-04.
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `account_owner` | UserRef or null | the account's owner (`contacts_service.account_owner`): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too. Account delete goes by it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
+| `return_weeks` | [ReturnWeek] | every salesperson's **return week** at the company (#1108, Custom cadence), soonest first, then by owner id; `[]` when there is none (always on the Archived tab: archiving clears them). The page shows "Back on This Week the week of <date>" among the row's flags, naming the salesperson when it is not the row's `owner`, and offers Change and Clear in the row's menu to that salesperson or a BD admin (`PUT .../accounts/{id}/return-week`) |
+
+**ReturnWeek** (#1107, #1108; `bd.return_weeks`): `{ "week_start": date (a Monday), "owner": UserRef (whose
+list), "set_by": UserRef | null (who chose it; `null` once that login is gone), "set_at": timestamp }`.
 
 An **Archived tab** row (`category` `archived`, #1017) is an Account with everyone there as `people`
 (`owner` and `account_owner` are both the account's owner, worked out from everyone there, as on the BD
@@ -1533,10 +1813,10 @@ tab), and four more fields:
 A **Done tab** line (`category` `done`, #1020, `bd/done_tab.py`) is an Account with the people of its `tab`
 (`owner`, `account_owner`, `people` as on that tab), for every company whose **latest row** on any This Week list
 is done. The latest row is the row (WeekRow, #828) of the company's latest task: the latest week, then the task
-made last. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or
+made last. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
 archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
-listed. Nothing on it can be edited (D4). Eleven more fields:
+listed. Nothing on it can be edited (D4). Thirteen more fields:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1548,16 +1828,18 @@ listed. Nothing on it can be edited (D4). Eleven more fields:
 | `done_by`, `done_by_name` | UserRef or null, string or null | who pressed Done; `null` when nobody was recorded (a row a logged call closed before #1011), and the page reads "Done <date>" |
 | `back_week` | date or null | maintenance: "Back the week of <Monday>", the Monday of its maintenance people's earliest `maintenance_due_date` (someone with none is due now), never before the week after `week_start`, never before its Start week. `null` on a BD line |
 | `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
-| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date |
+| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date; never while `return_week` is set |
+| `return_week` | date or null | the return week on the line's list (`week_owner`, #1108): when one is set it is when the company comes back, and the line reads "Back on This Week the week of <Monday>" in place of `back_week` / `due_again_from`. `null` when that list has none |
 | `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |
+| `no_answer_email` | NoAnswer or null | the company's No-answer email (#991) for the asker: Done does not save it, so the line says "Email to write" (with whose it is, for anyone but its owner) while it is `due`, until it is saved or they answer |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
 `last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact), `primary` (#1015,
-as on a Contact: a Primary contact, drawn gold), and `unconfirmed_email` / `unconfirmed_phone` (#1066, as
-on a Contact).
+as on a Contact: a Primary contact, drawn gold), `unconfirmed_email` / `unconfirmed_phone` (#1066, as
+on a Contact) and `results_waiting_email` / `results_waiting_phone` (#1104, as on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
@@ -1589,7 +1871,8 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
           "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
-          "maintenance_due_date": null, "primary": false, "unconfirmed_email": null, "unconfirmed_phone": null }
+          "maintenance_due_date": null, "primary": false, "unconfirmed_email": null, "unconfirmed_phone": null,
+          "results_waiting_email": false, "results_waiting_phone": false }
       ]
     }
   ]
@@ -1676,7 +1959,7 @@ person of the other category who is not archived) is 409
 takes effect at once:
 
 - **To maintenance.** Each person's open BD call (`new` or `followup`) on this week's list, or on next
-  week's once the Friday run has made it, comes off as "Not this week" does (`snoozed` until the Monday
+  week's once the Friday run has made it, comes off as a row taken off this week does (`snoozed` until the Monday
   after its week). Nothing is added to any list mid-week (Hanz, 2026-12-02, #859): calls already
   logged still count, the list is never refilled, and the week never goes past 10 rows. A person whose
   maintenance follow-up is due (120 days or more since their last follow-up, or never followed up:
@@ -1740,7 +2023,7 @@ already takes it. Cleared, the account behaves as one that never had one.
 
 Lists already made: the account is on none before its start week, so each open `maintenance` task of
 its people on this week's list, or on a later list of a week before the start week (next week's once
-the Friday run has made it), comes off as "Not this week" does (`snoozed` until the Monday after its
+the Friday run has made it), comes off as a row taken off this week does (`snoozed` until the Monday after its
 week); `calls_off` counts them. Nothing is ever added mid-week (#859): a start week cleared, or moved
 to this week or earlier, waits for a Friday list. It takes the weekly builds' lock of those lists first,
 as a company move does.
@@ -1764,6 +2047,61 @@ Maintenance account again, a start week still ahead holds it back again, and its
 
 ```json
 { "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
+
+#### `PUT /api/bd/contacts/accounts/{id}/return-week` (salesperson; only that list's salesperson, or an admin)
+
+Sets, changes or clears a company's **return week** on one salesperson's list (#1108, spec #1106; GLOSSARY.md
+"Return week", "Custom cadence"): the contact page's Custom cadence button with no open row, its "Back on This
+Week the week of <date>" line's Change and Clear, and the Contacts list row menu's Change and Clear. This
+Week's button on an open row stays `POST /api/bd/tasks/{id}/snooze`. Nothing is emailed or sent.
+
+Body `{ "return_week": "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD" | null, "owner"?: id,
+"contact_id"?: id }`. `return_week` is worked out on the server exactly as the task route does, with **this
+week** as the row's week (1 week is next Monday; a picked day is kept as its week's Monday, in a later week
+than this one and within a year: 400 `fields.return_week` with the task route's words); `null` clears it, and
+a missing key is 400 `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`. `owner` is
+whose list (default the caller, when the caller is a salesperson; a BD admin names it, else 400 `fields.owner`
+`"Say whose list: a salesperson's id."`; someone who is not a salesperson is 404 as their list is).
+`contact_id` names whose history gets the line; it must be someone at the company on that list (else 400
+`fields.contact_id` `"Pick someone at this company on that list."`). Without it the line goes on the person the return week
+was chosen on, else the owner's first person there (a Primary contact first).
+
+Who: that salesperson or a BD admin; another salesperson is 403 `"Only the list's salesperson or a BD admin
+can change its return week."`, the assistant and the manager 403 at the door. An unknown company is 404
+`"That company does not exist."`, one merged away 409, an archived one 409 `"Restore <Company> first."` (a
+clear too). A set or change at a company where nobody is on that list is 409 `"Nobody at <Company> is on
+<Owner>'s list."`. Refused, nothing changes. It takes the company's lock, then the list's (the builds' lock),
+before any task or return week changes.
+
+- **Set or change**: every **open** row of the company on that list from this week up to (not including) the
+  return week comes off exactly as the task route takes one off (`snoozed` until the return week's Monday,
+  `custom_cadence`; its Undo, `reopen`, works as on This Week and clears the return week); `taken_off` lists
+  them, and the page says so ("<Company> is off this week's list."), a Change too. From the Friday batch to
+  Monday this week's row is `carried` and its open copy on next week's list is the one that comes off, so the
+  company stays off until its return week; a return week that is next week keeps the copy there. A done row, a row already taken off, or no row: only the date. A
+  row Custom cadence took off there (this week or later) then names the new week (`snoozed_until`). History:
+  `return_week_set`, or `return_week_changed` with the week it had. A Change that takes no row off keeps the
+  return week Undo would put back, so Undo on an earlier taken-off row still clears it. The same week again
+  with nothing to take off changes nothing and logs nothing.
+- **Return week already built**: when that week's Friday batch exists (Friday evening to Monday), the
+  company's row goes on that list at once, after what is there, unless it is there already in any state; the
+  return week is used up (`return_week` `null`, `placed` true when a row was added).
+- **Clear** (`null`): the return week is deleted (`return_week_cleared`, "Return week of <day> cleared"). Nothing
+  reopens: a row Custom cadence took off stays off and names no week (`snoozed_until` `null`; This Week reads
+  "Taken off this week"). The return week an earlier choice replaced, kept for Undo, goes too: Undo on a
+  taken-off row after a Clear reopens the row and restores no return week. The company is scored normally
+  again from the next Friday batch. Nothing set: nothing changes and nothing is logged.
+
+`{ "ok": true, "company": CompanyRef, "owner": UserRef, "return_week": ReturnWeek | null, "taken_off": [task
+ids], "placed": bool }`.
+
+```json
+{ "return_week": "2_weeks", "contact_id": 21 }
+```
+
+```json
+{ "ok": true, "company": { "id": 10, "name": "Prairie Ridge Builders LLC" }, "owner": { "id": 1, "name": "Avery Quill" }, "return_week": { "week_start": "2026-11-16", "owner": { "id": 1, "name": "Avery Quill" }, "set_by": { "id": 1, "name": "Avery Quill" }, "set_at": "2026-11-04T09:12:00-06:00" }, "taken_off": [302], "placed": false }
 ```
 
 #### `GET /api/bd/contacts/accounts/{id}/people` (salesperson; the delete's door)
@@ -2063,7 +2401,7 @@ change is not logged.
 
 #### `PUT /api/bd/admin/settings` (admin)
 
-Send only the keys to change. `weekly` and `default_frequency` are **merged** into what is there (send
+Send only the keys to change. `weekly`, `default_frequency` and `tries_before_email` are **merged** into what is there (send
 `{"weekly": {"new_count": 6, "followup_count": 4}}` and the run day, hour and on/off stay). The result
 is checked as a whole before anything is kept; a bad PUT changes nothing and is 400 with `fields`
 (one field: its own sentence as the message; several: `"Some settings need fixing."`):
@@ -2074,6 +2412,10 @@ is checked as a whole before anything is kept; a bad PUT changes nothing and is 
 - `bd_cadence` `weekly`, `monthly` or `quarterly`, else "Pick weekly, monthly or quarterly.";
   `default_frequency.maintenance` 1 to 52 (a sent `default_frequency.bd` is ignored);
   `weekly_meeting_goal` 0 to 50; `ai_enabled` true or false.
+- `tries_before_email.bd` and `tries_before_email.maintenance` (#994): the Unanswered tries before the
+  No-answer email, each a whole number from 1 to 5, else "Use a whole number from 1 to 5." (in `fields` as
+  `tries_before_email`). Other keys inside it are ignored. A stored value that is not a whole number 1 to 5
+  is read as the default.
 - `lead_sources`, `industries`, `stages`, `account_types`: at least one value, no blanks, no repeats
   (any case) ("Keep at least one value, each one different."). Each list holds **at most 100 values of
   120 characters or fewer**, else "Keep at most 100 values of 120 characters or fewer." (every role
@@ -2396,6 +2738,11 @@ out from the call's Central date; a day before today becomes today; `null` for n
 
 What is written, in one transaction:
 - the call's `summary`. The contact page shows it as the call's text, on top of its Transcript toggle;
+- on a call that **waits for its check** (#1096: every Recorded call filed after migration 032), the step is
+  only HELD: a Recommendation `status: "held"` on the call (the Interaction's `check.held_step`). Nothing reaches
+  the contact: no `next_step`, no `promised_date`, no pending suggestion is made or set aside, and no bell. Accept
+  (`POST /api/bd/interactions/{id}/accept`) applies it by Option B at that moment. A call that is checked (the
+  calls already in the CRM, or one accepted before Claude answered) is written as follows, at once;
 - **Option B** for the step. When the contact has no step ahead (no `next_step`, a `next_step_date`
   that is past, or one a touch already met and cleared, and no `promised_date` ahead), the step
   becomes the contact's `next_step` and `next_step_date` (and `promised_date` when
@@ -2413,7 +2760,11 @@ What is written, in one transaction:
 On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
 JSON above, or writing the reply fails) nothing is written on the call or the contact: the transcript stays, and the call is tried
 again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
-008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
+008). A person's words written while Claude ran win, and a call whose run is still queued when a person writes
+its summary is marked done unchanged without asking Claude (#1098). A reply to a transcript a person changed while
+Claude ran is not written: the call is asked about again from the transcript as it is now (#1098). Redo summary
+(`POST /api/bd/interactions/{id}/redo-summary`) puts a call back in this queue; a failure of an attempt that was
+already running when Redo reset the run is not counted, so the reset run keeps no attempts and no retry time. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
 
 ### Record a Call (#884)
@@ -2456,7 +2807,7 @@ true`, and keeps no second copy; the same `recording_id` on another contact is 4
 already saved on another contact."`. Nothing about the audio or the contact is logged.
 
 ```json
-{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null, "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `GET /api/bd/interactions/{id}/recording` (any BD role)
@@ -2510,7 +2861,7 @@ true` and `step_before` `null`. The log names the call and the caller by id, wit
 the seconds of speech and how it went; never a word of the call.
 
 ```json
-{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00" }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
+{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00", "outcome_picked_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
 ```
 
 **Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the
@@ -2576,7 +2927,9 @@ opens by itself when Google sends the person back. A save refused with `fields.g
 words in the tab's sessionStorage until the person is back. The header also has "Draft email", beside
 Record a Call, for the same people on the same contacts, and off for the same reasons: it uses the
 contact routes below (the newest call with a summary, or a check-in) and comes back from Google with
-`&draft=contact`. Every BD page says the `?gmail=` result in a
+`&draft=contact`. The email pop-up both open is the shared draft pop-up (`bd-draft.js`, `window.BDDraft`,
+#989), which This Week loads too; the page hands it these routes, and the pop-up asks none itself.
+Every BD page says the `?gmail=` result in a
 toast and takes it off the address (`bd-shared.js`, `BD.gmail`). The account menu is a "Gmail" button in
 the top bar, shown while connected, with "Disconnect Gmail". BD Admin's People table has a read-only
 Gmail column from the list's `gmail`.
@@ -2719,6 +3072,15 @@ a fraction) is 400 `{"interaction_id": "Use one of this contact's logged calls, 
 checks are the preview's above. The history's `email_drafted` event carries the `interaction_id` saved
 (or `null`), and so does the answer's `draft`.
 
+**The round's email (#992, spec #988).** When a No-answer email is `due` for the contact's company and the
+saver is its owner (`for_me`), the save is also that round's email: before Google is asked, it records a
+`header_draft` row in `no_answer_emails` (To this contact), claiming the company's week the same way the
+No-answer save does, and a Gmail failure or any refusal gives the claim back. The email then reads `saved`
+with `kind: "header_draft"`; the row stays open and "N of 10 done" does not move. Saved by anyone else, with
+nothing due, or when this week's email is already saved (another tab), it changes nothing, as before. The
+answer's shape does not change. A call's thank-you (`POST /api/bd/interactions/{id}/gmail-draft`) never
+touches the count.
+
 ```json
 { "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek.", "interaction_id": null }
 ```
@@ -2762,31 +3124,85 @@ contact (or the Contacts list) again. It never opens a window To the address the
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
 ```
 
+### No-answer email (#990, spec #988)
+
+The email that follows an Unanswered try (NoAnswer above). Both routes take `{ "contact_id" }`: anyone at
+the company (This Week's row, the contact page); the email is the company's, To the person tried. In this
+order, after Gmail's set-up check (409 `{"gmail": ...}` when Gmail is not set up, as the other draft routes):
+an unknown contact is 404 `"That contact does not exist."`; an Archived account is 409 `"Restore <Company>
+first."` with `fields.company`; no email due is 409 `"There is no email to write for this company right
+now."` (a save of one already saved is 409 `"This email is already saved."`); anyone but its owner is 403
+`"This email is <first name>'s to write. It goes out from their Gmail."`; then the address checks of the
+other draft routes (400 `{"to": ...}`: no email, one that doesn't look right, or `"Confirm the email
+first."`). A `contact_id` that is not a whole number is 400 `{"contact_id": ...}`. The role check is the
+Gmail drafts' (salesperson, admin); a manager, an assistant and a viewer are 403 at the door.
+
+#### `POST /api/bd/no-answer-emails/preview` (salesperson)
+
+Claude's words for the company's due email, from the person's name, company, notes and last 5 logged
+entries and this round's tries (3 to 6 plain sentences, told the call was not answered, so it never thanks
+them for one or invents a conversation, a price or a date). Nothing else is saved but the shown mark
+(`shown_at`, kept from the first time). The 429 (10 previews a minute, shared with the other draft routes)
+and the 503s (Claude not answering or not set up) are the per-call preview's: the page then lets the person
+write it themselves.
+
+```json
+{ "contact_id": 2 }
+```
+
+```json
+{ "ok": true, "email": { "id": 1077, "contact_id": 2, "to": "marcus.ebner@kestrelwoodgea.example.com", "subject": "Sorry I missed you", "body": "Hi Marcus,\n\nI tried to reach you today. Happy to talk when it suits you." } }
+```
+
+#### `POST /api/bd/no-answer-emails` (salesperson)
+
+Saves the (possibly edited) email in the owner's Gmail drafts: a new email To the person tried, the Gmail
+signature appended, **never sent**. The checks are the preview's, read again inside the save, and the
+company's week is claimed before Gmail is called (one saved No-answer email per company a week): a second
+tab, or a second press, is 409 `"This email is already saved."` and makes no second draft; an email
+in state `next_week` is 409 `"This company already had its email this week."`. When Gmail fails (409 not
+connected or ended, 503 not answering) the claim is given back, so a retry can save. A claim Gmail never
+answered (the server stopped while waiting) is not a save once it is 10 minutes old with no Gmail draft:
+the email reads `due` again and the next save clears the claim. The
+same 400s for `subject` and `body` as the other saves. Writes a `no_answer_email_drafted` history event
+(no interaction is logged). The row stays open: `row` is the owner's This Week row at the company
+(`task_id`, `status`, `company`), or `null`, so the page can offer "Mark <Company> Done".
+
+```json
+{ "contact_id": 2, "subject": "Sorry I missed you", "body": "Hi Marcus,\n\nI tried to reach you today." }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061545", "contact_id": 2, "from": "avery.quill@example.com", "to": "marcus.ebner@kestrelwoodgea.example.com", "subject": "Sorry I missed you", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f3" }, "event": { "action": "no_answer_email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } }, "row": { "task_id": 401, "status": "open", "company": { "id": 2, "name": "Kestrelwood Gear Co." } } }
+```
+
 ### Find email (#998, #999)
 
-Find email asks Claude to look on the public web for a contact's missing email or phone (GLOSSARY.md
-"Find email", "Found detail"). A press records a find run and answers at once; a worker in the app
-(`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
-`backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
-reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
-`GET .../find-email` every few seconds while `open` is true. A search a person starts never writes onto the
-contact by itself: the person presses Use this email / Use this phone (`.../use` below), which writes a
-normal, confirmed value; Not them hides one found detail for good. The one exception is the Nightly search
-(below), which may write one Unconfirmed email or phone per empty field; Draft email stays refused until that
-email is confirmed (#1068). `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
-with it off all four routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in
-`fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
+Find email is the search that asks Claude to look on the public web for a contact's missing email or phone
+(GLOSSARY.md "Find email", "Found detail"). Since #1103 (spec #1102) only the Nightly search (below) starts
+one: nobody searches by hand, and the start route refuses every request. A find run waits for a worker in the
+app (`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
+`backend/bd/find_email.py`), which runs the search through the web-only Claude call (web search and web page
+reading only; social sites are never read), which takes 30 to 60 seconds. The page reads the state with the
+contact and does not poll it. What a search finds stays as found details: a person presses Use this email /
+Use this phone (`.../use` below), which writes a normal, confirmed value; Not them hides one found detail for
+good. The Nightly search may also write one Unconfirmed email or phone per empty field; Draft email stays
+refused until that email is confirmed (#1068). `BD_FIND_EMAIL_ENABLED` (default off, and only with
+`BD_ENABLED`) is the web search's switch; with it off the start route, the state route, use and not-them
+answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in `fields`) after the role check, and
+`GET /api/bd/contacts/{id}` carries `"find_email": null`.
 
 A FindEmail:
 
 - `run`: the contact's latest find run, or `null`: `state` `queued` | `running` | `done` | `failed`,
   `failure` (a plain sentence, only on a failed run: `"The search took too long."`, `"Claude couldn't
   search the web just now."`, `"The search came back in a form the CRM can't read."`, `"The search
-  stopped before it finished."`, `"The search's results couldn't be saved."`), `started_by` (UserRef),
-  `created_at` (the press) and `finished_at`.
+  stopped before it finished."`, `"The search's results couldn't be saved."`), `started_by` (UserRef:
+  `null` on the Nightly search's runs; a person only on a run started before #1103), `created_at` (when it
+  was queued) and `finished_at`.
 - `open`: a search is queued or running. At most one per contact.
-- `searched_on`: the Central date the latest finished search ended, or `null`; `older_than_90_days`
-  whether that is more than 90 days before today (Central).
+- `searched_on`: the Central date the latest finished search ended, or `null`. (The `older_than_90_days`
+  mark went with Search again in #1103.)
 - `details`: every found detail kept for the contact, oldest first, from every search (a value is kept
   once): `kind` `email` | `phone` | `profile` (a link to a page about the person), `value` (an email in
   lower case, a phone in E.164, or an http/https link), `source_url` (the page it was found on, http or
@@ -2796,6 +3212,28 @@ A FindEmail:
   is `filled` and the field still holds it: the contact's Unconfirmed email or phone, and the page marks it
   "Filled in by the nightly search, not confirmed" with Confirmed and Wrong, remove instead of Use and Not
   them) and `run_id`.
+- `results_waiting_email`, `results_waiting_phone` (#1104): the contact's field of that kind is empty and at
+  least one `shown` detail of that kind is listed here to pick, the same test as the Contact's fields of
+  the same names. The page's empty field links to this box.
+- `looks_again_email`, `looks_again_phone` (#1105, spec #1102 S3): for an empty field with nothing of that kind
+  left to pick that waits, the Central date (`YYYY-MM-DD`) after which the Nightly search looks for it again: 90
+  days after the latest finished automatic search that looked for that field (its `find_runs.wanted` lists it,
+  or it is from before migration 034), or after a later Wrong, remove of that field, and 90 days after the last
+  of every 3 failed automatic tries for that field in a row (the later of the two). Per field: a search for one
+  field never moves the other's date. The search looks on a night later than this date; the date may already be
+  past while the contact waits its turn. `null` for a field with a value, with results waiting, or with no wait
+  (no automatic search for it has finished and fewer than 3 tries for it failed); both `null` whenever the
+  Nightly search would not look at the contact (switched off, its owner not in `BD_NIGHTLY_SEARCH_OWNERS`, an
+  Archived account, a Possible duplicate).
+- `nothing_found_email`, `nothing_found_phone` (#1105): `true` when that field's date follows a finished
+  automatic search that looked for it and no found value of that kind (from any search) is `used` or `filled`.
+  `false` when the date comes from failed tries alone, for a found value a person later cleared, and whenever
+  the date is `null`.
+
+  The page's results box shows them at its foot: "Nothing found yet. The nightly search looks again after
+  <Mon D>." ("Nothing found yet." only when `nothing_found_*` is `true`; "on one of the coming nights." in place
+  of "after <Mon D>." once the date is before today). One line when both fields read the same, else one line per
+  field starting "Email: " / "Phone: ".
 
 Claude is given every value marked Not them on the contact, so it does not offer them again, and the
 server drops them again from whatever it returns: Not them is matched by contact, kind and value, so a
@@ -2805,9 +3243,9 @@ The server checks each result Claude brings back before keeping it: an email mus
 shape, a phone must parse as the CRM parses phones, every link must be http or https (a result whose
 source page is not is dropped whole), a "found" result with no page is kept as a guess, and only what
 the contact is missing is kept (an email when it has none, a phone when it has none; profile links
-always). A failed search changes nothing on the contact and is never tried again on its own: the person
-presses Search again (a Nightly search's failed run is the exception, below). The logs name a run by id and a
-failure by its kind, never the reply.
+always). A failed search changes nothing on the contact; the worker never retries it, and the Nightly search
+decides whether a later night tries the contact again (below). The logs name a run by id and a failure by its
+kind, never the reply.
 
 THE NIGHTLY SEARCH (#1069, spec #1064; GLOSSARY.md "Nightly search"; `backend/bd/nightly_search.py`, started from
 `main.py`'s startup hooks) has no route. Overnight it records automatic find runs (no starter: `run.started_by`
@@ -2818,13 +3256,20 @@ is `null`) and Find email's worker runs them like any other. Its rules:
 - When: from `BD_NIGHTLY_SEARCH_START_HOUR` (1) until `BD_NIGHTLY_SEARCH_END_HOUR` (5), Central time. A missed
   night is not made up in the day. One automatic run open at a time; at most 10 created in a night, counted in
   the database.
-- Who: a contact whose email or phone is blank, whose BD account is not archived, that is not a Possible
-  duplicate, has no finished automatic run (one per contact, ever), fewer than 3 failed ones and none tonight
-  (a failed run waits for a later night), no search open, and an allowed owner. People on this week's list
-  first, then BD before Maintenance, then the oldest contact first.
-- The fill: in the transaction that keeps the results, each field that is still empty gets the first result
+- Who (per field, #1105): a field is due when it is blank, no found detail of its kind is `shown` (Results
+  waiting waits for a person to pick), and the night is past its wait (`looks_again_*` above): 90 days after the
+  latest finished automatic run that looked for that field or a later Wrong, remove of it, and after every 3
+  failed automatic runs for it in a row, 90 days after the last. A field the search filled is not blank, so it is not searched
+  while it holds the value. Only automatic runs count (a person's run from before #1103 starts no wait). A contact
+  is picked when a field is due, its BD account is not archived, it is not a Possible duplicate, it had no
+  automatic run tonight, no search is open on it, and its owner is allowed. Contacts with no finished automatic
+  run first, then the ones due again; inside each, people on this week's list first, then BD before Maintenance,
+  then the oldest contact first. The run records the due fields (`find_runs.wanted`, migration 034): the worker
+  asks Claude only for those and fills only those.
+- The fill: in the transaction that keeps the results, each field the run was queued for that is still empty gets the first result
   found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
-  contact's other `shown` found details. A generic email (info@, office@, ...), a phone a co-worker at the same
+  contact's other `shown` found details (only a run from before migration 034 meets those: a field with a
+  `shown` detail of its kind is not due, so a queued run never looks for it). A generic email (info@, office@, ...), a phone a co-worker at the same
   account holds and a phone Claude calls a company line (the prompt asks it to start that reason with "Company
   line:"; a line it calls the person's own direct or cell line never is one) are passed over. Nothing is filled
   when the account was archived or the contact flagged a Possible duplicate while Claude searched. The email is
@@ -2832,35 +3277,31 @@ is `null`) and Find email's worker runs them like any other. Its rules:
   `unconfirmed_email` / `unconfirmed_phone`), the rest stay `shown`; the Possible duplicate flag is never set;
   the history gets `email_search_filled` / `phone_search_filled` with no person (`by: null`), the page and
   `found`.
-- A person's own searches and limits: a person's 50 a day and 5 a minute never count automatic runs. A press
-  of Find email on a contact whose automatic run is open answers that run (`started: false`) and nothing is
-  filled: its results stay `shown` for the person to Use, and the contact's automatic search is used up.
+- No press (#1103): nobody can start a search or mark an automatic run. A run a person pressed on before
+  #1103 (`find_runs.pressed_at` set) still fills nothing: its results stay `shown` for a person to Use.
 
-#### `POST /api/bd/contacts/{id}/find-email` (salesperson, assistant)
+#### `POST /api/bd/contacts/{id}/find-email` (any BD role; refused, always)
 
-Starts a search, the edit-contact rule (no owner check: any contact the person can edit). No body is
-read. `started` is `false` when a search was already open: the answer is that search, and no second
-one starts. When the open search is the Nightly search's, it then fills nothing (see THE NIGHTLY SEARCH).
-409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
-contact already has an email and a phone."`; 404 `"That contact does not exist."`.
-
-Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's
-searches. Try again tomorrow."` after 50 in a day (the day in Central time), and 429 `"That's a lot of
-searches in a minute. Wait a minute and try again."` after 5 in a minute. A refusal records no search.
-A press that answers a search already open on the contact is not a new search: it is never counted and
-never refused.
+Nobody starts a search by hand (#1103, spec #1102): the Nightly search is the only search. Every request is
+refused, for every role, and no find run is recorded, so an old open page or a script cannot start one. No
+body is read and the contact is not looked up, so any numeric id gets the same answer (a malformed id such
+as `abc` gets the usual 404 `"That contact does not exist."`). With the switch off the
+switch's own 409 `"Find email is not turned on."` comes first; otherwise 409 `"Search runs by itself
+overnight now. What it finds shows in Details."` (`{"find_email": ...}` in `fields`). The per-person limits
+(5 a minute, 50 a day, #1001) and their 429s are gone with the press.
 
 ```json
-{ "ok": true, "started": true, "find_email": { "run": { "id": 7, "state": "queued", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": null }, "open": true, "searched_on": null, "older_than_90_days": false, "details": [] } }
+{ "ok": false, "error": "conflict", "message": "Search runs by itself overnight now. What it finds shows in Details.", "fields": { "find_email": "Search runs by itself overnight now. What it finds shows in Details." } }
 ```
 
 #### `GET /api/bd/contacts/{id}/find-email` (any BD role)
 
 The search's state and what it found. A BD manager reads it too (the page shows it read-only, without
-Find or Search again). 404 `"That contact does not exist."`.
+Use, Not them, Confirmed or Wrong, remove). The contact page reads the same from `GET /api/bd/contacts/{id}`
+and does not poll this route. 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": true, "results_waiting_phone": false, "looks_again_email": null, "looks_again_phone": null, "nothing_found_email": false, "nothing_found_phone": false } }
 ```
 
 #### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
@@ -2885,7 +3326,7 @@ archived. Restore them first."`; 400 `{"replace": "Use true or false."}`; 404 `"
 of another contact's); 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": false, "results_waiting_phone": false, "looks_again_email": null, "looks_again_phone": null, "nothing_found_email": false, "nothing_found_phone": false } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)
@@ -2931,7 +3372,7 @@ answer and the refusals are Confirmed's above (with no `possible_duplicates`: an
 nobody): a value no longer in the field is refused, so a value a person typed is never emptied.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null, "results_waiting_email": false }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [], "results_waiting_email": false, "results_waiting_phone": false, "looks_again_email": "2027-02-02", "looks_again_phone": null, "nothing_found_email": true, "nothing_found_phone": false } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)

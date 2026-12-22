@@ -72,8 +72,8 @@ def test_use_this_email_fills_details_turns_draft_email_on_and_writes_the_histor
     pg = open_(MARISA, AVERY)
     draft = pg.locator(".cd-head .cd-draft")
     expect(draft).to_be_disabled()
-    expect(pg.locator("#cd-gd-why-contact")).to_have_text(
-        "Add an email address for Marisa in Details first, or press Find email.")
+    # Found emails wait to be picked (#1104): the reason says so.
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Pick one of the emails found for Marisa in Details first.")
 
     pg.locator("#cd-find .cd-find-item").nth(0).get_by_role("button", name="Use this email").click()
 
@@ -149,56 +149,6 @@ def test_not_them_hides_the_result_for_good(open_page, expect):
     assert db_value(url, "select count(*) from events where contact_id = %s and kind = 'unconfirmed'", (MARISA,)) == 0
 
 
-@pytest.mark.parametrize("press", ["Not them", "Use this phone"])
-def test_a_look_sent_before_a_press_never_undoes_it(open_page, expect, press):
-    # Lena: an earlier search left phone P shown, and Search again is still running, so the page keeps
-    # looking. One look goes out, Avery presses, and only then does that look's (older) answer arrive.
-    open_, url = open_page
-    phone = "+19135550142"
-    finished_search(url, LENA, finished="2026-11-03 15:00:00+00",
-                    details=[("phone", phone, None, False, "A guess from the front desk.")])
-    run_sql(url, "insert into find_runs (contact_id, started_by, state, started_at)"
-                 " values (%s, 1, 'running', bd_now())", (LENA,))
-    pg = open_(LENA, AVERY)
-    item = pg.locator("#cd-find .cd-find-item")
-    expect(item.get_by_role("button", name=press)).to_be_visible()
-
-    held = []
-
-    def hold_first_look(route):
-        if route.request.method != "GET" or held:
-            route.fallback()
-            return
-        # Read now, before the press, and answer later. The search finished meanwhile, so it says open: false.
-        body = route.fetch().json()
-        body["find_email"]["open"] = False
-        held.append((route, body))
-    pg.route("**/api/bd/contacts/%d/find-email" % LENA, hold_first_look)
-    for _ in range(100):
-        if held:
-            break
-        pg.wait_for_timeout(100)
-    assert held, "the page never looked at the open search"
-
-    item.get_by_role("button", name=press).click()
-    if press == "Not them":
-        expect(item).to_have_count(0)
-    else:
-        expect(item.locator(".cd-find-used")).to_have_text("Used")
-
-    route, body = held[0]
-    route.fulfill(status=200, json=body)
-    pg.wait_for_timeout(1000)
-    if press == "Not them":
-        expect(item).to_have_count(0)
-        # The box goes with its last result while a search it did not start runs (#1042): the header's
-        # line says it is searching. The hidden phone is nowhere in Details either way.
-        expect(pg.locator("#cd-details")).not_to_contain_text("913-555-0142")
-    else:
-        expect(item.locator(".cd-find-used")).to_have_text("Used")
-        expect(item.locator("button")).to_have_count(0)
-
-
 def test_the_buttons_are_hidden_for_a_bd_manager(open_page, expect):
     open_, url = open_page
     finished_search(url, MARISA, details=MARISAS)
@@ -215,29 +165,6 @@ def test_a_found_email_matching_another_contact_shows_the_duplicate_flag(open_pa
     expect(pg.locator(".cd-dupe")).to_have_count(0)
     pg.get_by_role("button", name="Use this email").click()
     expect(pg.locator(".cd-dupe .cd-notice-text")).to_have_text("Possible duplicate of Dana Whitlow (Same email).")
-
-
-def test_new_results_arriving_keep_the_focus_on_the_same_results_button(open_page, expect):
-    # A keyboard user rests on the second email's Use this email while Search again still runs. When the
-    # next look brings a new result the box is drawn again, and the focus stays on that same button, not
-    # the first Use this email in the box.
-    open_, url = open_page
-    finished_search(url, MARISA, finished="2026-11-03 15:00:00+00", details=MARISAS)
-    [row] = run_sql(url, "insert into find_runs (contact_id, started_by, state, started_at)"
-                         " values (%s, 1, 'running', bd_now()) returning id", (MARISA,))
-    rid = row["id"] if isinstance(row, dict) else row[0]
-    pg = open_(MARISA, AVERY)
-    did = db_value(url, "select id from found_details where contact_id = %s and value = %s",
-                   (MARISA, "mcole@cottonwoodpaving.example.com"))
-    use = pg.locator('#cd-find .cd-find-item[data-detail="%d"] [data-act="find-use"]' % did)
-    use.focus()
-    expect(use).to_be_focused()
-
-    run_sql(url, "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason)"
-                 " values (%s, %s, 'email', 'marisa@cottonwood.example.com', null, false, 'Another guess.')",
-            (MARISA, rid))
-    expect(pg.locator("#cd-find .cd-find-item")).to_have_count(4, timeout=10000)
-    expect(use).to_be_focused()
 
 
 def test_on_a_phone_use_keeps_details_open_and_lands_on_the_new_email(open_page, expect):

@@ -57,17 +57,30 @@ class Rule:
 
 # rule name -> Rule. The rule names a Customer step after what the Customer did.
 RULES: Dict[str, Rule] = {
-    # ── from the Customer, through the portal ──
+    # ── from the Customer, and staff's portal actions, through the portal's outbox (#974) ──
     "customer_question": Rule(URGENT, (ESTIMATOR,), "question"),
     "deposit_details": Rule(URGENT, (BILLING, ESTIMATOR), "deposit_submitted"),
     "proposal_approved": Rule(URGENT, (ESTIMATOR, BILLING, COMPANY_OWNER), "approved"),
     "proposal_viewed": Rule(NORMAL, (ESTIMATOR,), "viewed"),
     "proposal_sent": Rule(INFO, (ESTIMATOR,), "sent"),
-    "proposal_lost": Rule(INFO, (ESTIMATOR,)),
+    "revision_sent": Rule(INFO, (ESTIMATOR,), "sent"),
+    "proposal_lost": Rule(INFO, (ESTIMATOR,), words="Closed Lost by staff"),
+    "proposal_reopened": Rule(INFO, (ESTIMATOR,), words="Reopened by staff"),
+    "customer_back_on": Rule(URGENT, (ESTIMATOR,), "status_change"),
+    "customer_delayed": Rule(NORMAL, (ESTIMATOR,), "status_change"),
+    "customer_not_moving": Rule(NORMAL, (ESTIMATOR,), "status_change"),
+    "proposal_deleted": Rule(NORMAL, (ESTIMATOR, CREATOR),
+                             words="Proposal deleted in the portal"),
     "deposit_invoice": Rule(INFO, (BILLING,)),
     "deposit_received": Rule(NORMAL, (ESTIMATOR, BILLING, COMPANY_OWNER), "deposit_received"),
     "contacts_received": Rule(NORMAL, (ESTIMATOR, COMPANY_OWNER), "contacts"),
-    "decide_scopes": Rule(NORMAL, (ESTIMATOR,)),
+    # ── chasing (#975): the portal's follow-up worker, and a Revision over an approval ──
+    "decide_scopes": Rule(NORMAL, (ESTIMATOR,)),             # each "Decide the other scopes"
+    "followups_done": Rule(NORMAL, (ESTIMATOR,)),            # "Follow-ups done, call them now"
+    "approval_cleared": Rule(NORMAL, (ESTIMATOR, BILLING)),  # a deposit was already in
+    # ── the worker's timers (#975, bell_timers) ──
+    "question_unanswered": Rule(URGENT, (ESTIMATOR, ESTIMATING_HEAD)),  # 4 office hours
+    "deposit_unpaid": Rule(NORMAL, (BILLING,)),              # 7 days after approval
     # ── bid dates ──
     "bid_date_soon": Rule(NORMAL, (ESTIMATOR,)),
     "bid_date_today": Rule(URGENT, (ESTIMATOR,)),

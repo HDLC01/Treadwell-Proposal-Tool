@@ -15,6 +15,8 @@ import pytest
 import _bd_db
 
 FILE = "008_call_summary.sql"
+# Later migrations that read call_summary_runs (035 Redo summary, #1098): they need 008 first, so they run after it.
+LATER = ("035_call_redo.sql",)
 
 
 @pytest.fixture
@@ -28,7 +30,8 @@ def _before_008(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("008_"):
+        # Every other migration, a later one too, but not those that read call_summary_runs (LATER).
+        if not path.name.startswith("008_") and path.name not in LATER:
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 
@@ -62,7 +65,7 @@ def test_008_adds_the_summary_runs_table_and_keeps_every_row(fresh_db, tmp_path)
         before = _everything(conn)
         assert conn.execute("select to_regclass('bd.call_summary_runs')").fetchone() == (None,)
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db) == [FILE, *LATER]
 
     with _bd_db.connect(fresh_db) as conn:
         assert _everything(conn) == before

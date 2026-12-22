@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import notification_store
-from bell_world import GONE, KYLE, NOON_ISH, WILL, World, client, launch  # noqa: F401
+from bell_world import GONE, KYLE, NOON_ISH, RJ, WILL, World, client, launch  # noqa: F401
 from bell_world import world as _world  # noqa: F401
 from conftest import FakeClient
 
@@ -65,16 +65,22 @@ def test_marking_a_card_read_is_kyles_alone(world):
 
 # ── launch day is quiet ──────────────────────────────────────────────────────
 def test_the_first_run_records_what_already_exists_as_seen(world):
-    """Overdue bids and Customer messages that exist at launch are in the list, and no badge."""
+    """Overdue bids that exist at launch are in the list, and no badge. The portal's outbox is read
+    from its highest id at the first run (#974), so a Customer message written before the bell was
+    listening is not news at all; the next one is."""
     world.project("p1", "Jayhawk", deadline="2026-12-01")
     world.project("p2", "Sysco")
     world.customer_message("p2", "Sysco", at=NOON_ISH - timedelta(days=3))
 
     kyle = world.bell("kyle")
-    assert {c["title"] for c in kyle["cards"]} >= {"Jayhawk", "Dana · Sysco"}
+    assert "Jayhawk" in {c["title"] for c in kyle["cards"]}
+    assert "Dana · Sysco" not in {c["title"] for c in kyle["cards"]}
     assert kyle["badge"] == 0
     will = world.bell("will")
-    assert [c["title"] for c in will["cards"]] == ["Dana · Sysco"] and will["badge"] == 0
+    assert will["cards"] == [] and will["badge"] == 0
+
+    world.customer_message("p2", "Sysco", body="Any news?")
+    assert world.titles("will") == ["Dana · Sysco"] and world.badge("will") == 1
 
 
 # ── seen is up to the newest row the panel showed ────────────────────────────
@@ -305,9 +311,8 @@ def _racing(world, monkeypatch, action):
         done.append(t)
     db.race = race
     world.now += timedelta(minutes=1)
-    world.state.setdefault("crm_events", []).append({
-        "id": "crm:sent:p1:" + world.now.isoformat(), "kind": "crm_step", "proposal_id": "p1",
-        "ts": world.now.isoformat(), "title": "Jayhawk", "body": "Proposal sent to the customer"})
+    world.outbox_row("p1", "proposal_sent", actor_kind="staff", actor_email=RJ, project="Jayhawk",
+                     revision_no=1)
     world.bell("will")
     for x in done:
         if isinstance(x, threading.Thread):
@@ -356,6 +361,7 @@ def test_an_email_sent_by_the_browser_is_never_trusted(world):
 # ── recorded once ────────────────────────────────────────────────────────────
 def test_asking_again_and_again_records_nothing_twice(world):
     world.project("p1", "Jayhawk", deadline="2026-12-01")
+    launch(world)
     world.customer_message("p1", "Jayhawk")
     for who in ("kyle", "will", "kyle", "rj", "kyle"):
         world.bell(who)
@@ -394,13 +400,19 @@ def test_a_missing_table_is_bell_not_set_up_not_an_error(world, monkeypatch):
 
 
 def test_the_old_routes_still_answer_in_their_old_shape(world):
-    """Tabs opened before the deploy still run the old script: it must neither break nor error."""
+    """Tabs opened before the deploy still run the old script: it must neither break nor error.
+    They read the new store (#974 deleted the old bell's own state), so they show the same news."""
     world.project("p1", "Jayhawk")
+    launch(world)
     world.customer_message("p1", "Jayhawk")
+    world.bell("will")
     r = client.get("/api/notifications", headers={"Authorization": "Bearer kyle"})
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is True and set(body) >= {"notifications", "unread", "last_seen_at"}
     assert [x["title"] for x in body["notifications"]] == ["Dana · Jayhawk"]
+    assert body["unread"] == 1 and body["notifications"][0]["severity"] == "high"
     assert client.post("/api/notifications/seen",
                        headers={"Authorization": "Bearer kyle"}).json() == {"ok": True}
+    # The old tab's "seen" is Kyle's own, in the same store the new bell reads.
+    assert world.badge("kyle") == 0 and world.badge("will") == 1

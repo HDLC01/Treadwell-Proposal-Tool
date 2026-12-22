@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_bd_find_email import AVERY, MARISA, FakeClaude, ok, on, tick, url  # noqa: F401
+from test_bd_find_email import AVERY, MARISA, FakeClaude, ok, on, queued_search, tick, url  # noqa: F401
 
 LENA, WES = 27, 32
 BLUESTEM, COTTONWOOD, OSAGE = 16, 12, 18
@@ -41,9 +41,9 @@ def coworker(bd_db, company_id, name, email, archived=False):
 
 
 def claude_input(bd_as_user, cid, reply=None):
-    """Start a search for the contact, let the worker run it, and return (what Claude was given, the
-    found details the contact now shows)."""
-    ok(bd_as_user(AVERY).post(url(cid)))
+    """A search for the contact waiting, the worker run on it, and (what Claude was given, the found details
+    the contact now shows)."""
+    queued_search(cid)
     claude = FakeClaude(reply or {"results": []})
     tick(claude)
     [call] = claude.calls

@@ -912,7 +912,8 @@ def autopilot(monkeypatch, _no_live_seams):
     ap = _Autopilot()
     monkeypatch.setitem(leads_worker._HOOKS, "prequalify", ap.prequalify)
     monkeypatch.setitem(leads_worker._HOOKS, "create_estimate", ap.create_estimate)
-    monkeypatch.setattr(leads_worker.notifications, "add_lead_estimate",
+    import bell
+    monkeypatch.setattr(bell, "record_lead_estimate",
                         lambda did, title, body="": ap.bells.append((did, title, body)))
     monkeypatch.setattr(leads, "get_lead_states", lambda ids: {})
     monkeypatch.setenv("LEADS_AUTOPILOT", "create")

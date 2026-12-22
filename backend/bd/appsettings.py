@@ -9,10 +9,15 @@
     appsettings.READ_ONLY_KEYS, PICK_LISTS
 
 Read-only keys (READ_ONLY_KEYS) always come from defaults(), whatever a row says: they are the
-counting rule and the clock, not preferences. `weekly` and `default_frequency` rows are merged
-over their defaults key by key, so a row holding only {"new_count": 6, "followup_count": 4} keeps
-the default run day and hour; a stored sub-key the defaults do not have (the retired
+counting rule and the clock, not preferences. `weekly`, `default_frequency` and `tries_before_email`
+rows are merged over their defaults key by key, so a row holding only {"new_count": 6, "followup_count": 4}
+keeps the default run day and hour; a stored sub-key the defaults do not have (the retired
 `default_frequency.bd`) is dropped.
+
+`tries_before_email` ({"bd": 1, "maintenance": 2}, #994, spec #988) is how many Unanswered tries an account
+needs before the CRM writes its No-answer email: a BD account, and a Maintenance account. Each is a whole
+number from 1 to 5 (PUT /api/bd/admin/settings checks it). The count reads the same row through SQL
+bd_tries_needed (migration 036), whose defaults are these.
 
 `bd_cadence` ('weekly' | 'monthly' | 'quarterly', default 'quarterly') is the one BD cadence;
 CADENCE_FREQ turns it into live touches a year (52 / 12 / 4).
@@ -39,6 +44,7 @@ _BASE: dict[str, Any] = {
     "maintenance_touch_days": 120,
     "weekly": {"new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": True},
     "weekly_meeting_goal": 5,
+    "tries_before_email": {"bd": 1, "maintenance": 2},
     # "Proposal": what Potential BD Contacts' Add to BD writes (#1027, spec #1022 decision 10).
     "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
     "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant",
@@ -54,7 +60,7 @@ _BASE: dict[str, Any] = {
 
 READ_ONLY_KEYS = ("interaction_kinds", "touch_kinds", "call_outcomes", "timezone", "maintenance_touch_days")
 PICK_LISTS = ("lead_sources", "industries", "stages", "account_types")
-MERGED_KEYS = ("weekly", "default_frequency")
+MERGED_KEYS = ("weekly", "default_frequency", "tries_before_email")
 BD_CADENCES = ("weekly", "monthly", "quarterly")
 # Live touches a year for each BD cadence word (bd-core.js CADENCE_FREQ, SQL bd_cadence_frequency).
 CADENCE_FREQ = {"weekly": 52, "monthly": 12, "quarterly": 4}
