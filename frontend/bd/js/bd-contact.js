@@ -191,9 +191,20 @@
  * After every change the page re-reads the contact and its timeline, so what is on screen is what
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
+ * CUSTOM CADENCE AND THE RETURN WEEK (#1107, #1108; GLOSSARY.md "Custom cadence", "Return week"). The header's
+ * Custom cadence button (bronze, beside Done; it replaced Not this week) opens This Week's picker
+ * (BD.customCadence). On an open row this week, for whom the task routes let act on it, it takes the row off
+ * as This Week's button does (POST /api/bd/tasks/{id}/snooze); with no open row it sets the company's return
+ * week on the contact's owner's list (PUT /api/bd/contacts/accounts/{id}/return-week), for that salesperson
+ * or a BD admin (the contact's may_set_return_week), and only while none is set. While one is set (the
+ * contact's return_week) a line says "Back on This Week the week of Jan 11." with Change (the same picker)
+ * and Clear for those allowed, the line alone for anyone else. Clear reopens nothing. A row taken off reads
+ * "Taken off this week. Back the week of <date>." with Undo that week, as before.
+ *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
+ * PUT /api/bd/contacts/accounts/{id}/return-week,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings,
  * POST /api/bd/contacts/{id}/found-details/{id}/use | not-them | confirm-value | remove-value; the call
@@ -219,6 +230,8 @@
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, "Not the right person"
     account: null,        // GET's `account` (#1017): its id, name, owner, people count and archive
+    rw: null,             // GET's `return_week` (#1108): the company's return week on the contact's owner's list
+    maySetRw: false,      // GET's `may_set_return_week` (#1108): may set, change or clear it there
     canClearDup: false, canAdd: false, canFreq: false,
     cadenceOnly: false,   // cadence and not edit_contact (the manager): only the cadence sheet
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
@@ -290,6 +303,8 @@
       S.c = d.contact;
       S.account = d.account || null;
       S.task = d.open_task || null;
+      S.rw = d.return_week || null;
+      S.maySetRw = d.may_set_return_week === true;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
       S.na = d.no_answer_email || null;           // the company's No-answer email (#991)
@@ -455,8 +470,7 @@
       out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
-    // A maintenance row too (#1011: only Done closes a row, so nothing else would take it off).
-    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Custom cadence", icon: "clock" });
+    // Custom cadence is the header's own button (#1108, mayCadence), never a second copy in this menu.
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -474,6 +488,21 @@
     return mayActOnTask() && !archived() && taskOpen();
   }
 
+  /** The header's Custom cadence (#1107, #1108): on an open row for whom the task routes let act on it (a
+   *  maintenance row too, #1011), else with no return week set for whom may set one (the contact's
+   *  may_set_return_week). Never at an archived company. */
+  function mayCadence() {
+    if (archived()) return false;
+    if (mayActOnTask() && taskOpen()) return true;
+    return !S.rw && S.maySetRw;
+  }
+
+  function cadenceButton() {
+    return '<button type="button" class="btn btn-warn cd-cadence-btn" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName()) +
+      '" title="Pick when the company comes back on This Week. It does not count as done.">' + ico("clock", 18) +
+      "<span>Custom cadence</span></button>";
+  }
+
   function doneButton() {
     var co = (S.c.company && S.c.company.name) || S.c.name;
     return '<button type="button" class="btn btn-ok cd-done-btn" data-act="done" aria-label="' + esc("Done for " + co) +
@@ -485,6 +514,7 @@
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayCadence()) actions += cadenceButton();
     if (mayMarkDone()) actions += doneButton();
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
@@ -774,17 +804,44 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back the week of Dec 28."
-   *  for a row Custom cadence took off (#1107, the task's custom_cadence and snoozed_until), "Taken off this
-   *  week." for one an old Not this week took off. Undo only for who may put the row back (mayActOnTask:
-   *  the reopen route answers 403 to another salesperson). The contact page's own return-week line and
-   *  its change and clear are #1108's. */
+  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back on This Week the week of
+   *  Dec 28." for a row Custom cadence took off while its company has a return week (#1108: this one line
+   *  then carries the return week's Change and Clear too, rwButtons), "Taken off this week. Back the week of
+   *  Dec 28." with only the task's snoozed_until (#1107), and "Taken off this week." for one an old Not this
+   *  week took off or whose return week was cleared. Undo only for who may put the row back (mayActOnTask:
+   *  the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
-    var words = "Taken off this week." +
-      (S.task.custom_cadence && S.task.snoozed_until ? " " + BD.backWords(S.task.snoozed_until, S.today) + "." : "");
+    var rw = rwOnOffLine();
+    var back = rw ? BD.backOnWords(S.rw.week_start, S.today)
+      : S.task.custom_cadence && S.task.snoozed_until ? BD.backWords(S.task.snoozed_until, S.today) : "";
+    var words = "Taken off this week." + (back ? " " + back + "." : "");
     return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>' + esc(words) + "</span>" +
-      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") +
+      (rw ? rwButtons() : "") + "</div>";
+  }
+
+  /** Does the Taken off line say the return week (a row Custom cadence took off, while one is set)? Then it is
+   *  the one line about it, and returnWeekHtml draws nothing. */
+  function rwOnOffLine() {
+    return !!(S.rw && S.task && S.task.status === "snoozed" && S.task.custom_cadence && S.canSend && !archived());
+  }
+
+  /** The company's return week on the contact's owner's list (#1108): "Back on This Week the week of Jan 11.",
+   *  with Change and Clear for that salesperson or a BD admin (may_set_return_week), the line alone for anyone
+   *  else. Another salesperson's return week at the company is theirs, and not shown here. */
+  function returnWeekHtml() {
+    if (!S.rw || archived() || rwOnOffLine()) return "";
+    return '<div class="cd-off cd-rw" id="cd-rw"><span class="cd-off-text">' + ico("clock", 16) +
+      esc(BD.backOnWords(S.rw.week_start, S.today) + ".") + "</span>" + rwButtons() + "</div>";
+  }
+
+  /** The return week's Change and Clear, named for the company, for whom may change it (may_set_return_week). */
+  function rwButtons() {
+    if (!S.maySetRw) return "";
+    var co = companyName();
+    return '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-change" aria-label="' + esc("Change when " + co + " comes back") + '">Change</button>' +
+      '<button type="button" class="btn btn-tertiary cd-undo" data-act="rw-clear" aria-label="' + esc("Clear when " + co + " comes back") + '">Clear</button>';
   }
 
   /** This week's row is done, here or on This Week (#1011): "Done by Avery Quill · Mon, Nov 30" (who
@@ -2437,7 +2494,7 @@
     document.body.classList.toggle("cd-has-callbar", !!bar);
     root.removeAttribute("aria-busy");
     root.innerHTML = backHtml() + headHtml(c) +
-      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + noticesHtml(c) +
+      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + returnWeekHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
       '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
@@ -2501,7 +2558,6 @@
       case "log-message": openCall("message", { logPast: true }); break;
       case "nrp": openCall("nrp"); break;
       case "log-note": startNote(); break;
-      case "snooze": snooze(); break;
       default: break;
     }
   }
@@ -2516,10 +2572,12 @@
   /** Custom cadence (#1107): the same picker as This Week (BD.customCadence, named for the company), then
    *  the company's row comes off this week with the return week it named. Cancel changes nothing. While the
    *  choice is being saved and the page read again, a second press does nothing (S.snoozing), so it never
-   *  answers "Only an open task can be skipped." for the press that is still on its way. */
+   *  answers "Only an open task can be skipped." for the press that is still on its way. With no open row it
+   *  may act on (#1108), it sets the company's return week on the contact's owner's list instead (setReturnWeek). */
   function snooze() {
     var t = S.task;
-    if (!t || S.snoozing) return;
+    if (S.snoozing) return;
+    if (!t || !taskOpen() || !mayActOnTask()) { setReturnWeek(false); return; }
     var co = companyName();
     BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today }).then(function (pick) {
       if (!pick || S.snoozing) return;
@@ -2533,6 +2591,54 @@
         });
       }, function (e) { S.snoozing = false; fail(e); }).catch(function () { S.snoozing = false; });
     });
+  }
+
+  /** Set (no row to take off) or Change the company's return week on the contact's owner's list (#1108): the
+   *  same picker, then PUT .../accounts/{id}/return-week naming the contact, so its history gets the line. A
+   *  week whose Friday batch is built puts the company on that list at once (`placed`). The server takes off
+   *  any open row of the company on that list, a Change too, and from the Friday batch to Monday the open copy
+   *  of a carried row: the picker says "It comes off this week's list now" when this page's row is open or
+   *  carried, and the toast says what came off (BD.returnWeekWords). */
+  function setReturnWeek(change) {
+    var c = S.c, co = companyName();
+    var owner = change && S.rw ? S.rw.owner : c && c.owner;
+    if (!c || !c.company || !owner || owner.id == null || S.snoozing) return;
+    var offNow = taskOpen() || !!(S.task && S.task.status === "carried");
+    BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today,
+      text: offNow ? "" : "When should " + co + " come back on This Week? It does not count as done." }).then(function (pick) {
+      if (!pick || S.snoozing) return;
+      S.snoozing = true;
+      Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+        { return_week: pick.return_week, owner: owner.id, contact_id: c.id }).then(function (r) {
+        var words = BD.returnWeekWords(co, r, S.today);
+        return reload().then(function () {
+          S.snoozing = false;
+          focusOn('[data-act="rw-change"]', '[data-act="snooze-undo"]', "#cd-title");
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        });
+      }, function (e) { S.snoozing = false; fail(e); if (e && e.status === 409) reload(); }).catch(function () { S.snoozing = false; });
+    });
+  }
+
+  /** Clear (#1108): the return week goes, and nothing reopens; the company comes up as usual again. While a
+   *  Custom cadence or Change is still being saved, or this Clear is, a press does nothing (S.snoozing), so the
+   *  last write never quietly wins. */
+  function clearReturnWeek(btn) {
+    var c = S.c, co = companyName();
+    if (!c || !c.company || !S.rw || S.snoozing) return;
+    S.snoozing = true;
+    setBusy(btn, true);
+    Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
+      { return_week: null, owner: S.rw.owner.id, contact_id: c.id }).then(function () {
+      var words = co + " has no return week now. It comes up on This Week as usual.";
+      return reload().then(function () {
+        S.snoozing = false;
+        focusOn('[data-act="snooze"]', "#cd-title");
+        BD.toast(words, { kind: "ok" });
+        BD.announce(words);
+      });
+    }, function (e) { S.snoozing = false; setBusy(btn, false); fail(e); }).catch(function () { S.snoozing = false; });
   }
 
   function unsnooze(btn) {
@@ -3039,6 +3145,9 @@
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
       case "snooze-undo": unsnooze(btn); break;
+      case "snooze": snooze(); break;
+      case "rw-change": setReturnWeek(true); break;
+      case "rw-clear": clearReturnWeek(btn); break;
       case "done": markDone(btn); break;
       case "done-undo": undoDone(btn); break;
       case "step-change":

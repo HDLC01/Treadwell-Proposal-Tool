@@ -116,6 +116,7 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/accounts/{id}/move"): _open("salesperson", "manager"),
     ("POST", "/api/bd/contacts/accounts/moves/{id}/undo"): _open("salesperson", "manager"),  # your own move only
     ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
+    ("PUT", "/api/bd/contacts/accounts/{id}/return-week"): _open("salesperson"),     # that list's salesperson only (#1108)
     ("GET", "/api/bd/contacts/accounts/{id}/people"): _open("salesperson"),         # whom its delete takes (#904)
     ("DELETE", "/api/bd/contacts/accounts/{id}"): _open("salesperson"),              # the account's owner only (#904)
     ("POST", "/api/bd/contacts/accounts/{id}/archive"): _open("salesperson"),        # the account's owner only (#1017)

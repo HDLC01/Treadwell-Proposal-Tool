@@ -950,10 +950,29 @@
     return "Back the week of " + fmtMonthDay(week, today);
   }
 
+  /** "Back on This Week the week of Jan 11" (#1108): a return week where RJ looks for a company (the contact
+   *  page's line, the Contacts list's flag, the Done tab's comes-back line). */
+  function backOnWords(week, today) {
+    return "Back on This Week the week of " + fmtMonthDay(week, today);
+  }
+
+  /** What a set or Change of a return week did (#1108, PUT .../accounts/{id}/return-week's answer `r`), for
+   *  company `co`: "<co> is off this week's list." first when it took a row off (`taken_off`, a Change too),
+   *  then the week it comes back, or, when that week's list was already built, whether the row went on it. */
+  function returnWeekWords(co, r, today) {
+    var off = r && r.taken_off && r.taken_off.length ? co + " is off this week's list. " : "";
+    if (r && r.return_week) {
+      return off + (off ? "It comes" : co + " comes") + " back on This Week the week of " +
+        fmtMonthDay(r.return_week.week_start, today) + ".";
+    }
+    return off + co + (r && r.placed ? " is on that week's list now." : " is already on that week's list.");
+  }
+
   /** The Custom cadence picker (#1107): 1 week, 2 weeks, 1 month, 3 months, or a picked date, named for the
    *  company. A centred pop-up from 768px up, a bottom sheet on a phone (.sheet-pop's own rule, here on a
    *  .dialog). Every choice is a button, so Tab and Enter work it; Escape or Cancel close it. opts:
-   *  {company (its name), rowWeek (the row's week, its Monday), today (Central)}. Resolves
+   *  {company (its name), rowWeek (the row's week, its Monday), today (Central), text (#1108: the words under
+   *  the title, for a choice that takes no row off: the contact page with no open row, Change)}. Resolves
    *  {return_week: "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD", week: the Monday it means}
    *  or null. A picked day in the row's week or earlier, or more than a year from today, is refused here
    *  with the server's own words, before anything is sent. */
@@ -971,7 +990,7 @@
       el.setAttribute("aria-labelledby", tid);
       el.setAttribute("aria-describedby", did);
       el.innerHTML = '<h2 class="dialog-title" id="' + tid + '">' + esc("Custom cadence for " + co) + "</h2>" +
-        '<p class="dialog-text" id="' + did + '">' + esc("When should " + co + " come back on This Week? It comes off this week's list now. It does not count as done.") + "</p>" +
+        '<p class="dialog-text" id="' + did + '">' + esc(o.text || ("When should " + co + " come back on This Week? It comes off this week's list now. It does not count as done.")) + "</p>" +
         '<div class="cc-choices" role="group" aria-labelledby="' + tid + '">' +
         CADENCE_CHOICES.map(function (c) {
           var wk = cadenceWeek(c.key, rowWeek, today);
@@ -2559,6 +2578,8 @@
     customCadence: customCadence,
     cadenceWeek: cadenceWeek,
     backWords: backWords,
+    backOnWords: backOnWords,
+    returnWeekWords: returnWeekWords,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,

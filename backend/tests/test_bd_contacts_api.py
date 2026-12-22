@@ -69,7 +69,7 @@ def test_danas_page(bd_seeded, bd_as_user):
     assert r.status_code == 200, r.text
     body = r.json()
     assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "find_email", "account",
-                         "tries", "no_answer_email"}
+                         "tries", "no_answer_email", "return_week", "may_set_return_week"}
     # The company's Unanswered tries and No-answer email (#991): nothing counts before release day (none here).
     assert (body["tries"], body["no_answer_email"]) == ({"count": 0, "needed": 1}, None)
     assert body["account"] == {"id": 10, "name": "Prairie Ridge Builders LLC", "owner": {"id": AVERY, "name": "Avery Quill"},

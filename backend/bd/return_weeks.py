@@ -2,7 +2,11 @@
 
     parse(value, row_week, today) -> date                       the Monday a Custom cadence choice means (400)
     current(conn, company_id, owner_id) -> row | None           the return week of a company on one list
-    set_week(conn, company_id, owner_id, week, contact_id, actor) -> "set" | "changed"
+    set_week(conn, company_id, owner_id, week, contact_id, actor, keep_prev=False) -> "set" | "changed"
+    clear(conn, company_id, owner_id, actor, contact_id) -> date | None   Clear (#1108): gone, with a history line
+    view(conn, company_id, owner_id) -> row | None              current() with the owner's and setter's names
+    may_change(me, owner) -> bool                               that salesperson or a BD admin (#1108)
+    for_companies(conn, company_ids) -> {company_id: [row]}     every list's return week at these companies
     undo(conn, company_id, owner_id, row_week, actor, contact_id) -> date | None   Undo of a Custom cadence
     delete(conn, company_id, owner_id=None) -> None             no history line (the caller has one)
     drop(conn, rw, why) -> None                                 cannot have its row: deleted, with a history line
@@ -30,7 +34,13 @@ and old steps too; else the return week is cleared.
 
 HISTORY LINES (events, on the timeline of the person it was chosen on): return_week_set, return_week_changed
 (set again while one was set, or put back by Undo), return_week_cleared (Undo of a choice that replaced
-nothing), return_week_dropped (it could not have its row: drop, from bd/weekly.py).
+nothing, or Clear on the contact page or the Contacts list, #1108), return_week_dropped (it could not have its
+row: drop, from bd/weekly.py).
+
+WHERE RJ SEES IT (#1108): the contact page reads the return week of the contact's owner's list, the Contacts
+list every list's return week at a company row, the Done tab the one on its line's list (view, for_companies).
+Change and Clear there go through PUT /api/bd/contacts/accounts/{id}/return-week
+(bd/routers/account_return_week.py).
 """
 from __future__ import annotations
 
@@ -39,6 +49,7 @@ import json
 from typing import Any
 
 from . import bizdate, errors
+from .auth import has_role, is_admin
 from .events import log_event
 
 CHOICES = {"1_week": ("weeks", 1), "2_weeks": ("weeks", 2), "1_month": ("months", 1), "3_months": ("months", 3)}
@@ -96,14 +107,23 @@ def _old_steps(conn: Any, company_id: Any, owner_id: Any) -> Any:
         (company_id, owner_id)).fetchone()["s"]
 
 
-def set_week(conn: Any, company_id: Any, owner_id: Any, week: Any, contact_id: Any, actor: Any) -> str:
+def set_week(conn: Any, company_id: Any, owner_id: Any, week: Any, contact_id: Any, actor: Any,
+             keep_prev: bool = False) -> str:
     """Set (or change) the return week of a company on one owner's list to the Monday `week`, chosen on
     `contact_id` by `actor`. A new choice starts with no early week and remembers the step dates its people
-    have now (old_steps) and the return week it replaced (prev, for Undo). Returns "set" or "changed"."""
+    have now (old_steps) and the return week it replaced (prev, for Undo). With `keep_prev` (#1108: a Change
+    that takes no row off, from the contact page or the Contacts list) it keeps the prev it had instead: Undo
+    is only on a taken-off row, and it undoes that row's choice, never a Change made after it. Returns "set"
+    or "changed"."""
     had = current(conn, company_id, owner_id)
-    prev = None if had is None else json.dumps({
-        "week_start": bizdate.iso_date(had["week_start"]), "early_from": bizdate.iso_date(had["early_from"]),
-        "old_steps": had["old_steps"] or {}})
+    if had is None:
+        prev = None
+    elif keep_prev:
+        prev = json.dumps(had["prev"]) if had["prev"] is not None else None
+    else:
+        prev = json.dumps({
+            "week_start": bizdate.iso_date(had["week_start"]), "early_from": bizdate.iso_date(had["early_from"]),
+            "old_steps": had["old_steps"] or {}})
     conn.execute(
         "insert into return_weeks (company_id, owner_id, week_start, early_from, contact_id, set_by, set_at,"
         " old_steps, prev) values (%s, %s, %s, null, %s, %s, bd_now(), %s::jsonb, %s::jsonb)"
@@ -142,6 +162,52 @@ def undo(conn: Any, company_id: Any, owner_id: Any, row_week: Any, actor: Any, c
     data.update({"from": data["week_start"], "week_start": bizdate.iso_date(back), "undo": True})
     log_event(conn, "return_week_changed", actor, contact_id, data, detail=_words(back))
     return back
+
+
+def clear(conn: Any, company_id: Any, owner_id: Any, actor: Any, contact_id: Any) -> Any:
+    """Clear (#1108, the contact page's and the Contacts list's): the return week of a company on one owner's
+    list is deleted, with a history line on `contact_id` (return_week_cleared). Nothing reopens: the caller
+    leaves every taken-off row off. Returns the Monday it had, else None (nothing was set: no line)."""
+    row = current(conn, company_id, owner_id)
+    if row is None:
+        return None
+    delete(conn, company_id, owner_id)
+    log_event(conn, "return_week_cleared", actor, contact_id,
+              {"company_id": company_id, "owner_id": owner_id, "week_start": bizdate.iso_date(row["week_start"])},
+              detail="Return week of %s cleared" % bizdate.day_words(row["week_start"]))
+    return row["week_start"]
+
+
+_VIEW = ("select rw.*, o.name as owner_name, s.name as set_by_name from return_weeks rw"
+         " join users o on o.id = rw.owner_id left join users s on s.id = rw.set_by")
+
+
+def view(conn: Any, company_id: Any, owner_id: Any) -> Any:
+    """current() with the owner's name (owner_name) and the setter's (set_by_name), for serialize.return_week."""
+    if owner_id is None:
+        return None
+    return conn.execute(_VIEW + " where rw.company_id = %s and rw.owner_id = %s", (company_id, owner_id)).fetchone()
+
+
+def for_companies(conn: Any, company_ids: Any) -> dict:
+    """{company id: [view rows]} of every list's return week at these companies, soonest first (ties by owner
+    id); a company with none is left out."""
+    out: dict = {}
+    ids = sorted(set(company_ids or ()))
+    if not ids:
+        return out
+    for r in conn.execute(_VIEW + " where rw.company_id = any(%s) order by rw.company_id, rw.week_start, rw.owner_id",
+                          (ids,)).fetchall():
+        out.setdefault(r["company_id"], []).append(r)
+    return out
+
+
+def may_change(me: Any, owner: Any) -> bool:
+    """May `me` set, change or clear a return week on `owner`'s list (a users row, or None)? Only a
+    salesperson has a list; that salesperson or a BD admin (#1108, PUT .../accounts/{id}/return-week)."""
+    if not owner or owner.get("role") != "salesperson" or not has_role(me, "salesperson"):
+        return False
+    return is_admin(me) or owner.get("id") == (me or {}).get("id")
 
 
 def delete(conn: Any, company_id: Any, owner_id: Any = None) -> None:

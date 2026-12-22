@@ -1260,12 +1260,14 @@
   }
 
   /** A row taken off with Custom cadence (#1107, WeekRow.taken_off "custom_cadence"): "Back the week of
-   *  <date>" (its return_week), with Undo. One an old Not this week took off still reads "Not this week".
+   *  <date>" (its return_week), with Undo; "Taken off this week" once its return week was cleared on the
+   *  contact page or the Contacts list (#1108: return_week null). One an old Not this week took off still
+   *  reads "Not this week".
    *  One taken off because its company was archived (#1017, taken_off "archived") reads "Archived" and has
    *  no Undo (Restore the company). */
   function offWords(r) {
     if (r.taken_off === "archived") return "Archived";
-    if (r.taken_off === "custom_cadence" && r.return_week) return BD.backWords(r.return_week, S.today);
+    if (r.taken_off === "custom_cadence") return r.return_week ? BD.backWords(r.return_week, S.today) : "Taken off this week";
     return "Not this week";
   }
   function offRowHTML(r) {
