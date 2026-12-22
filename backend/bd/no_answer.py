@@ -6,6 +6,7 @@ owner, who reads it, changes it if they want and saves it in their OWN Gmail dra
     from bd import no_answer as na
     na.load(conn, company_ids, me_id)   -> {company_id: {"tries": {count, needed} | None, "email": NoAnswer | None}}
     na.for_company(conn, company_id, me_id) -> NoAnswer | None
+    na.contact_row(conn, contact_id)    -> the company's row on the contact owner's week ({task_id, status, company})
     na.preview(user, contact_id)        -> Claude's {id, contact_id, to, subject, body}; only the shown mark is kept
     na.save(user, contact_id, subject, body) -> {draft, event, row}
     na.save_header_draft(user, contact_id, subject, body, interaction_id) -> the header Draft email's answer
@@ -18,7 +19,11 @@ the pop-up was shown and that the email was saved.
 THE COUNT, for the whole account (every person at the company, whoever owns them), dated on or before today
 (Central). An Unanswered try (UNANSWERED_SQL) is a call nobody answered, a voicemail WE left, or an email or text
 logged as "I sent it" (#992): never one they left or sent us, nor a call they made to us (direction 'in'). A
-note never counts, nor anything the company sent us. The count starts after the latest of:
+note never counts, nor anything the company sent us. A call the Call recorder files counts like a logged one.
+A Record a Call recording counts only once its outcome is CONFIRMED (#993, CONFIRMED_SQL): the transcript decided
+it (call_recordings.transcribed_at) or a person picked it (outcome_picked_at, set by recordings.mark_picked when
+PATCH changes its outcome, from History or the after-a-call box). Until then it is filed as No answer only because
+nobody knows yet, so it is no try. Every other entry counts as confirmed. The count starts after the latest of:
   * the company's last Real conversation (REAL_SQL, the Last connection's rule: a live talk, a meeting, a
     hosted event, or an email or text they sent us), anywhere at the company;
   * the company's last saved round's email (a No-answer email or a header Draft email, both kept in
@@ -116,10 +121,16 @@ BLOCKED = ("GMAIL_OFF", "NO_EMAIL", "BAD_EMAIL", "UNCONFIRMED_EMAIL", "GMAIL_NOT
 NO_CONTACT = gd.NO_CONTACT
 PICK_CONTACT = "Pick the contact the email is for."
 
+# A confirmed outcome (#993), over interactions `i`: every entry but a Record a Call recording nobody has heard yet.
+# Record a Call files its call as No answer before anyone knows how it went; it is confirmed once the transcript
+# decided it (call_recordings.transcribed_at, #885) or a person picked it (outcome_picked_at, recordings.mark_picked).
+# Every other entry, the Call recorder's included, has no recording row and counts as confirmed.
+CONFIRMED_SQL = ("not exists (select 1 from call_recordings r where r.interaction_id = i.id"
+                 " and r.transcribed_at is null and r.outcome_picked_at is null)")
 # An Unanswered try (spec #988), over interactions `i`: a call nobody answered, a voicemail, or an email or text
-# logged as "I sent it" (#992), that WE made.
+# logged as "I sent it" (#992), that WE made, with its outcome confirmed (#993).
 UNANSWERED_SQL = ("((i.kind = 'call' and i.outcome = 'no_answer') or i.kind in ('voicemail', 'email', 'sms'))"
-                  " and i.direction is distinct from 'in'")
+                  " and i.direction is distinct from 'in' and " + CONFIRMED_SQL)
 OWN_EMAIL = "own_email"
 # A Real conversation, over interactions `i`: what moves the Last connection (migration 010).
 REAL_SQL = "(i.counts_as_touch or (i.kind in ('email', 'sms') and i.direction = 'in'))"
@@ -539,6 +550,16 @@ def owner_row(conn, owner_id: int, company_id: int) -> dict | None:
     status, g = next((r for r in rows if r[0] == "open"), rows[0])
     return {"task_id": min(t["id"] for t in g), "status": status,
             "company": {"id": company_id, "name": g[0]["company_name"]}}
+
+
+def contact_row(conn, contact_id: Any) -> dict | None:
+    """The row the contact's company holds on the contact OWNER's This Week list this week (owner_row, an open
+    one first), or None when it holds none or the contact has no owner. PATCH /api/bd/interactions/{id} answers it
+    as `task` (#993), so the page can redraw that row's badge after an edit; the edit never moves its status."""
+    c = conn.execute("select owner_id, company_id from contacts where id = %s", (contact_id,)).fetchone()
+    if c is None or c["owner_id"] is None or c["company_id"] is None:
+        return None
+    return owner_row(conn, c["owner_id"], c["company_id"])
 
 
 def save(user: dict, contact_id: int, subject: Any, body: Any) -> dict:

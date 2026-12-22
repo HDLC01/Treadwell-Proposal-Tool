@@ -438,6 +438,7 @@ INTERACTION_SELECT = (
     " i.followup_status, i.followup_at, i.created_at,"
     " cr.format as recording_format, cr.size_bytes as recording_size, cr.duration_s as recording_duration_s,"
     " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at,"
+    " cr.outcome_picked_at as recording_outcome_picked_at,"
     " cc.interaction_id as check_id, cc.accepted_at as check_accepted_at, cc.accepted_by as check_accepted_by,"
     " ab.name as check_accepted_by_name, cc.edited_at as check_edited_at, cc.edited_by as check_edited_by,"
     " eb.name as check_edited_by_name, cc.first_transcript as check_first_transcript,"
@@ -467,12 +468,15 @@ def recording(row: Row) -> dict | None:
     """A call's recording made with Record a Call (#884), from INTERACTION_SELECT's recording_* columns:
     {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes,
     transcribed_at (when its transcript was made, #885; null until then, and the page offers Make
-    transcript)}, or None for a call with no recording (every other entry)."""
+    transcript), outcome_picked_at (when a person picked how it went, #993; null until then)}, or None for a
+    call with no recording (every other entry). With both times null its outcome is not confirmed yet, so it is
+    no Unanswered try (no_answer.CONFIRMED_SQL) and History offers the pick."""
     if not row.get("recording_format"):
         return None
     return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),
             "format": row["recording_format"], "duration_s": row.get("recording_duration_s"),
-            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
+            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at")),
+            "outcome_picked_at": ts(row.get("recording_outcome_picked_at"))}
 
 
 def call_check(row: Row, viewer: Any = None) -> dict | None:

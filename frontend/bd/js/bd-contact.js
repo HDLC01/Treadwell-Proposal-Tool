@@ -169,6 +169,11 @@
  * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
  * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
  * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
+ * PICK THE OUTCOME (#993, spec #988). Until a transcript decides how a recorded call went, or a person picks it, its
+ * No answer is a placeholder and does not count as an Unanswered try (Interaction recording.transcribed_at and
+ * outcome_picked_at both null). Under it, for the person who may change the entry, "Not confirmed yet. How did it
+ * go?" offers Talked | Voicemail | No answer: one PATCH of the outcome, the person's pick, after which it counts (a
+ * No answer or Voicemail) and the No-answer email it makes due for me opens once.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -644,10 +649,53 @@
     return S.canSend && mayEditEntry(i);
   }
 
+  /** Under a recorded call: what its transcript says (txStateHtml), then, while its outcome is not confirmed yet,
+   *  "How did it go?" (pickHtml, #993). */
+  function transcriptStateHtml(i) {
+    return txStateHtml(i) + pickHtml(i);
+  }
+
+  /** "Not confirmed yet. How did it go?" Talked | Voicemail | No answer, under a Record a Call recording whose
+   *  outcome nobody has confirmed (#993, spec #988 story 14): no transcript decided it (recording.transcribed_at)
+   *  and nobody picked it (recording.outcome_picked_at), so its No answer is only a placeholder and does not count
+   *  as an Unanswered try. For the person who may change the entry (mayTranscribe: the one who recorded it, or a BD
+   *  admin, with can.send) on a company that is not archived. A press is the person's pick (pickOutcome). */
+  var PICKS = [["answered", "Talked"], ["voicemail", "Voicemail"], ["no_answer", "No answer"]];
+  function pickHtml(i) {
+    var r = i.recording;
+    if (!r || r.transcribed_at || r.outcome_picked_at || i.kind === "note" || !mayTranscribe(i) || archived()) return "";
+    var hid = "cd-pick-h-" + i.id;
+    return '<div class="cd-tl-pick" data-pick="' + esc(i.id) + '"><p class="cd-tl-pick-q" id="' + esc(hid) + '">' +
+      "Not confirmed yet. How did it go?</p>" +
+      '<div class="seg cd-pick-seg" role="group" aria-labelledby="' + esc(hid) + '">' +
+      PICKS.map(function (p) {
+        return '<button type="button" data-act="pick-outcome" data-entry="' + esc(i.id) + '" data-outcome="' + p[0] + '">' +
+          esc(p[1]) + "</button>";
+      }).join("") + "</div></div>";
+  }
+
+  /** The person's pick of how a recorded call went (#993): one PATCH of its outcome, which the server records as a
+   *  pick (recordings.mark_picked), so a No answer or Voicemail now counts as an Unanswered try. When that try made
+   *  the company's No-answer email due for me, its pop-up opens once, as after the after-a-call box. */
+  var PICK_WORDS = { answered: "Talked", voicemail: "Voicemail", no_answer: "No answer" };
+  function pickOutcome(btn) {
+    var id = Number(btn.getAttribute("data-entry")), outcome = btn.getAttribute("data-outcome");
+    if (!PICK_WORDS[outcome]) return;
+    setBusy(btn, true);
+    Api.patch(Api.path("interactions", id), { kind: "call", outcome: outcome }).then(function (ans) {
+      var na = noAnswerFor({ noAnswer: ans && ans.no_answer_email, iid: id });
+      return reload().then(function () {
+        focusOn('[data-act="play"][data-entry="' + id + '"]', '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast("Saved: " + PICK_WORDS[outcome] + ".", { kind: "ok" });
+        if (na) openNoAnswer(na, false);
+      });
+    }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
   /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
    *  it is made, "No speech in the recording." once it was made with nothing in it, or, when the
    *  server no longer has the audio (the 90-day cleanup, or a file lost), that no transcript can be made. */
-  function transcriptStateHtml(i) {
+  function txStateHtml(i) {
     var r = i.recording;
     if (!r || i.kind === "note") return "";
     if (r.transcribed_at) {
@@ -1161,8 +1209,9 @@
 
   function kindWord(i) {
     var inn = i.direction === "in";
-    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
+    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885) or a person's
+    // pick (#993).
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at && !i.recording.outcome_picked_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -2925,6 +2974,7 @@
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
       case "make-transcript": makeTranscript(btn); break;
+      case "pick-outcome": pickOutcome(btn); break;
       case "check-accept": acceptCall(btn); break;
       case "check-edit": openCheckEdit(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;

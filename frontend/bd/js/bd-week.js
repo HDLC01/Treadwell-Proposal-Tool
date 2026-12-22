@@ -136,6 +136,11 @@
  * (no address, an Unconfirmed one, Gmail off) never opens by itself, after a call box either. Done and Not
  * this week ask nothing first.
  *
+ * READING THE WEEK AGAIN (#993, spec #988). The Call recorder files a call with nobody at this page, so the page
+ * reads the week again each time the tab is shown again (back from the phone app) and, while a call it started
+ * with the recorder on waits to be filed, every 15 seconds for up to 30 minutes (reread, recWait). A row whose
+ * call the recorder filed then shows Email to write, and the pop-up opens by itself if it was never shown.
+ *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
  * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
  * carried;
@@ -2135,7 +2140,11 @@
       if (S.canAct && callee) BD.recorder.called(callee.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
       // Recorder on: it records and files the call, so there is nothing to fill in after it (Hanz,
       // 2026-12-01). Off, or no recorder: the after-a-call sheet, to log it by hand as before.
-      if (S.canAct && BD.recorder.state() === "on") { BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" }); return; }
+      if (S.canAct && BD.recorder.state() === "on") {
+        BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" });
+        if (callee) waitForRecorder(callee.id);         // read the week again until the recorder files it (#993)
+        return;
+      }
       openCall(r, callee, "call");
       return;
     }
@@ -2215,8 +2224,80 @@
   listsEl.addEventListener("focusout", function (e) { if (!listsEl.contains(e.relatedTarget)) hot(null); });
 
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && S.week) maybeReopenCall();
+    if (document.visibilityState !== "visible") { armRecTimer(); return; }   // hidden: the wait's timer stops
+    if (!S.week) return;
+    maybeReopenCall();
+    // Back on the tab (from the phone app, #993): the week again, so a call the recorder filed meanwhile shows.
+    reread().then(armRecTimer);
   });
+
+  // ── Reading the week again (#993, spec #988) ─────────────────────────────────────────────────────────
+  // With the recorder on, a Call opens no after-a-call box (Hanz, 2026-12-01): the Call recorder files the call with
+  // nobody at this page. So This Week reads the week again each time the tab is shown again, and every
+  // REC_WAIT_POLL_MS while a call it started waits for the recorder (recWait), for at most REC_WAIT_MAX_MS. The wait
+  // ends once that person's facts on the week change (the call was filed: a try, a live talk or a connection), or
+  // at the cap; a hidden tab stops its timer and coming back starts it again. Each read redraws the rows, so a
+  // newly due No-answer email shows its Email to write badge, and its pop-up opens by itself if it was never shown
+  // (naAutoOpen: once per email, never over a call box or another pop-up). Focus stays where it was.
+  var REC_WAIT_POLL_MS = 15000;                  // how often the week is read while a call waits for the recorder
+  var REC_WAIT_MAX_MS = 30 * 60 * 1000;          // a call's wait gives up after this; showing the tab still reads it
+  var recWait = null;                            // {contactId, until, seen}: the call this page started, waiting
+  var recTimer = null;
+
+  /** What changes on the week when the recorder files a call to this person: their tries and live talks, and the
+   *  company's count, as one string ("" when they are not on the week). */
+  function recFacts(contactId) {
+    var rows = rowsOf(S.week);
+    for (var i = 0; i < rows.length; i++) {
+      var p = (rows[i].people || []).filter(function (x) { return x.id === contactId; })[0];
+      if (p) return JSON.stringify([p.attempts_since_live, p.last_live_at, p.last_connection_at, rows[i].tries]);
+    }
+    return "";
+  }
+
+  function waitForRecorder(contactId) {
+    recWait = { contactId: contactId, until: Date.now() + REC_WAIT_MAX_MS, seen: recFacts(contactId) };
+    armRecTimer();
+  }
+
+  /** The wait's next read, while a call waits and the tab is on show; otherwise no timer. */
+  function armRecTimer() {
+    if (recTimer) { clearTimeout(recTimer); recTimer = null; }
+    if (!recWait || document.visibilityState === "hidden") return;
+    if (Date.now() > recWait.until) { recWait = null; return; }
+    recTimer = setTimeout(function () { recTimer = null; reread().then(armRecTimer); }, REC_WAIT_POLL_MS);
+  }
+
+  /** The week again, with focus kept on the same control, then the waiting call checked and a never-shown email
+   *  opened once. Never while the page is choosing whose week to show. */
+  function reread() {
+    if (!S.week || S.chooser) return Promise.resolve();
+    var keep = focusKey();
+    return refreshAll([]).then(function () {
+      if (recWait && recFacts(recWait.contactId) !== recWait.seen) recWait = null;     // the recorder filed it
+      refocus(keep);
+      naAutoOpen();
+    });
+  }
+
+  /** A selector for the focused control on a row (its data-act, with its person or entry), or null. */
+  function focusKey() {
+    var a = document.activeElement;
+    if (!a || a === document.body || !main.contains(a) || !a.getAttribute("data-act")) return null;
+    var host = a.closest("[data-task]");
+    var who = a.closest("[data-person]");
+    return (host ? '[data-task="' + host.getAttribute("data-task") + '"] ' : "") +
+      (who && host && host.contains(who) && who !== host ? '[data-person="' + who.getAttribute("data-person") + '"] ' : "") +
+      '[data-act="' + a.getAttribute("data-act") + '"]';
+  }
+
+  /** Put focus back on the control `key` names when the redraw dropped it (focus fell to <body>). */
+  function refocus(key) {
+    var a = document.activeElement;
+    if (!key || (a && a !== document.body && document.contains(a))) return;
+    var n = document.querySelector(key);
+    if (n) { try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); } }
+  }
 
   // ── start ────────────────────────────────────────────────────────────────────────────────
 
