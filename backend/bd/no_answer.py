@@ -64,7 +64,8 @@ THE ROUND'S EMAIL, in its three kinds (GLOSSARY.md "No-answer email"), each endi
   * header_draft  a check-in saved with the contact header's Draft email by the email's owner while it is
                   due, To anyone at the company (save_header_draft): kept here, claiming the week the same way;
   * own_email     the "I sent it" email that reached the count: no pop-up opens and nothing is due.
-None of them takes the row off or counts in "N of 10 done"; any of them fills the company's week (answer 20).
+None of them takes the row off or counts in "N of 10 done"; any of them fills the company's week (answer 20), and at
+a BD account any of them starts the BD hold-off (#995, bd/hold_off.py: no new pick of the account for a while).
 
 THE EMAIL, once the count reaches the number: its `id` is the Unanswered try that reached the count (the
 needed-th since the count started), which names it (the shown mark and the save are keyed on it, and the page

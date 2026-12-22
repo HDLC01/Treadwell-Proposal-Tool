@@ -182,6 +182,12 @@ are all maintenance and none due leads with one of them; its first reason is CHO
 marked return_row, so a forced re-run moves an open one to the new batch as it moves carried copies. Every
 return week of that week is then deleted: a company archived or merged away, or with nobody left on the
 owner's list, gets no row and its return week is dropped with a history line (return_week_dropped).
+THE BD HOLD-OFF (#995, spec #988; bd/hold_off.py). After a BD account's round's email of any kind, rank_owned lays
+the day its hold-off ends over every BD person there (the priority fact held_off_until, priority.HELD_OFF), so the
+Friday batch and Give me another leave the account out until that day: the email's day plus the emailed person's own
+cadence, else the BD follow-up cadence. A Real conversation after the email ends it at once. It only stops new picks:
+a carried row (#1012) and a return week's row (#1107, the salesperson's own choice) are not picks and still come.
+
 Until its return week, the company is HELD (provisional default of spec #1106's open question): the Friday
 batch and Give me another leave it out of the picks for that owner (rank_owned), unless a person saved a next
 step or promised call after the date, dated in an earlier week (return_weeks.early_from): from that week on
@@ -200,7 +206,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
-from . import appsettings, bizdate, company_facts, errors, paging, priority, return_weeks, serialize
+from . import appsettings, bizdate, company_facts, errors, hold_off, paging, priority, return_weeks, serialize
 
 RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 # The run builds NEXT week's list and its carry-over moves this week's open rows to it, so it may only
@@ -427,7 +433,7 @@ def _company_pick(rs: list, key: Any, companies: dict, best: dict) -> dict:
 
 
 def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, busy: Any = (),
-                   week_start: Any = None, owner: Any = None, leads: Any = ()) -> list:
+                   week_start: Any = None, owner: Any = None, leads: Any = (), held_off: Any = None) -> list:
     """The company picks (#828), best first, as rank_contacts orders people: due maintenance companies
     first (in the order of their most overdue person), then the BD companies by their best person's
     score, then the tie key of (`week_start`, `owner`, the company), then that person's id. Each
@@ -436,9 +442,12 @@ def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, 
     company's members are every due person there, the primaries first. `companies` is
     company_facts.load's {company_id: Facts} (a company missing from it is scored on its people's own
     facts and takes its best person's kind); `busy` the ids of companies already on the list being
-    built (every BD person there is left out)."""
+    built (every BD person there is left out); `held_off` {company_id: date} the BD accounts held off after their
+    round's email (#995, bd/hold_off.py): each BD person there gets the priority fact held_off_until, so the
+    account is left out of new picks until that day."""
     companies = companies or {}
     busy = set(busy or ())
+    held_off = held_off or {}
     lead_ids = set(leads or ())
     facts: dict = {}
     for c in contacts or []:
@@ -447,6 +456,8 @@ def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, 
         own = _facts_for(facts_by_id, c["id"])
         if task_kind(c) != "maintenance" and key in busy:
             own["has_open_task"] = True
+        if task_kind(c) != "maintenance" and key in held_off:
+            own["held_off_until"] = held_off[key]
         f.update(own)
         facts[c["id"]] = f
     # The ranking's two tiers never mix (due maintenance, the rest), so each company comes
@@ -635,7 +646,8 @@ def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status
     companies = company_facts.load(conn, company_ids)
     leads = load_leads(conn, company_ids)
     held = load_held(conn, owner, week_start)
-    return [p for p in rank_companies(people, facts, companies, day, busy, week_start, owner, leads)
+    held_off = hold_off.load(conn, company_ids)        # emailed BD accounts (#995): out of new picks for now
+    return [p for p in rank_companies(people, facts, companies, day, busy, week_start, owner, leads, held_off)
             if p["company_id"] not in held]
 
 

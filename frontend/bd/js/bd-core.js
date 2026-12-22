@@ -43,6 +43,11 @@
  *              restore day (cadence_from, #1018) when that is later; tries count only from it on.
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
+ *   hold-off   after a BD account's round's email (#995), its people are left out of new picks (the
+ *              Friday batch and Give me another) while today is before `held_off_until`: the email's
+ *              Central day plus the emailed person's own cadence as it stood that day, else the BD
+ *              follow-up cadence (holdOffUntil). A Real conversation after the email ends it. A carried
+ *              row is not a pick, so it still comes back.
  *   weekly     at most 10 rows (#859): up to MAX_MAINTENANCE (3) due maintenance contacts first,
  *              then BD for the room left, split
  *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
@@ -76,6 +81,7 @@
   // priority.TRIED_RECENTLY / NOT_DUE_YET.
   var TRIED_RECENTLY = "tried in the last 3 days";
   var NOT_DUE_YET = "maintenance, not due yet";
+  var HELD_OFF = "held off after its round's email";    // priority.HELD_OFF (#995)
   var DEFAULT_FREQUENCY_BD = 4;
   var DEFAULT_BD_CADENCE = "quarterly";
   var CADENCE_FREQ = { weekly: 52, monthly: 12, quarterly: 4 };
@@ -451,6 +457,24 @@
     return start ? addDays(start, cadenceIntervalDays(contact)) : null;
   }
 
+  /** The Central day a BD account's hold-off after its round's email ends (#995, spec #988), or null when
+   *  there is none. `emailAt` is the timestamp of the account's latest round's email of any kind (a saved
+   *  No-answer email, a header Draft email, or our own "I sent it" email that reached the count); `person`
+   *  is the contact it went To (null when nobody is left to read); `lastRealAt` the account's last Real
+   *  conversation with anyone there. The end is the email's Central day plus the person's own cadence as it
+   *  stood that day (their override while it ran), else the BD follow-up cadence `bdCadence`, in
+   *  cadenceIntervalDays (weekly 7, monthly 30, quarterly 91). A Real conversation after the email ends it
+   *  at once (null). The account is held off while today is before the end; on the end day it is back.
+   *  The server's copy is priority.hold_off_until. */
+  function holdOffUntil(emailAt, person, lastRealAt, bdCadence) {
+    if (!emailAt) return null;
+    if (lastRealAt && new Date(lastRealAt).getTime() > new Date(emailAt).getTime()) return null;
+    var day = bizDateOf(emailAt);
+    var cad = cadenceOf({ cadence_override: person ? person.cadence_override : null,
+      cadence_override_until: person ? person.cadence_override_until : null }, bdCadence, day).cadence;
+    return addDays(day, cadenceIntervalDays({ category: "bd", frequency_per_year: CADENCE_FREQ[cad] }));
+  }
+
   /** "never" | "complete" | "behind" | "on_track", checked in that order (api-contract.md).
    *  Maintenance: complete at 3 touches this year (MAINTENANCE_TOUCHES), behind once last touch +
    *  120 days has passed. BD: behind once the days since the last live talk pass 365/frequency. */
@@ -598,7 +622,8 @@
    *  `facts` overrides or adds to the contact: { has_open_task, last_quote_date, ... }.
    *  Returns { score, reasons, excluded, exclude_reason }. An excluded contact still gets a
    *  score (managers may want to see it); pickWeekly leaves it out. The exclusions are checked in
-   *  this order: archived, already in a batch, tried in the last 3 days, maintenance but not due. */
+   *  this order: archived, already in a batch, tried in the last 3 days, held off after its round's
+   *  email (`held_off_until` after today, #995), maintenance but not due. */
   function scoreContact(contact, facts, todayISO) {
     var c = {};
     Object.keys(contact || {}).forEach(function (k) { c[k] = contact[k]; });
@@ -663,6 +688,9 @@
     else if (c.has_open_task) { excluded = true; why = "already in this week's list"; }
     else if (c.last_attempt_at && daysBetween(c.last_attempt_at, todayISO) < ATTEMPT_COOLDOWN_DAYS) {
       excluded = true; why = TRIED_RECENTLY;
+    }
+    else if (c.held_off_until && todayISO < bizDateOf(c.held_off_until)) {
+      excluded = true; why = HELD_OFF;
     }
     else if (c.category === "maintenance" && !c.maintenance_due) {
       excluded = true; why = NOT_DUE_YET;
@@ -921,6 +949,7 @@
     cadenceIntervalDays: cadenceIntervalDays,
     cadenceStart: cadenceStart,
     nextDueDate: nextDueDate,
+    holdOffUntil: holdOffUntil,
     cadenceStatus: cadenceStatus,
     deriveContact: deriveContact,
     parseAskedDate: parseAskedDate,

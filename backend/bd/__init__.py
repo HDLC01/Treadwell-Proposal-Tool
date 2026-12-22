@@ -53,6 +53,8 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
   interactions_service  logging an interaction and what follows (tasks closed, the touch
              clearing a promise, the fallback next step), shared by the routers
   weekly     the weekly 10: the ranking, the Friday batch with its carry-over, Give me another
+  hold_off   the BD hold-off after the round's email (#995): which BD accounts new picks leave out
+             today, and the day each comes back (priority.hold_off_until is the rule)
   weekly_worker  the Friday batch's thread, started from main.py's startup hooks only with
              BD_WEEKLY_ENABLED and BD_ENABLED on, never under pytest
   recorder   the Call recorder (#846): recorder keys (kept as a hash), call intents, the heartbeat,
