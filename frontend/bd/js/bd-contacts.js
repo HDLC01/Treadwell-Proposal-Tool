@@ -464,10 +464,8 @@
       if (!pick) return;
       BD.setBusy(btn, true);
       Api.put(Api.path("contacts", "accounts", a.id, "return-week"), { return_week: pick.return_week, owner: rw.owner.id }).then(function (r) {
-        var words = r.return_week
-          ? a.name + " comes back on This Week the week of " + BD.fmtMonthDay(r.return_week.week_start, S.today) + "."
-          : clear ? a.name + " has no return week now. It comes up on This Week as usual."
-            : a.name + " is on that week's list now.";
+        var words = clear ? a.name + " has no return week now. It comes up on This Week as usual."
+          : BD.returnWeekWords(a.name, r, S.today);
         var here = "ct-a-" + tab + "-" + a.id;
         var said = function () {
           focusId($(here) ? here : "ct-tab-" + S.tab);

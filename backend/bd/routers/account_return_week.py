@@ -16,7 +16,7 @@ manager and the assistant 403 at the door. An owner who is not a salesperson is 
 THE BODY: `return_week` is a Custom cadence choice, worked out on the server exactly as the task route does
 (return_weeks.parse) with THIS WEEK as the row's week, or null to clear. A missing one is 400, never a clear.
 `contact_id` names whose history gets the line (the contact page's person); it must be someone at the company
-(400 fields.contact_id). Without it the line goes on the person the return week was chosen on, else on the
+on the owner's list (400 fields.contact_id), so a line never lands on another salesperson's person. Without it the line goes on the person the return week was chosen on, else on the
 owner's first person there (a Primary contact first, then the lowest id).
 
 THE CHECKS, in order: the role at the door; the body (400); the owner (400, 404) and the caller's right to it
@@ -27,10 +27,15 @@ batch would only drop it). Then the owner's lists are locked (weekly.lock_lists)
 buttons take them, before any task or return week changes.
 
 SET OR CHANGE:
-  * every OPEN row of the company on the owner's list this week (rows as This Week groups them: the "Due now"
-    group for maintenance tasks, else one batch; company_facts.row_status open) comes off exactly as the task
-    route takes one off: its open tasks snoozed until the return week's Monday, marked custom_cadence. Its Undo
-    (reopen) then works as on This Week. A done row, a row already taken off, or no row: only the date.
+  * every OPEN row of the company on the owner's live lists from this week up to (not including) the return
+    week (rows as This Week groups them, per week: the "Due now" group for maintenance tasks, else one batch;
+    company_facts.row_status open) comes off exactly as the task route takes one off: its open tasks snoozed
+    until the return week's Monday, marked custom_cadence. Its Undo (reopen) then works as on This Week. From
+    the Friday batch to Monday that includes the open copy of a row carried to next week's list: this week's
+    row is then `carried` (the task route answers its moved-row 409) and the copy is the row Monday's This Week
+    would show, so it comes off too and the company stays off until its return week. A return week that IS
+    next week keeps its copy there (the company is on that list). A done row, a row already taken off, or no
+    row: only the date.
   * the return week is set (return_weeks.set_week: return_week_set, or return_week_changed with the week it
     had). A choice that took a row off remembers the return week it replaced, for that row's Undo; a Change
     that took nothing off keeps the one it had (keep_prev), so Undo on an earlier taken-off row still clears.
@@ -40,7 +45,9 @@ SET OR CHANGE:
   * a return week whose Friday batch is already built (Friday evening to Monday) puts the company's row on that
     list at once (weekly.place_return, as the task route) and the return week is used up: the answer's
     `return_week` is null and `placed` says whether a row was added.
-CLEAR: the return week is deleted with a history line (return_week_cleared); nothing reopens. A row Custom
+CLEAR: the return week is deleted with a history line (return_week_cleared); nothing reopens. The return week
+an earlier choice replaced (kept for that row's Undo) goes with it: Undo on a taken-off row after a Clear
+reopens the row and restores no return week. A row Custom
 cadence took off stays off and names no week (snoozed_until null: "Taken off this week"). Nothing set: nothing
 changes and nothing is logged. The company is scored normally again from the next Friday batch.
 
@@ -61,7 +68,7 @@ router = web.make_router()
 ROLES = ("salesperson",)               # and the admins; a salesperson only on their own list
 NOT_YOUR_LIST = "Only the list's salesperson or a BD admin can change its return week."
 SAY_WHOSE = "Say whose list: a salesperson's id."
-NOT_AT_COMPANY = "Pick someone at this company."
+NOT_ON_LIST = "Pick someone at this company on that list."
 NOBODY_THERE = "Nobody at %s is on %s's list."
 
 
@@ -94,32 +101,32 @@ def _people(conn, company_id, owner_id) -> list:
         (company_id, owner_id)).fetchall()]
 
 
-def _contact(conn, asked, company_id) -> Any:
-    """The contact named for the history line, or None when none was named. 400 unless at the company."""
+def _contact(asked, people) -> Any:
+    """The contact named for the history line, or None when none was named. 400 unless one of `people`, the
+    owner's people at the company."""
     if asked is None:
         return None
     cid = paging.as_id(asked)
-    row = conn.execute("select id from contacts where id = %s and company_id = %s", (cid, company_id)).fetchone() \
-        if cid is not None else None
-    if row is None:
-        raise errors.bad_request(FIX, {"contact_id": NOT_AT_COMPANY})
-    return row["id"]
+    if cid is None or cid not in people:
+        raise errors.bad_request(FIX, {"contact_id": NOT_ON_LIST})
+    return cid
 
 
 def _take_off_open_rows(conn, company_id, owner_id, this_week, week) -> list:
-    """Every open row of the company on the owner's live lists this week comes off as the task route takes one
-    off (bd/routers/week.py task_snooze). Returns the task ids taken off."""
+    """Every open row of the company on the owner's live lists from this week up to the return week `week`
+    (this week, and next week's once its Friday batch is built: a carried row's copy) comes off as the task
+    route takes one off (bd/routers/week.py task_snooze). Returns the task ids taken off."""
     tasks = conn.execute(
-        "select t.id, t.status, t.kind, t.batch_id from tasks t join task_batches b on b.id = t.batch_id"
-        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s"
+        "select t.id, t.status, t.kind, t.batch_id, b.week_start from tasks t join task_batches b on b.id = t.batch_id"
+        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start >= %s and b.week_start < %s"
         " and b.replaced_at is null and c.company_id = %s order by t.id for update of t",
-        (owner_id, this_week, company_id)).fetchall()
+        (owner_id, this_week, week, company_id)).fetchall()
     rows: dict = {}
     for t in tasks:
-        rows.setdefault("due" if t["kind"] == "maintenance" else t["batch_id"], []).append(t)
+        rows.setdefault((t["week_start"], "due" if t["kind"] == "maintenance" else t["batch_id"]), []).append(t)
     off = []
     for key, row in rows.items():
-        if company_facts.row_status((t["status"] for t in row), due=key == "due") == "open":
+        if company_facts.row_status((t["status"] for t in row), due=key[1] == "due") == "open":
             off += [t["id"] for t in row if t["status"] == "open"]
     if off:
         conn.execute(
@@ -153,8 +160,8 @@ def put_return_week(company_id: str = Path(alias="id"), body: Any = Body(None),
             raise errors.conflict(ALREADY_MERGED)
         if company["archived_at"] is not None:
             raise restore_first(company["name"])
-        contact = _contact(conn, asked_contact, cid)
         people = _people(conn, cid, oid)
+        contact = _contact(asked_contact, people)
         if week is not None and not people:
             raise errors.conflict(NOBODY_THERE % (company["name"], owner["name"]))
         weekly.lock_lists(conn, people, today, owner_ids=[oid])

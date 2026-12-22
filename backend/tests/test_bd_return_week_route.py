@@ -38,6 +38,7 @@ LATER = "Pick a day after this row's week."
 WITHIN_A_YEAR = "Pick a day within a year from today."
 NOT_YOUR_LIST = "Only the list's salesperson or a BD admin can change its return week."
 SAY_WHOSE = "Say whose list: a salesperson's id."
+NOT_ON_LIST = "Pick someone at this company on that list."
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -159,6 +160,46 @@ def test_a_return_week_already_built_puts_the_row_on_that_list_at_once(bd_seeded
     assert _return_weeks(bd_db) == []
 
 
+
+def _copy_of(db, task_id):
+    """The id of the copy of a carried task on next week's live list."""
+    return db.execute("select t.id from bd.tasks t join bd.task_batches b on b.id = t.batch_id"
+                      " where t.carried_from_task_id = %s and b.replaced_at is null", (task_id,)).fetchone()["id"]
+
+
+def test_on_the_weekend_it_takes_off_the_open_copy_on_next_weeks_list(bd_seeded, bd_as_user, bd_db, bd_today):
+    """Friday's batch carried Dana's open row 302 to the top of next week's list. On Saturday the copy is the
+    row that would be on This Week on Monday: Custom cadence takes the copy off, so Prairie Ridge stays off
+    until its return week (C1), and Undo on Monday puts it back."""
+    bd_today("2026-11-06")
+    weekly.build_batch(bd_db, AVERY, "2026-11-06")
+    copy = _copy_of(bd_db, 302)
+    bd_today("2026-11-07")
+    avery = bd_as_user(AVERY)
+    r = _put(avery, PRAIRIE, "2_weeks", contact_id=DANA)
+    assert r.status_code == 200, r.text
+    assert (r.json()["taken_off"], r.json()["return_week"]["week_start"]) == ([copy], "2026-11-16")
+    assert _tasks(bd_db, copy) == [(copy, "snoozed", "2026-11-16", True)]
+    assert _tasks(bd_db, 302)[0][1] == "carried", "last week's row is left as it was"
+    row = _row(_week(avery, "2026-11-09"), PRAIRIE)
+    assert (row["status"], row["taken_off"], row["return_week"]) == ("snoozed", "custom_cadence", "2026-11-16")
+    bd_today("2026-11-09")
+    assert avery.post("/api/bd/tasks/%d/reopen" % copy).status_code == 200
+    assert _tasks(bd_db, copy) == [(copy, "open", None, False)] and _return_weeks(bd_db) == []
+
+
+def test_on_the_weekend_a_return_week_of_next_week_leaves_its_copy_on(bd_seeded, bd_as_user, bd_db, bd_today):
+    """1 week on Saturday names next week, whose list already has Prairie Ridge's carried copy: the company is
+    on that week's list, so nothing comes off and the return week is used up."""
+    bd_today("2026-11-06")
+    weekly.build_batch(bd_db, AVERY, "2026-11-06")
+    copy = _copy_of(bd_db, 302)
+    bd_today("2026-11-07")
+    r = _put(bd_as_user(AVERY), PRAIRIE, "1_week", contact_id=DANA)
+    assert r.status_code == 200, r.text
+    assert (r.json()["taken_off"], r.json()["return_week"], r.json()["placed"]) == ([], None, False)
+    assert _tasks(bd_db, copy) == [(copy, "open", None, False)] and _return_weeks(bd_db) == []
+
 @pytest.mark.parametrize("value, monday", [
     ("1_week", "2026-11-09"), ("2_weeks", "2026-11-16"),
     ("1_month", "2026-11-30"),          # Wed Nov 4 + 1 month = Fri Dec 4, kept as its Monday
@@ -234,7 +275,9 @@ def test_a_company_with_nobody_on_that_list_or_unknown(bd_seeded, bd_as_user, bd
     assert r.json()["message"] == "Nobody at Prairie Ridge Builders, Inc. is on Avery Quill's list."
     assert _put(bd_as_user(AVERY), 9999, "2_weeks").status_code == 404
     r = _put(bd_as_user(AVERY), PRAIRIE, "2_weeks", contact_id=MARISA)       # Marisa is at Cottonwood
-    assert r.status_code == 400 and r.json()["fields"] == {"contact_id": "Pick someone at this company."}
+    assert r.status_code == 400 and r.json()["fields"] == {"contact_id": NOT_ON_LIST}
+    r = _put(bd_as_user(AVERY), BLUESTEM, "2_weeks", contact_id=SAM)         # Sam is at Bluestem, on Blair's list
+    assert r.status_code == 400 and r.json()["fields"] == {"contact_id": NOT_ON_LIST}
     assert _return_weeks(bd_db) == []
 
 
@@ -348,16 +391,21 @@ def test_the_accounts_list_carries_each_rows_return_weeks_with_whose_list(bd_see
     assert _account(reader, "bd", COTTONWOOD)["return_weeks"] == []
 
 
-def test_the_done_tab_line_uses_the_return_week_when_one_is_set(bd_seeded, bd_as_user):
+def test_the_done_tab_line_uses_the_return_week_when_one_is_set(bd_seeded, bd_as_user, bd_db):
     avery = bd_as_user(AVERY)
     line = _account(avery, "done", CEDAR)
     assert line["return_week"] is None
     assert _put(avery, CEDAR, "2027-01-13").status_code == 200
     line = _account(avery, "done", CEDAR)
     assert (line["return_week"], line["waiting"]) == ("2027-01-11", False)
-    # Another salesperson's return week at the company is not this line's list.
     assert _put(avery, CEDAR, None).status_code == 200
-    assert _account(avery, "done", CEDAR)["return_week"] is None
+    line = _account(avery, "done", CEDAR)
+    assert line["return_week"] is None
+    # Another salesperson's return week at the company is not this line's list: Blair's is left out.
+    bd_db.execute("insert into bd.return_weeks (company_id, owner_id, week_start, set_by)"
+                  " values (%s, %s, '2027-01-11', %s)", (CEDAR, BLAIR, BLAIR))
+    blairs = _account(avery, "done", CEDAR)
+    assert (blairs["return_week"], blairs["waiting"]) == (None, line["waiting"])
 
 
 def test_history_says_who_set_changed_cleared_or_dropped_it_and_when(bd_seeded, bd_as_user, bd_db, bd_today):

@@ -822,7 +822,7 @@
    *  else. Another salesperson's return week at the company is theirs, and not shown here. */
   function returnWeekHtml() {
     if (!S.rw || archived() || rwOnOffLine()) return "";
-    return '<div class="cd-off cd-rw" id="cd-rw" role="status"><span class="cd-off-text">' + ico("clock", 16) +
+    return '<div class="cd-off cd-rw" id="cd-rw"><span class="cd-off-text">' + ico("clock", 16) +
       esc(BD.backOnWords(S.rw.week_start, S.today) + ".") + "</span>" + rwButtons() + "</div>";
   }
 
@@ -2505,20 +2505,22 @@
 
   /** Set (no row to take off) or Change the company's return week on the contact's owner's list (#1108): the
    *  same picker, then PUT .../accounts/{id}/return-week naming the contact, so its history gets the line. A
-   *  week whose Friday batch is built puts the company on that list at once (`placed`). */
+   *  week whose Friday batch is built puts the company on that list at once (`placed`). The server takes off
+   *  any open row of the company on that list, a Change too, and from the Friday batch to Monday the open copy
+   *  of a carried row: the picker says "It comes off this week's list now" when this page's row is open or
+   *  carried, and the toast says what came off (BD.returnWeekWords). */
   function setReturnWeek(change) {
     var c = S.c, co = companyName();
     var owner = change && S.rw ? S.rw.owner : c && c.owner;
     if (!c || !c.company || !owner || owner.id == null || S.snoozing) return;
+    var offNow = taskOpen() || !!(S.task && S.task.status === "carried");
     BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today,
-      text: "When should " + co + " come back on This Week? It does not count as done." }).then(function (pick) {
+      text: offNow ? "" : "When should " + co + " come back on This Week? It does not count as done." }).then(function (pick) {
       if (!pick || S.snoozing) return;
       S.snoozing = true;
       Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
         { return_week: pick.return_week, owner: owner.id, contact_id: c.id }).then(function (r) {
-        var words = r.return_week
-          ? co + " comes back on This Week the week of " + BD.fmtMonthDay(r.return_week.week_start, S.today) + "."
-          : r.placed ? co + " is on that week's list now." : co + " is already on that week's list.";
+        var words = BD.returnWeekWords(co, r, S.today);
         return reload().then(function () {
           S.snoozing = false;
           focusOn('[data-act="rw-change"]', '[data-act="snooze-undo"]', "#cd-title");
@@ -2529,20 +2531,24 @@
     });
   }
 
-  /** Clear (#1108): the return week goes, and nothing reopens; the company comes up as usual again. */
+  /** Clear (#1108): the return week goes, and nothing reopens; the company comes up as usual again. While a
+   *  Custom cadence or Change is still being saved, or this Clear is, a press does nothing (S.snoozing), so the
+   *  last write never quietly wins. */
   function clearReturnWeek(btn) {
     var c = S.c, co = companyName();
-    if (!c || !c.company || !S.rw) return;
+    if (!c || !c.company || !S.rw || S.snoozing) return;
+    S.snoozing = true;
     setBusy(btn, true);
     Api.put(Api.path("contacts", "accounts", c.company.id, "return-week"),
       { return_week: null, owner: S.rw.owner.id, contact_id: c.id }).then(function () {
       var words = co + " has no return week now. It comes up on This Week as usual.";
       return reload().then(function () {
+        S.snoozing = false;
         focusOn('[data-act="snooze"]', "#cd-title");
         BD.toast(words, { kind: "ok" });
         BD.announce(words);
       });
-    }, function (e) { setBusy(btn, false); fail(e); });
+    }, function (e) { S.snoozing = false; setBusy(btn, false); fail(e); }).catch(function () { S.snoozing = false; });
   }
 
   function unsnooze(btn) {

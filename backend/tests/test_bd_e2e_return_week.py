@@ -33,8 +33,8 @@ DEVON = "devon.hale@example.com"          # manager
 EMERY = "emery.stoll@example.com"         # admin
 
 PHONE_375 = {"width": 375, "height": 812}
-COTTONWOOD, CEDAR, BLUESTEM = 12, 14, 16
-MARISA, LENA = 23, 27
+PRAIRIE, COTTONWOOD, CEDAR, BLUESTEM = 10, 12, 14, 16
+DANA, MARISA, LENA = 21, 23, 27
 SHOTS = os.environ.get("BD_SHOTS_DIR")
 
 
@@ -173,16 +173,21 @@ def test_the_line_has_change_and_clear_only_for_the_owner_or_a_bd_admin(env, pag
     expect(pg.locator('[data-act="snooze"]')).to_have_count(0)
 
 
-def test_a_taken_off_row_says_the_return_week_once_with_undo_change_and_clear(page_as, expect):
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["1280", "375"])
+def test_a_taken_off_row_says_the_return_week_once_with_undo_change_and_clear(page_as, expect, viewport):
     """Dana's open row: Custom cadence takes it off, and the one Taken off line says the return week, with
     Undo (that week), Change and Clear."""
-    _, pg = contact_page(page_as, 21, AVERY)
+    _, pg = contact_page(page_as, DANA, AVERY, viewport)
     pg.locator('.cd-head [data-act="snooze"]').click()
     picker(pg).locator('[data-cc="1_month"]').click()
     off = pg.locator(".cd-off").first
     expect(off.locator(".cd-off-text")).to_have_text("Taken off this week. Back on This Week the week of Nov 30.")
     expect(pg.locator("#cd-rw")).to_have_count(0)
     assert [b.get_attribute("data-act") for b in off.locator("button").all()] == ["snooze-undo", "rw-change", "rw-clear"]
+    for b in off.locator("button").all():
+        assert b.bounding_box()["height"] >= 44 - 0.5
+    assert sideways(pg) <= 1
+    shot(pg, "contact-taken-off-%d.png" % viewport["width"])
     off.locator('[data-act="rw-clear"]').click()
     expect(pg.locator(".cd-off").first.locator(".cd-off-text")).to_have_text("Taken off this week.")
     task = api(pg, "/api/bd/contacts/21")["open_task"]
@@ -191,7 +196,35 @@ def test_a_taken_off_row_says_the_return_week_once_with_undo_change_and_clear(pa
     expect(pg.locator(".cd-head")).to_contain_text("On this week's list")
 
 
+def test_change_on_the_contact_page_with_an_open_row_says_it_comes_off(env, page_as, expect):
+    """Prairie Ridge's return week is Jan 11, 2027, yet Dana's row is open this week (a next step set after the
+    date brought it back). Change says the row comes off now, and the toast says it came off."""
+    return_week(env, PRAIRIE, 1, "2027-01-11", DANA)
+    _, pg = contact_page(page_as, DANA, AVERY)
+    pg.locator("#cd-rw").get_by_role("button", name="Change when Prairie Ridge Builders LLC comes back").click()
+    dlg = picker(pg)
+    expect(dlg.locator(".dialog-text")).to_have_text("When should Prairie Ridge Builders LLC come back on This Week?"
+                                                     " It comes off this week's list now. It does not count as done.")
+    dlg.locator('[data-cc="1_month"]').click()
+    expect(toasts(pg)).to_contain_text("Prairie Ridge Builders LLC is off this week's list. It comes back on This Week"
+                                       " the week of Nov 30.")
+    expect(pg.locator(".cd-off").first.locator(".cd-off-text")).to_have_text(
+        "Taken off this week. Back on This Week the week of Nov 30.")
+
+
 # ── the Contacts list ────────────────────────────────────────────────────────────────────────────
+def test_a_change_from_the_contacts_list_that_takes_a_row_off_says_so(env, page_as, expect):
+    """Same company: the Contacts list's Change takes Dana's open row off, and the toast says so."""
+    return_week(env, PRAIRIE, 1, "2027-01-11", DANA)
+    _, pg = contacts_page(page_as, AVERY)
+    acct(pg, PRAIRIE).locator("[data-more]").click()
+    pg.locator('.menu [data-act="rw-change:1"]').click()
+    picker(pg).locator('[data-cc="1_month"]').click()
+    expect(toasts(pg)).to_contain_text("Prairie Ridge Builders LLC is off this week's list. It comes back on This Week"
+                                       " the week of Nov 30.")
+    assert run_sql(env[1], "select status, custom_cadence from tasks where id = 302") == [
+        {"status": "snoozed", "custom_cadence": True}]
+
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["1280", "375"])
 def test_the_contacts_list_flags_the_return_weeks_and_its_menu_changes_and_clears_ones_own(env, page_as, expect,
                                                                                          viewport):
@@ -233,10 +266,11 @@ def test_only_that_salesperson_or_a_bd_admin_gets_change_and_clear(env, page_as,
 
 
 # ── the Done tab ─────────────────────────────────────────────────────────────────────────────────
-def test_the_done_tab_line_says_the_return_week(env, page_as, expect):
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["1280", "375"])
+def test_the_done_tab_line_says_the_return_week(env, page_as, expect, viewport):
     return_week(env, CEDAR, 1, "2027-01-11", 25)
-    _, pg = contacts_page(page_as, AVERY, "?tab=done", viewport=PHONE_375)
+    _, pg = contacts_page(page_as, AVERY, "?tab=done", viewport=viewport)
     line = acct(pg, CEDAR, "done")
     expect(line.locator(".ct-back")).to_have_text("Back on This Week the week of Jan 11, 2027")
     assert sideways(pg) <= 1
-    shot(pg, "done-tab-375.png")
+    shot(pg, "done-tab-%d.png" % viewport["width"])

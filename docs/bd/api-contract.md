@@ -2012,8 +2012,8 @@ than this one and within a year: 400 `fields.return_week` with the task route's 
 a missing key is 400 `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`. `owner` is
 whose list (default the caller, when the caller is a salesperson; a BD admin names it, else 400 `fields.owner`
 `"Say whose list: a salesperson's id."`; someone who is not a salesperson is 404 as their list is).
-`contact_id` names whose history gets the line; it must be someone at the company (else 400
-`fields.contact_id` `"Pick someone at this company."`). Without it the line goes on the person the return week
+`contact_id` names whose history gets the line; it must be someone at the company on that list (else 400
+`fields.contact_id` `"Pick someone at this company on that list."`). Without it the line goes on the person the return week
 was chosen on, else the owner's first person there (a Primary contact first).
 
 Who: that salesperson or a BD admin; another salesperson is 403 `"Only the list's salesperson or a BD admin
@@ -2023,9 +2023,12 @@ clear too). A set or change at a company where nobody is on that list is 409 `"N
 <Owner>'s list."`. Refused, nothing changes. It takes the company's lock, then the list's (the builds' lock),
 before any task or return week changes.
 
-- **Set or change**: every **open** row of the company on that list this week comes off exactly as the task
-  route takes one off (`snoozed` until the return week's Monday, `custom_cadence`; its Undo, `reopen`, works as
-  on This Week and clears the return week). A done row, a row already taken off, or no row: only the date. A
+- **Set or change**: every **open** row of the company on that list from this week up to (not including) the
+  return week comes off exactly as the task route takes one off (`snoozed` until the return week's Monday,
+  `custom_cadence`; its Undo, `reopen`, works as on This Week and clears the return week); `taken_off` lists
+  them, and the page says so ("<Company> is off this week's list."), a Change too. From the Friday batch to
+  Monday this week's row is `carried` and its open copy on next week's list is the one that comes off, so the
+  company stays off until its return week; a return week that is next week keeps the copy there. A done row, a row already taken off, or no row: only the date. A
   row Custom cadence took off there (this week or later) then names the new week (`snoozed_until`). History:
   `return_week_set`, or `return_week_changed` with the week it had. A Change that takes no row off keeps the
   return week Undo would put back, so Undo on an earlier taken-off row still clears it. The same week again
@@ -2035,8 +2038,9 @@ before any task or return week changes.
   return week is used up (`return_week` `null`, `placed` true when a row was added).
 - **Clear** (`null`): the return week is deleted (`return_week_cleared`, "Return week of <day> cleared"). Nothing
   reopens: a row Custom cadence took off stays off and names no week (`snoozed_until` `null`; This Week reads
-  "Taken off this week"). The company is scored normally again from the next Friday batch. Nothing set:
-  nothing changes and nothing is logged.
+  "Taken off this week"). The return week an earlier choice replaced, kept for Undo, goes too: Undo on a
+  taken-off row after a Clear reopens the row and restores no return week. The company is scored normally
+  again from the next Friday batch. Nothing set: nothing changes and nothing is logged.
 
 `{ "ok": true, "company": CompanyRef, "owner": UserRef, "return_week": ReturnWeek | null, "taken_off": [task
 ids], "placed": bool }`.
