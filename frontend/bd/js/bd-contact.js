@@ -85,9 +85,11 @@
  * summary (i.check.can_redo: the person who may edit the call), the call has Redo summary: beside Accept in the
  * check box, or under an accepted call. It asks the server to have Claude write the summary and next step again
  * (POST /api/bd/interactions/{id}/redo-summary); the summary worker does it, so the call says "Claude is writing a
- * new summary." (i.check.redoing) until it lands. Meanwhile the page reads History again every few seconds, for a
- * few minutes, and draws only the entries that changed, never one being edited (watchRedo). The new summary waits
- * for Accept like the first one.
+ * new summary." (i.check.redoing) until it lands, and has no Accept meanwhile (the server refuses one: nothing new
+ * to check yet). While any call on the page says so (pressed here, in another tab, or by someone else) the page
+ * reads History again every few seconds for a few minutes, then once a minute for most of an hour (Claude's retry
+ * waits), and draws only the entries that changed, never one being edited (watchRedo). The new summary waits for
+ * Accept like the first one.
  *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
@@ -302,7 +304,7 @@
     S.editing = null;
     S.editPart = null;
     S.stale = false;
-    return fetchContact().then(render);
+    return fetchContact().then(render).then(function () { watchRedo(true); });
   }
 
   /** Is the person in the middle of something on the page that a redraw would throw away: an entry,
@@ -1356,7 +1358,7 @@
       '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
       partHeadHtml(i, "summary", !part) + summary +
       partHeadHtml(i, "step", !part && !!held) + step + tx +
-      (part ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
+      (part || c.redoing ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
         '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
         '">Accept</button>' + (c.can_redo ? redoButtonHtml(i, "btn btn-tertiary cd-check-redo") : "") + "</div>") + "</div>";
   }
@@ -1500,20 +1502,21 @@
     });
   }
 
-  var REDO_POLL_MS = 8000, REDO_POLLS = 40;      // every 8 seconds for about five minutes
-  var redoWatch = { timer: null, left: 0 };
+  var REDO_POLL_MS = 8000, REDO_POLLS = 40;           // every 8 seconds for about five minutes,
+  var REDO_SLOW_MS = 60000, REDO_SLOW_POLLS = 45;     // then once a minute while Claude's retries wait
+  var redoWatch = { timer: null, left: 0, slow: 0 };
 
   function redoingIds() {
     return (S.items || []).filter(function (it) { return it.interaction && it.interaction.check && it.interaction.check.redoing; })
       .map(function (it) { return it.interaction.id; });
   }
 
-  /** While a call on the page waits for its new summary, read History again in a few seconds (watchRedo(true)
-   *  starts a new round of polls). A hidden tab waits without using a poll. */
+  /** While a call on the page waits for its new summary, read History again in a few seconds, later once a minute
+   *  (watchRedo(true) starts a new round of polls). A hidden tab waits without using a poll. */
   function watchRedo(fresh) {
-    if (fresh) redoWatch.left = REDO_POLLS;
-    if (redoWatch.timer || redoWatch.left <= 0 || !redoingIds().length) return;
-    redoWatch.timer = setTimeout(pollRedo, REDO_POLL_MS);
+    if (fresh) { redoWatch.left = REDO_POLLS; redoWatch.slow = REDO_SLOW_POLLS; }
+    if (redoWatch.timer || (redoWatch.left <= 0 && redoWatch.slow <= 0) || !redoingIds().length) return;
+    redoWatch.timer = setTimeout(pollRedo, redoWatch.left > 0 ? REDO_POLL_MS : REDO_SLOW_MS);
   }
 
   /** History read again (GET .../interactions only: nothing else on the page changes when a summary lands on a call
@@ -1522,7 +1525,7 @@
   function pollRedo() {
     redoWatch.timer = null;
     if (document.hidden) { watchRedo(); return; }
-    redoWatch.left -= 1;
+    if (redoWatch.left > 0) redoWatch.left -= 1; else redoWatch.slow -= 1;
     var waiting = redoingIds(), before = {};
     S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
     Api.get(Api.path("contacts", S.id, "interactions")).then(function (r) {
@@ -3185,6 +3188,7 @@
       S.settings = r[0];
       S.gmail = r[2];
       render();
+      watchRedo(true);      // a call already waiting for Redo summary's new summary (#1098)
       landOnFind();
       var back = S.canSend ? BD.gmail.takeReturn() : null;
       if (S.canSend) resumeDraft(back);

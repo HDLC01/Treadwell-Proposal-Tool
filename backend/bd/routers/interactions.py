@@ -16,7 +16,8 @@ Who:
     DELETE admin
     POST .../accept  the user who logged it, or an admin (PATCH's rule, NOT_YOURS when refused): a Recorded
            call's check (#1096). The body names the held step the page showed ({"held_step_id": id or null});
-           409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands
+           409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands; 409 REDO_WAITING
+           while Redo summary's new summary is still being written (nothing new to check yet)
     POST .../redo-summary  the same rule: Redo summary (#1098, GLOSSARY.md "Redo summary"). Clears Claude's summary
            and held step and resets the call's summary run so the summary worker asks Claude again at once, from
            the transcript as it is now. Allowed once the transcript was edited since Claude last summarised the call
@@ -70,6 +71,7 @@ HELD_CHANGED = "Claude's suggested next step changed after you opened this call.
 TRANSCRIPT_EMPTY = "The transcript can't be empty."
 HELD_SHAPE = "Send the step as {id, action, due_date}."
 EDIT_FIRST = "Fix the transcript first. Redo summary writes the summary again from the fixed transcript."
+REDO_WAITING = "Claude is writing a new summary. Check it when it comes."
 HELD_ACTION_MAX = 500      # the contact's next_step (contacts_service.TEXT_MAX), as the suggestion's Confirm
 
 
@@ -304,6 +306,17 @@ def delete_interaction(id: str, user: dict = Depends(auth.require_role())):
     return {"ok": True, "deleted": iid}
 
 
+def _own_call_for_update(conn, iid: int, user: dict):
+    """The entry `iid`, locked for this transaction, when `user` may change it (PATCH's rule: the person who logged
+    it, or an admin): Accept's and Redo summary's opening steps. 404 when it does not exist, 403 when not theirs."""
+    row = conn.execute("select id, contact_id, user_id from interactions where id = %s for update", (iid,)).fetchone()
+    if row is None:
+        raise errors.not_found(NO_INTERACTION)
+    if not auth.may_change_entry(user, row["user_id"]):
+        raise errors.forbidden(NOT_YOURS)
+    return row
+
+
 @router.post("/api/bd/interactions/{id}/accept")
 def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.current_user)):
     """Accept a Recorded call (#1096): it is checked, by this person, now, and Claude's held step is applied by
@@ -315,12 +328,7 @@ def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.curre
     iid = paging.path_id(id, NO_INTERACTION)
     body = paging.json_object(body)
     with db.connect() as conn:
-        row = conn.execute("select id, contact_id, user_id from interactions where id = %s for update",
-                           (iid,)).fetchone()
-        if row is None:
-            raise errors.not_found(NO_INTERACTION)
-        if not auth.may_change_entry(user, row["user_id"]):
-            raise errors.forbidden(NOT_YOURS)
+        row = _own_call_for_update(conn, iid, user)
         seen = body.get("held_step_id")
         if "held_step_id" not in body or (seen is not None and paging.as_id(seen) is None):
             raise errors.bad_request(fields={"held_step_id": SAY_THE_STEP})
@@ -331,6 +339,8 @@ def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.curre
             raise errors.conflict(NOTHING_TO_CHECK) from None
         except call_summary.StepChanged:
             raise errors.conflict(STEP_CHANGED) from None
+        except call_summary.RedoWaiting:
+            raise errors.conflict(REDO_WAITING) from None
         irow = svc.fetch_interaction_row(conn, iid)
         crow = svc.recompute_contact(conn, row["contact_id"])
     if out["bell"] is not None:
@@ -348,11 +358,7 @@ def redo_summary(id: str, user: dict = Depends(auth.current_user)):
     waits for its check again, and its new step is held until Accept."""
     iid = paging.path_id(id, NO_INTERACTION)
     with db.connect() as conn:
-        row = conn.execute("select id, user_id from interactions where id = %s for update", (iid,)).fetchone()
-        if row is None:
-            raise errors.not_found(NO_INTERACTION)
-        if not auth.may_change_entry(user, row["user_id"]):
-            raise errors.forbidden(NOT_YOURS)
+        _own_call_for_update(conn, iid, user)
         try:
             changed = call_summary.redo(conn, iid, user)
         except call_summary.NothingToCheck:

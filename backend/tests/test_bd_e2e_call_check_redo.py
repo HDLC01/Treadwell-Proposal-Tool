@@ -7,6 +7,8 @@ Chromium against the live app on the fixture seed:
     the new summary appears on the page by itself once the summary worker writes it, waiting for Accept with its
     new step held;
   * on an accepted call, Redo summary under the call puts it back to Waiting for you to check (open question 6);
+  * while Claude writes it the check box has no Accept (nothing new to check yet), and a page opened meanwhile
+    watches for it too;
   * someone who may not edit the call sees no Redo summary, and reads that a new summary is coming;
   * screenshots, desktop 1280 and phone 375, when TW_SHOTS names a folder (looked at by hand).
 
@@ -59,10 +61,15 @@ def test_fix_the_transcript_redo_summary_and_the_new_summary_appears(env, page_a
     expect(box.locator("[data-check-step]")).to_have_text("It comes with the summary.")
     expect(item.locator('[data-act="redo-summary"]')).to_have_count(0)     # pressed: no second one meanwhile
     expect(box).to_contain_text("Waiting for you to check")
+    expect(box.get_by_role("button", name="Accept")).to_have_count(0)    # nothing new to check yet
     shoot(pg, "redo-desktop-writing.png", box)
+    pg2, item2 = open_call(page_as, iid)                                 # another tab, opened meanwhile
+    expect(item2.locator("[data-check-summary]")).to_have_text("Claude is writing a new summary.")
     done = summarize(url, NEW_REPLY, monkeypatch)
     assert done["interaction_id"] == iid and done["step"] == "held", done
     expect(box.locator("[data-check-summary]")).to_have_text(NEW_SUMMARY, timeout=LANDS)   # by itself
+    expect(item2.locator("[data-check-summary]")).to_have_text(NEW_SUMMARY, timeout=LANDS)  # there too
+    expect(box.get_by_role("button", name="Accept")).to_be_visible()
     expect(box.locator("[data-check-step]")).to_have_text("Send Jayhawk the sealer spec sheet, Tue, Nov 17")
     expect(toasts(pg)).to_contain_text("Claude wrote a new summary. Check it, then accept.")
     expect(pg.locator("#cd-next")).not_to_contain_text("Jayhawk")          # held until Accept

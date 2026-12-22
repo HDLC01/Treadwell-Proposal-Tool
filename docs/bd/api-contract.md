@@ -1475,7 +1475,10 @@ that is not a Recorded call) is 409 `"That call has nothing to check."`; a missi
 holds another step than the one named (Claude's summary arrived, or was redone, or someone changed the step, after
 the page loaded), nothing is
 accepted: 409 `"Claude's suggested next step changed after you opened this call. Look at it again, then accept."`,
-and the page reads the contact again so the person sees the new step. A step nobody saw never lands.
+and the page reads the contact again so the person sees the new step. A step nobody saw never lands. While Redo
+summary's new summary is still being written (`check.redoing`, #1098) nothing is accepted either: 409 `"Claude is
+writing a new summary. Check it when it comes."` (a stale tab still showing the old summary, or a press before the
+page hid Accept); the check box shows no Accept meanwhile. A first summary may still be accepted before it arrives.
 
 The call is checked, by the caller, now, and Claude's held step is applied by **Option B** worked out at this
 moment, not when Claude answered (see "The call summary" below): with no person's step ahead it becomes the
@@ -2661,7 +2664,8 @@ again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summ
 008). A person's words written while Claude ran win, and a call whose run is still queued when a person writes
 its summary is marked done unchanged without asking Claude (#1098). A reply to a transcript a person changed while
 Claude ran is not written: the call is asked about again from the transcript as it is now (#1098). Redo summary
-(`POST /api/bd/interactions/{id}/redo-summary`) puts a call back in this queue. The logs name the call by id and a failure by its
+(`POST /api/bd/interactions/{id}/redo-summary`) puts a call back in this queue; a failure of an attempt that was
+already running when Redo reset the run is not counted, so the reset run keeps no attempts and no retry time. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
 
 ### Record a Call (#884)

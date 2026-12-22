@@ -237,6 +237,74 @@ def test_a_transcript_fixed_while_claude_runs_is_asked_about_again(summarised, b
     assert new["action"] == NEW["next_step"]["action"]
 
 
+def test_a_failure_from_a_run_redo_reset_does_not_bring_back_its_old_backoff(summarised, bd_db, bd_as_user):
+    """Claude was already running when Redo reset the call's run: that attempt's failure is about the run as it was,
+    so the reset run keeps no attempts and no retry time, and the worker asks Claude again at once."""
+    iid = summarised()
+    fixed(bd_as_user, iid)
+    ok(redo(bd_as_user(AVERY), iid))
+    bd_db.execute("update bd.call_summary_runs set attempts = 3 where interaction_id = %s", (iid,))
+    asked = []
+
+    def claude(user_input, system_prompt, model):
+        asked.append(user_input)
+        if len(asked) == 1:
+            # While Claude runs: Avery types her own summary and fixes the transcript again, then presses Redo.
+            ok(patch(bd_as_user(AVERY), iid, {"summary": "Avery's own words.",
+                                              "transcript": FIXED + " Prairie Ridge too."}))
+            assert ok(redo(bd_as_user(AVERY), iid))["changed"] is True
+            raise RuntimeError("claude CLI exited with code 1")
+        return NEW
+    done = tick(claude)
+    assert [d["result"] for d in done] == ["failed"], done
+    run = run_row(bd_db, iid)
+    assert (run["attempts"], run["next_at"], run["done_at"]) == (0, None, None), "the reset run is left as Redo made it"
+    assert [d["result"] for d in tick(claude)] == ["summarized"] and len(asked) == 2, "asked again at once"
+    assert "Prairie Ridge too." in asked[1]
+
+
+# ── Accept while Redo summary is being written ───────────────────────────────────────────────────
+REDO_WAITING = "Claude is writing a new summary. Check it when it comes."
+
+
+def test_accept_while_claude_writes_the_new_summary_is_refused_and_nothing_reaches_the_contact(
+        summarised, bd_db, bd_as_user, bells):
+    """The check box showed Accept beside "Claude is writing a new summary." (or a second tab still shows the old
+    summary): an Accept now would let Claude's new step reach the contact with nobody checking it."""
+    iid = summarised()
+    ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
+    on_contact = contact_step(bd_db, MARISA)
+    fixed(bd_as_user, iid)
+    ok(redo(bd_as_user(AVERY), iid))
+    for who in (AVERY, EMERY):
+        refused(bd_as_user(who).post(accept_path(iid), json={"held_step_id": None}), 409, REDO_WAITING)
+    row = check_row(bd_db, iid)
+    assert row["accepted_at"] is None and row["accepted_by"] is None, "nothing accepted"
+    tick(FakeClaude(NEW))
+    assert held(bd_db, iid)[0]["action"] == NEW["next_step"]["action"], "the new step is held"
+    assert contact_step(bd_db, MARISA) == on_contact, "nothing reached the contact"
+    assert bells == []
+    ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
+    assert contact_step(bd_db, MARISA)["next_step"] == NEW["next_step"]["action"]
+
+
+def test_accept_while_redo_waits_is_allowed_once_a_person_typed_the_summary(summarised, bd_db, bd_as_user):
+    """Their words win: nothing of Claude's is coming, so there is something to check again."""
+    iid = summarised()
+    fixed(bd_as_user, iid)
+    ok(redo(bd_as_user(AVERY), iid))
+    ok(patch(bd_as_user(AVERY), iid, {"summary": "Avery's own words."}))
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json={"held_step_id": None}))
+    assert got["changed"] is True and got["interaction"]["check"]["state"] == "checked"
+
+
+def test_accept_before_claudes_first_summary_still_works(calls, bd_db, bd_as_user):
+    """Only Redo's new summary is waited for: the first one may still be accepted before it arrives (#1096)."""
+    iid = calls(MARISA)
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json={"held_step_id": None}))
+    assert got["changed"] is True
+
+
 # ── Redo on an accepted call (open question 6) ───────────────────────────────────────────────────
 def test_redo_on_an_accepted_call_puts_it_back_to_waiting_and_holds_the_new_step(summarised, bd_db, bd_as_user,
                                                                                  bells):
