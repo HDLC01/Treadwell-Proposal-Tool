@@ -39,6 +39,12 @@ thread. The stamp file is not a cross-process lock; with a second worker process
   PVA_REFRESH_ENABLED  on | off   (default ON: it only reads Raken and the calendar, and writes
                                    nothing outside the tool)
 
+OVER BUDGET AND BEHIND (#978). After each daily run, and only the daily run, pva_alerts compares each
+listed job's flags with the flags last told and puts one Urgent alert on the bell when a flag is
+added (backend/pva_alerts.py, its own switches). A run that did not read Raken fresh fires nothing.
+Weekend runs are held, and every tick from Monday 7 AM Central tells the newest one
+(pva_alerts.release_held). "Refresh now" never fires an alert.
+
 Circular imports: this module never imports main; main starts it from a startup hook.
 """
 from __future__ import annotations
@@ -168,7 +174,18 @@ def run_once(now: Optional[datetime] = None) -> Dict[str, Any]:
     log.info("pva refresh: daily run done, %d project(s) listed, Raken numbers %s",
              len(body.get("projects") or []),
              "kept from an earlier read" if raken.get("stale") else "as read")
+    _alert(body, now)
     return body
+
+
+def _alert(body: Dict[str, Any], now: Optional[datetime]) -> None:
+    """Over budget and Behind on the bell (#978): only after this, the scheduled run. Never
+    raises."""
+    try:
+        import pva_alerts
+        pva_alerts.after_daily_run(body, now)
+    except Exception as exc:  # noqa: BLE001 - the refresh outcome stands either way
+        log.warning("pva refresh: the alerts were not compared (%s)", type(exc).__name__)
 
 
 def _tell_admin(day: str, now: Optional[datetime], line: str) -> None:
@@ -187,6 +204,11 @@ def _tell_admin(day: str, now: Optional[datetime], line: str) -> None:
 def _tick(now: Optional[datetime] = None) -> None:
     if not enabled():
         return
+    try:
+        import pva_alerts
+        pva_alerts.release_held(now)        # a held weekend read, from Monday 7 AM (#978)
+    except Exception as exc:  # noqa: BLE001 - the daily run still runs
+        log.warning("pva refresh: the weekend alerts were not looked at (%s)", type(exc).__name__)
     if not should_run(load_state(), now):
         return
     run_once(now)

@@ -110,6 +110,16 @@ services:
       # whatever .env says (not a ${...} value on purpose): staging's BD data holds RJ's real
       # contacts. Prod's compose file leaves it unset (on).
       - BELL_BD_MORNING_ENABLED=off
+      # Over budget and Behind on the bell (#978): after the 7:30 AM Daily refresh, an Urgent alert to
+      # the Company owner, the Estimating head and the job's Foreman (an email-only Foreman is emailed
+      # at once). OFF on staging unless switched on by hand; the Daily refresh is off here anyway, so
+      # check it with POST /api/bell/pva-alerts/run (admin), which answers only with BELL_WORKER_ONLY
+      # set. To check it: BELL_PVA_ALERTS_ENABLED=on and BELL_WORKER_ONLY=<the fixture users, and a
+      # fixture Foreman's email> in /opt/treadwell-staging/.env, up -d, "Refresh now" on Project
+      # Analytics, then the trigger; turn it off again after.
+      - BELL_PVA_ALERTS_ENABLED=${BELL_PVA_ALERTS_ENABLED:-off}
+      # And never without the fixture list (not a ${...} value on purpose, so .env cannot lift it).
+      - BELL_PVA_ALERTS_NEEDS_ONLY=on
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:
