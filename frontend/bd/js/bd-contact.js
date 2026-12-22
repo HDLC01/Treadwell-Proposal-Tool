@@ -1922,6 +1922,25 @@
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
   }
 
+  /** The foot's word on the next look (#1105): for an empty field that waits, the Central date after which the
+   *  Nightly search looks again (FindEmail's looks_again_email / _phone), led by "Nothing found yet." when a
+   *  finished search found nothing for it (nothing_found_email / _phone). A date already past (the contact waits
+   *  its turn) reads "on one of the coming nights". One line when both fields read the same, else one per field
+   *  ("Email: ", "Phone: "). Null for a field with no date. */
+  function findNextWords(date, nothing) {
+    if (!date) return null;
+    var when = date < S.today ? "on one of the coming nights." : "after " + monDay(date) + ".";
+    return (nothing ? "Nothing found yet. " : "") + "The nightly search looks again " + when;
+  }
+
+  function findNextHtml(f) {
+    var e = findNextWords(f.looks_again_email, f.nothing_found_email);
+    var p = findNextWords(f.looks_again_phone, f.nothing_found_phone);
+    function line(words) { return '<p class="cd-find-when cd-find-next">' + esc(words) + "</p>"; }
+    if (e && p && e !== p) return line("Email: " + e) + line("Phone: " + p);
+    return e || p ? line(e || p) : "";
+  }
+
   /** The box in Details, under Email (a named group, so the focus can land on it after Not them): nothing
    *  until a search has ended or found something. A search the Nightly search has open shows nothing of its
    *  own (#1103: the page does not watch it); its results show the next time the contact is read. */
@@ -1937,7 +1956,7 @@
       lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
     }
     var list = details.length ? '<ul class="cd-find-list">' + details.map(findItemHtml).join("") + "</ul>" : "";
-    var when = f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) + "</p>" : "";
+    var when = (f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) + "</p>" : "") + findNextHtml(f);
     return '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
       lines + list + (when ? '<div class="cd-find-foot">' + when + "</div>" : "") + "</div>";
   }

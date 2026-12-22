@@ -569,6 +569,43 @@ def test_the_found_box_is_a_named_group_under_email_with_its_searched_on_date_an
     assert 'data-act="find-use"' in det and 'data-act="find-not-them"' in det
 
 
+FIND_NOTHING = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-11-04")
+NOTHING_YET = "Nothing found yet. "
+AGAIN = NOTHING_YET + "The nightly search looks again after "
+LATER = "The nightly search looks again after "
+SOON = "The nightly search looks again on one of the coming nights."
+
+
+@pytest.mark.parametrize("email, phone, nothing, lines", [
+    ("2027-02-02", None, (True, False), [AGAIN + "Feb 2, 2027."]),
+    (None, "2026-12-30", (False, True), [AGAIN + "Dec 30."]),
+    ("2027-02-02", "2027-02-02", (True, True), [AGAIN + "Feb 2, 2027."]),   # one line for one date
+    ("2027-01-18", "2026-12-30", (True, True), ["Email: " + AGAIN + "Jan 18, 2027.", "Phone: " + AGAIN + "Dec 30."]),
+    (None, None, (False, False), []),
+    # Failed tries alone, or a found value a person cleared: a date, but nothing says nothing was found.
+    ("2027-02-02", None, (False, False), [LATER + "Feb 2, 2027."]),
+    ("2027-02-02", "2027-02-02", (True, False), ["Email: " + AGAIN + "Feb 2, 2027.", "Phone: " + LATER + "Feb 2, 2027."]),
+    # The date has passed while the contact waits its turn (the page's today is Nov 4); today itself still reads.
+    ("2026-11-03", None, (True, False), [NOTHING_YET + SOON]),
+    ("2026-11-04", None, (True, False), [AGAIN + "Nov 4."]),
+    ("2026-11-03", "2026-10-01", (True, True), [NOTHING_YET + SOON]),         # the same words: one line
+    ("2026-11-03", "2026-10-01", (True, False), ["Email: " + NOTHING_YET + SOON, "Phone: " + SOON]),
+], ids=["email", "phone", "same-date", "two-dates", "none", "not-nothing", "same-date-mixed", "passed", "today",
+        "both-passed", "both-passed-mixed"])
+def test_the_foot_says_when_the_nightly_search_looks_again(tmp_path, email, phone, nothing, lines):
+    """#1105: FindEmail's looks_again_email / _phone and nothing_found_email / _phone, under "Searched on", in the
+    foot's own small words: one line when both fields would read the same, else one line each."""
+    find = dict(FIND_NOTHING, looks_again_email=email, looks_again_phone=phone, nothing_found_email=nothing[0],
+                nothing_found_phone=nothing[1])
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(find, {"email": None}),
+                             name="hf-again-%s-%s-%s-%s" % (email, phone, nothing[0], nothing[1]))
+    det = details_of(html)
+    foot = det[det.index('<div class="cd-find-foot">'):]
+    got = re.findall(r'<p class="cd-find-when cd-find-next">([^<]*)</p>', foot)
+    assert got == lines
+    assert '<p class="cd-find-when">Searched on Nov 4</p>' in foot
+
+
 def test_a_bd_manager_reads_the_box_with_no_buttons(tmp_path):
     out, html = contact_page(tmp_path, "manager", responses=find_responses(FIND_DONE, {"email": None}), name="hf-mgr")
     det = details_of(html)
