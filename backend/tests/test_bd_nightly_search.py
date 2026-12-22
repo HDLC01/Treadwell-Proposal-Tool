@@ -827,6 +827,8 @@ def test_only_a_company_line_is_skipped_never_the_persons_own_line(reason, compa
 
 # Prod, 2026-12-22: Claude's reasons name an own line only to say there is none. "No direct line" is not the
 # person's own line, so the office number stays a found detail; a real own line (direct, cell, an extension) wins.
+# Accepted miss, the safe way: a "no" about something else earlier in the clause ("Listed with no title as her
+# direct line beside the main number") also skips. The number stays a found detail a person can still pick.
 @pytest.mark.parametrize("reason, company", [
     ("General office line for the apartment community; no direct personal line listed", True),
     ("The main office number; no direct line is listed for her.", True),
@@ -844,8 +846,45 @@ def test_only_a_company_line_is_skipped_never_the_persons_own_line(reason, compa
     ("No cell listed, but her direct line is on the team page beside the main number.", False),
     ("No cell, direct line to her desk, beside the main number.", False),
     ("No cell but her direct line is listed beside the main number.", False),
-    ("Listed with no title in her email signature as her direct line beside the main number.", False),
     ("Not the main office number: her own line.", False),
+    # The "not" comes after the own-line word.
+    ("Main office line; direct line not listed.", True),
+    ("Main office line; a direct line is not listed.", True),
+    ("Main office line; her direct line isn't published.", True),
+    ("The company's main number; a direct number for her was not found.", True),
+    ("Main number only. Direct line: none listed.", True),
+    ("Main office line; direct line unavailable.", True),
+    ("Main office line; no direct line.\nHer cell is not listed.", True),
+    # A list of own-line words shares one "no".
+    ("Main office line; no direct, cell, or mobile line", True),
+    ("Main office number for the company, with no direct, cell or personal number shown for her", True),
+    ("Main office line, not a direct or a personal or a mobile line", True),
+    ("Main office line; she has no listed direct line or cell.", True),
+    # Other ways to say there is none.
+    ("General company number - neither a direct nor a cell number is listed", True),
+    ("General office line; nothing direct listed.", True),
+    ("Main office line rather than a direct line.", True),
+    ("Main office line instead of her cell.", True),
+    ("Main office line; lacks a direct line.", True),
+    ("Main office line; unable to find a direct line.", True),
+    # A plain office line is a company line too.
+    ("Office line for the apartment community; no direct personal line listed", True),
+    ("Office number on the leasing page; no direct line listed", True),
+    ("Leasing office phone; no direct line listed", True),
+    ("The property's phone number; no direct line listed", True),
+    # Real own lines still win.
+    ("Direct line, not the main office.", False),
+    ("Cell, not the office number.", False),
+    ("Main office: no; her cell: yes.", False),
+    ("Not the main office line; this is her direct line.", False),
+    ("Not the main line but her direct line.", False),
+    ("Her direct line (not the main office number).", False),
+    ("Not the main number, her cell.", False),
+    ("Not a general office number - her direct extension", False),
+    ("Main line ext. 214 for Jane.", False),
+    ("No main office number listed; this is her cell.", False),
+    ("Her personal cell; not the company line.", False),
+    ("Her office line, on the team page.", False),
 ])
 def test_a_negated_own_line_does_not_save_an_office_line(reason, company):
     """Settled question 16: "no direct line" says the number is NOT the person's own, so it does not cancel a main line."""

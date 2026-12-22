@@ -157,14 +157,22 @@ GENERIC_LOCAL_PARTS = frozenset({
 })
 # ... and a phone Claude's reason calls a company line (company_line()): the mark SYSTEM_PROMPT asks for, else
 # the company's own words for one, unless the reason says the number is the person's own line. An own-line word
-# with a no, not, without or n't in the four words before it, in the same clause, says there is NO own line
-# ("no direct personal line listed", prod 2026-12-22), so it does not count.
+# does not count when its clause says there is none (prod 2026-12-22: "no direct personal line listed"): a
+# NEGATION word anywhere before it in the clause, or a MISSING word after it ("direct line not listed"). A
+# clause ends at . ; ! ? ( ), a dash, "but", or a comma, except a comma inside a list of own-line words ("no
+# direct, cell, or mobile line"). A colon ends it looking back only ("Direct line: none listed"). This leans
+# toward skipping: a wrong skip leaves the number as a found detail; a wrong fill saves an office line.
+_OWN_WORD = r"(?:direct|cell|cellphone|mobile|personal|extension|ext)"
 COMPANY_LINE_MARK = re.compile(r"^\W*company line\b", re.I)
-OWN_LINE = re.compile(r"\b(?:direct|cell|cellphone|mobile|personal|extension|ext)\b|\b(?:her|his|their) own\b", re.I)
-NEGATION = re.compile(r"\b(?:no|not|without|never|nor|none)\b|n['\u2019]t\b", re.I)
-CLAUSE_BREAK = re.compile(r"[.;:,!?()]|\bbut\b", re.I)
+OWN_LINE = re.compile(rf"\b{_OWN_WORD}\b|\b(?:her|his|their) (?:own|office)\b", re.I)
+NEGATION = re.compile(
+    r"\b(?:no|not|without|never|neither|nor|none|nothing|lacks?|lacking|unable|rather|instead)\b|n['\u2019]t\b", re.I)
+MISSING = re.compile(r"\b(?:none|unavailable|unlisted|missing)\b"
+                     r"|(?:\bnot|n['\u2019]t)\s+(?:\w+\s+)?(?:listed|found|shown|published|given|available)\b", re.I)
+CLAUSE_BREAK = re.compile(r"[.;!?()\u2013\u2014]|\s-\s|\bbut\b"
+                          rf"|,(?!\s*(?:(?:or|and|nor)\s+(?:an?\s+)?{_OWN_WORD}\b|{_OWN_WORD}\s*(?:,|or\b|and\b)))", re.I)
 MAIN_LINE = re.compile(
-    r"\b(?:main|company|general|corporate|headquarters|hq|toll[- ]free)\b(?:\W+\w+){0,2}?\W+"
+    r"\b(?:main|company|general|corporate|headquarters|hq|toll[- ]free|office|leasing|property)\b(?:\W+\w+){0,2}?\W+"
     r"(?:line|number|phone)\b|\bswitchboard\b|\bfront[- ]desk\b|\breception(?:ist)?\b", re.I)
 OPEN_STATES = ("queued", "running")
 MAX_RESULTS = 10            # kept from one run, at most
@@ -629,9 +637,12 @@ def company_line(reason: str | None) -> bool:
 
 def _own_line(text: str) -> bool:
     """The reason names the person's own line, and not to say there is none ("no direct line")."""
+    breaks = [b.span() for b in CLAUSE_BREAK.finditer(text)]   # on the whole text: a list comma looks ahead
     for m in OWN_LINE.finditer(text):
-        before = CLAUSE_BREAK.split(text[:m.start()])[-1].split()[-4:]
-        if not NEGATION.search(" ".join(before)):
+        start = max([e for s, e in breaks if e <= m.start()], default=0)
+        end = min([s for s, e in breaks if s >= m.end()], default=len(text))
+        before, after = text[start:m.start()].split(":")[-1], text[m.end():end]
+        if not NEGATION.search(before) and not MISSING.search(after):
             return True
     return False
 
