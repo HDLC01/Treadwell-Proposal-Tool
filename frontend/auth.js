@@ -1158,6 +1158,9 @@
         '</span><span class="tw-notif-body">' + esc(c.body || "") + '</span>' + more + '</span>' +
         '<span class="tw-notif-time">' + esc(c.time_label || "") + '</span></a>' +
         (theirs ? '<div class="tw-notif-acts">' +
+          // Handled (#975): a Customer question answered by phone, so it stops waiting for a reply.
+          (c.handle ? '<button type="button" class="tw-notif-handled" data-card="' + id +
+                      '">Handled</button>' : "") +
           (c.unread ? '<button type="button" class="tw-notif-read" data-card="' + id +
                       '">Mark read</button>' : "") +
           '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
@@ -1203,6 +1206,18 @@
         b.addEventListener("click", (e) => { e.stopPropagation(); readCard(b.dataset.card, false); }));
       list.querySelectorAll(".tw-notif-dismiss").forEach((b) =>
         b.addEventListener("click", (e) => { e.stopPropagation(); dismissCard(b.dataset.card); }));
+      list.querySelectorAll(".tw-notif-handled").forEach((b) =>
+        b.addEventListener("click", (e) => { e.stopPropagation(); handledCard(b.dataset.card); }));
+    }
+    /** Handled: the question is dealt with, for everyone it went to (the server reads the
+     *  question and its escalation and never raises it again). Any other line on the card stays
+     *  as it was, so the card is not guessed read here: the bell asks the server how it stands. */
+    function handledCard(id) {
+      const c = cards.find((x) => x.id === id);
+      if (c) c.handle = false;
+      closeHere(id);
+      renderList();
+      post("/api/bell/handled", { card: id }).then(() => check(true));
     }
     function readCard(id, leaving) {
       const c = cards.find((x) => x.id === id);
@@ -1672,14 +1687,15 @@ text-transform:uppercase;color:var(--tw-ink-v);}
 .tw-notif-test{display:inline-block;margin-left:4px;padding:0 5px;border-radius:4px;font-size:10px;
 font-weight:700;background:var(--tw-surf-high);color:var(--tw-ink-v);vertical-align:1px;}
 .tw-notif-acts{display:flex;gap:6px;justify-content:flex-end;padding:0 10px 8px 38px;}
-.tw-notif-read,.tw-notif-dismiss{border:none;background:none;cursor:pointer;color:var(--tw-ink-v);
+.tw-notif-read,.tw-notif-dismiss,.tw-notif-handled{border:none;background:none;cursor:pointer;color:var(--tw-ink-v);
 font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:6px 8px;border-radius:6px;min-height:28px;}
-.tw-notif-read:hover,.tw-notif-dismiss:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
-.tw-notif-read:focus-visible,.tw-notif-dismiss:focus-visible,.tw-notif-item:focus-visible{
+.tw-notif-read:hover,.tw-notif-dismiss:hover,.tw-notif-handled:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
+.tw-notif-handled{color:var(--tw-red-dark);}
+.tw-notif-read:focus-visible,.tw-notif-dismiss:focus-visible,.tw-notif-handled:focus-visible,.tw-notif-item:focus-visible{
 outline:2px solid var(--tw-red);outline-offset:1px;}
 /* the panel's buttons sit a few pixels apart: 44px on a phone, after the rules above so it wins */
 @media (max-width:767px){
-.tw-notif-view,.tw-notif-read,.tw-notif-dismiss,.tw-notif-close{min-height:44px;}
+.tw-notif-view,.tw-notif-read,.tw-notif-dismiss,.tw-notif-handled,.tw-notif-close{min-height:44px;}
 .tw-notif-close{min-width:44px;}
 }
 /* Urgent (#971): an unread Urgent card is pinned in its own group above Today, and red */

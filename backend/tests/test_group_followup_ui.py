@@ -9,19 +9,17 @@ without a tick, a reason and a note.
 EXECUTED, not read: backend/tests/js/group-followup-harness.js runs the real followupTaskHtml,
 followupDecisionHtml, wireFuDecision, fuDecide and fuSettle out of portal.js with only the network,
 the dialog and the repaint stubbed. Since 2026-10-28 the worker emails the customer itself, so the
-decision is the only follow-up task the drawer draws. The bell half is notifications.py, called directly.
+decision is the only follow-up task the drawer draws. The bell half is the portal's outbox since #975
+(each "Decide the other scopes" reminder is its own row): test_bell_questions_chasing.py.
 """
 import json
 import pathlib
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
-
 import pytest
 
 import main
-import notifications as n
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -207,95 +205,3 @@ def test_the_follow_ups_page_names_what_the_group_surface_writes(out):
                               "scope_decision": "Decide the other scopes",
                               "resume": "Kept chasing the other scopes"}
 
-
-# ── the bell ──────────────────────────────────────────────────────────────────
-NOW = datetime(2026, 10, 25, 15, 0, tzinfo=timezone.utc)
-GROUP_TASK = {"id": "g1", "proposal_id": "home", "link_proposal_id": "s2",
-              "project_name": "Acme Labs", "label": "Check-in", "stage": "pre",
-              "due_at": "2026-10-25T12:00:00Z", "scope_group": "grp-1",
-              "scopes": [{"proposal_id": "home", "label": "Breakroom", "status": "sent"},
-                         {"proposal_id": "s2", "label": "Lab 1", "status": "viewed"},
-                         {"proposal_id": "s3", "label": "Lab 2", "status": "sent"}]}
-# The portal's link_proposal_id for a decision task is FRESH (round 3): the first listed sibling
-# that is still open, here Lab 1.
-DECISION_TASK = {"id": "d1", "proposal_id": "s1", "link_proposal_id": "s2",
-                 "project_name": "Acme Labs", "label": "Decide the other scopes",
-                 "stage": "decision", "due_at": "2026-10-25T12:00:00Z", "scope_group": "grp-1",
-                 "approved_scope": {"proposal_id": "s1", "label": "Breakroom"},
-                 "scopes": [{"proposal_id": "s2", "label": "Lab 1", "status": "sent"}]}
-
-
-def _bell(monkeypatch, *tasks):
-    monkeypatch.setattr(n, "_now", lambda: NOW)
-    return {r["id"]: r for r in n._followup_task_notifications({"followup_tasks": list(tasks)})}
-
-
-@pytest.mark.parametrize("task", [
-    GROUP_TASK,
-    {"id": "t1", "proposal_id": "p1", "project_name": "Nearman Creek", "label": "Second nudge",
-     "due_at": "2026-10-23T12:00:00Z"},
-    {"id": "t2", "proposal_id": "p1", "project_name": "Nearman Creek", "label": "Deposit reminder",
-     "stage": "deposit", "due_at": "2026-10-23T12:00:00Z", "scope_group": None, "scopes": []},
-], ids=["group-reminder", "ordinary", "deposit"])
-def test_a_cadence_reminder_never_rings(monkeypatch, task):
-    """2026-10-28: the worker emails the customer itself, so a reminder task left over from remind
-    mode is nobody's job. Mutation: drop the stage check in _followup_task_notifications."""
-    assert _bell(monkeypatch, task) == {}
-
-
-def test_the_bell_says_what_a_decision_task_is(monkeypatch):
-    row = _bell(monkeypatch, DECISION_TASK)["fut:d1"]
-    assert row["body"] == "Decide the other scopes: Acme Labs"
-    assert row["link"] == "/portal.html?open=s2&sec=followup"
-
-
-def test_a_decision_task_opens_a_sibling_not_the_approved_scope_chasing_its_deposit(monkeypatch):
-    # The approved scope raised its own deposit task after the decision (a higher id, no
-    # scope_group): the portal's row query shows that scope only its newest open task, so its
-    # drawer has no decision card. The portal names a still-open sibling for the decision.
-    deposit = {"id": "d2", "proposal_id": "s1", "link_proposal_id": "s1",
-               "project_name": "Acme Labs", "label": "Deposit reminder", "stage": "deposit",
-               "due_at": "2026-10-25T13:00:00Z", "scope_group": None, "scopes": []}
-    rows = _bell(monkeypatch, dict(DECISION_TASK, scopes=[
-        {"proposal_id": "s2", "label": "Lab 1", "status": "sent"},
-        {"proposal_id": "s3", "label": "Lab 2", "status": "viewed"}]), deposit)
-    assert rows["fut:d1"]["link"] == "/portal.html?open=s2&sec=followup"
-    assert "fut:d2" not in rows, "a deposit reminder task rang the bell"
-
-
-def test_a_decision_task_opens_the_sibling_the_portal_names_now(monkeypatch):
-    """Round 3: Lab 1 was closed lost after the decision task was raised, so its detail.scopes still
-    lists it first. The portal's FRESH link_proposal_id names Lab 2, the first sibling still open,
-    and the bell opens that one rather than the closed scope listed first."""
-    row = _bell(monkeypatch, dict(DECISION_TASK, link_proposal_id="s3", scopes=[
-        {"proposal_id": "s2", "label": "Lab 1", "status": "sent"},
-        {"proposal_id": "s3", "label": "Lab 2", "status": "viewed"}]))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s3&sec=followup"
-
-
-def test_a_decision_task_with_no_open_sibling_opens_the_approved_scope_the_portal_names(monkeypatch):
-    """Every listed sibling is closed: the portal falls back on the approved scope, and so does the
-    bell, instead of opening a closed scope."""
-    row = _bell(monkeypatch, dict(DECISION_TASK, link_proposal_id="s1"))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s1&sec=followup"
-
-
-def test_an_older_portal_without_the_link_opens_the_first_listed_sibling(monkeypatch):
-    task = {k: v for k, v in DECISION_TASK.items() if k != "link_proposal_id"}
-    row = _bell(monkeypatch, dict(task, scopes=[
-        {"proposal_id": "s1", "label": "Breakroom", "status": "approved"},
-        {"proposal_id": "s2", "label": "Lab 1", "status": "sent"},
-        {"proposal_id": "s3", "label": "Lab 2", "status": "viewed"}]))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s2&sec=followup"
-    row = _bell(monkeypatch, dict(task, scopes=[]))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s1&sec=followup"
-
-
-def test_a_decision_task_with_no_sibling_listed_keeps_the_portals_link(monkeypatch):
-    row = _bell(monkeypatch, dict(DECISION_TASK, link_proposal_id="s1", scopes=[]))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s1&sec=followup"
-
-
-def test_a_link_id_never_escapes_its_query_value(monkeypatch):
-    row = _bell(monkeypatch, dict(DECISION_TASK, link_proposal_id="s2&sec=x#y"))["fut:d1"]
-    assert row["link"] == "/portal.html?open=s2%26sec%3Dx%23y&sec=followup"

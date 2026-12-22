@@ -22,7 +22,7 @@ No reads and no writes here: callers pass what they already hold.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import drafts
@@ -63,6 +63,63 @@ def in_office_hours(now: Optional[datetime] = None) -> bool:
     """Is `now` (default: the real clock) inside Central office hours?"""
     local = biz_now(now)
     return local.weekday() < 5 and OFFICE_OPENS <= local.hour < OFFICE_CLOSES
+
+
+def _opening(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, OFFICE_OPENS, tzinfo=biz_tz())
+
+
+def add_office_hours(start: datetime, hours: float) -> datetime:
+    """The moment `hours` office hours after `start`, in Central (#975: a Customer question
+    unanswered for 4 office hours). Time outside office hours does not count: a question at
+    4:30 PM Friday has used half an hour by closing and reaches 4 hours at 10:30 AM Monday, and
+    one at 7 PM Friday starts counting at 7 AM Monday. Office hours are wall-clock hours in
+    Central, so a daylight-saving change (at 2 AM, outside them) moves nothing."""
+    at = biz_now(start)
+    left = timedelta(hours=hours)
+    while True:
+        day = at.date()
+        if at.weekday() >= 5 or at.hour >= OFFICE_CLOSES:
+            nxt = day + timedelta(days=1)
+            while nxt.weekday() >= 5:
+                nxt += timedelta(days=1)
+            at = _opening(nxt)
+            continue
+        if at.hour < OFFICE_OPENS:
+            at = _opening(day)
+        closing = datetime(day.year, day.month, day.day, OFFICE_CLOSES, tzinfo=biz_tz())
+        room = closing - at
+        if left <= room:
+            return at + left
+        left -= room
+        at = closing
+
+
+# Quiet hours (GLOSSARY.md, decision 9 on #967; #976): a weekday 8 PM to 7 AM Central, and the whole
+# weekend, Friday 8 PM to Monday 7 AM. The bell's own Urgent email waits them out, and so do the
+# portal's staff emails about a Customer's message (its held-email queue). The bell row always
+# shows the real time.
+QUIET_FROM, QUIET_UNTIL = 20, 7
+
+
+def in_quiet_hours(now: Optional[datetime] = None) -> bool:
+    """Is `now` inside quiet hours, in Central?"""
+    local = biz_now(now)
+    return local.weekday() >= 5 or local.hour >= QUIET_FROM or local.hour < QUIET_UNTIL
+
+
+def after_quiet_hours(when: datetime) -> datetime:
+    """`when` itself outside quiet hours, else the next weekday 7 AM Central after it. A wall-clock
+    time in Central, so a daylight-saving change in the night moves nothing."""
+    if not in_quiet_hours(when):
+        return when
+    local = biz_now(when)
+    day = local.date()
+    if local.hour >= QUIET_UNTIL or local.weekday() >= 5:
+        day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return datetime(day.year, day.month, day.day, QUIET_UNTIL, tzinfo=biz_tz())
 
 
 def to_central(stamp: Any) -> Optional[datetime]:

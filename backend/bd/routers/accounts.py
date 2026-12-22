@@ -56,6 +56,10 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
                    maintenance people (the contacts_summary view, migration 011, holds the rule).
   * account_owner  the account's owner (UserRef or null, below): on the BD tab the row's `owner`; on the
                    Maintenance tab the BD tab's owner when the account has BD people too.
+  * return_weeks   every salesperson's return week at the company (#1108, bd/return_weeks.py: Custom
+                   cadence's "Back on This Week the week of <date>"), soonest first, each naming whose list
+                   it is on; [] when there is none. Change and Clear: PUT .../accounts/{id}/return-week
+                   (bd/routers/account_return_week.py).
 
 NO STARS (#1010, 2026-12-15). Accounts have no star: the old star routes are gone, and the
 companies.starred_by / starred_at columns (migration 012) stay in the table, read by nothing, until a
@@ -69,7 +73,7 @@ above) or a BD admin sets or clears it; any other salesperson is 403, every othe
 door. Only an account with a maintenance person who is not archived has one (else 409, as a move to BD
 says). A date that is not a Monday is stored as the Monday of its week. The account is on no list before
 its start week: each open maintenance follow-up of its people on this week's list, or on a later one
-before the start week (next week's, once the Friday run has made it), comes off as "Not this week" does;
+before the start week (next week's, once the Friday run has made it), comes off as a row taken off this week does (snoozed);
 nothing is added to any list mid-week (#859), so clearing it or moving it earlier waits for a Friday
 list. Locks as a company move does (the company, its people, then weekly.lock_lists). One event, kind
 "start_week_set", by the caller, no contact: {"company_id", "from", "to" (dates or null), "tasks_off":
@@ -79,7 +83,7 @@ MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never th
 changes every person of the other category at that company (archived people too, so the company is
 one category throughout) and nothing else, and takes effect at once:
   * to maintenance: each person's open BD call on this week's list (or on next week's, once the Friday
-    run has made it) comes off, as a "Not this week" does (status snoozed). Nothing is added to any
+    run has made it) comes off, as a row taken off this week does (status snoozed). Nothing is added to any
     list mid-week (Hanz, 2026-12-02, #859): logged calls still count and the list is never refilled. A
     person whose maintenance follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days
     or more since the last follow-up, or never followed up) waits for the next Friday batch, where
@@ -144,7 +148,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, done_tab, errors, paging, recordings, serialize, web, weekly
+from .. import (appsettings, auth, bizdate, company_facts, db, done_tab, errors, paging, recordings, return_weeks,
+               serialize, web, weekly)
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
                                 account_owner_refs, account_owners, default_frequency, delete_check,
@@ -214,10 +219,11 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int, me: dict 
     ids = [r["id"] for r in rows]
     owners = account_owners(conn, ids, category)
     owner_of = account_owner_refs(conn, ids)
+    back = return_weeks.for_companies(conn, ids)
     items = []
     for r in rows:
         owner, others, people = owners[r["id"]]
-        items.append(serialize.account(r, category, owner, others, people, owner_of[r["id"]]))
+        items.append(serialize.account(r, category, owner, others, people, owner_of[r["id"]], back.get(r["id"])))
     return int(total), items
 
 
@@ -342,7 +348,7 @@ def _lock_company(conn, company_id) -> dict:
 
 def _take_off(conn, contact_ids: list, kinds: tuple, today, before=None) -> list:
     """Each open task of `kinds` for these people on this week's list or a later one (with `before`, a
-    Monday: only on the lists of weeks before it) comes off, as "Not this week" does (snoozed until the
+    Monday: only on the lists of weeks before it) comes off, as a row taken off this week does (snoozed until the
     Monday after its week). Returns their ids."""
     rows = conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7"

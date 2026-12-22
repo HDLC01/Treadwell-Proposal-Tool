@@ -259,8 +259,9 @@
 .bd-app .btn-tertiary:hover, .bd-app .btn-ghost:hover { background: var(--bd-recessed); border-color: transparent; color: var(--bd-link-hover); }
 .bd-app .btn-danger { background: var(--bd-card); border-color: var(--bd-danger-edge); color: var(--bd-danger); }
 .bd-app .btn-danger:hover { background: var(--bd-danger-bg); border-color: var(--bd-danger); color: var(--bd-danger); }
-/* Done and Not this week (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?"):
-   green for Done, bronze for Not this week. Tinted, not filled, so Call stays the page's one filled button. */
+/* Done and Custom cadence (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?";
+   Custom cadence took Not this week's place and colour, #1107): green for Done, bronze for Custom cadence.
+   Tinted, not filled, so Call stays the page's one filled button. */
 .bd-app .btn-ok { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); color: var(--bd-ok); }
 .bd-app .btn-ok:hover { background: var(--bd-ok-bg); border-color: var(--bd-ok); color: var(--bd-ok); }
 .bd-app .btn-ok:active { background: var(--bd-ok); border-color: var(--bd-ok); color: var(--bd-white); }
@@ -547,6 +548,17 @@
   .bd-app .dialog.is-open { transform: none; }
   .bd-app .dialog-actions .btn { flex: 1 1 auto; }
 }
+/* The Custom cadence picker (#1107, BD.customCadence): four choices two by two, each with the week it
+   means, then a date. Every control keeps the 44px touch height. */
+.bd-app .cc-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.bd-app .cc-choice { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 8px 12px; white-space: normal; text-align: left; }
+.bd-app .cc-word { font-size: 15px; font-weight: 600; }
+.bd-app .cc-when { font-size: 13px; font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .cc-date { display: flex; gap: 8px; }
+.bd-app .cc-date .input { flex: 1 1 auto; min-width: 0; }
+.bd-app .cc-date .btn { flex: none; }
+.bd-app .cc-hint { margin: 6px 0 0; font-size: 12px; color: var(--bd-ink-2); }
+.bd-app .cc-err { margin: 6px 0 0; font-size: 13px; color: var(--bd-danger); }
 .bd-app .menu {
   position: absolute; z-index: var(--bd-z-menu); min-width: 220px; padding: 6px; background: var(--bd-card);
   border: 1px solid var(--bd-line); border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu);
@@ -702,6 +714,8 @@
   .bd-app .wk-person.has-uphone.has-del.no-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
   .bd-app .wk-person.has-uphone .wk-p-subphone { display: none; }
   .bd-app .wk-person.has-uphone .wk-p-uphone { display: block; grid-area: uph; min-width: 0; }
+  /* Results waiting (#1104): "Found, pick one" goes under the name, out of the Call cell. */
+  .bd-app .wk-person.has-uphone .wk-p-acts .rw-link { display: none; }
 }
 @container ct-list (max-width: 759.98px) {
   .bd-app .ct-person.has-uphone .ct-p-sub-phone { display: none; }
@@ -712,7 +726,19 @@
 /* A "Call <number>" button on an Unconfirmed phone (settled question 20): the warning icon after the words. */
 .bd-app .unc-call { display: inline-flex; align-items: center; margin-left: 2px; }
 .bd-app .unc-call .tw-ico { width: 16px; height: 16px; }
+/* Results waiting (#1104, spec #1102 S1; BD.waiting in bd-shared.js): an empty email or phone with results left
+   to pick. The Unconfirmed value's caution style, as a link with the warning icon and its words ("Found on the
+   web, pick one" to the results box; "Found, pick one" to the contact page), so it never rests on colour. */
+.bd-app a.rw-link, .bd-app a.rw-link:visited { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box;
+  padding: 2px 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn);
+  box-shadow: inset 0 0 0 1px rgba(122, 92, 0, .35); font-weight: 600; text-decoration: underline; text-underline-offset: 2px;
+  vertical-align: middle; }
+.bd-app a.rw-link:hover { color: var(--bd-ink); }
+.bd-app a.rw-link:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 1px; }
+.bd-app a.rw-link .tw-ico { flex: none; width: 16px; height: 16px; }
+.bd-app .rw-text { min-width: 0; overflow-wrap: break-word; }      /* a narrow cell wraps the words, never cuts them */
 @media (max-width: 767px) {
+  .bd-app a.rw-link { min-height: var(--bd-hit); }
   .bd-app .unc-sign { width: var(--bd-hit); height: var(--bd-hit); min-width: 44px; min-height: 44px; }
   .bd-app .unc-val { padding-right: 10px; }
   .bd-app .unc-pop-acts .btn { flex: 1 1 140px; }
@@ -970,7 +996,9 @@
 .bd-app .wk-next-line { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-stays { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
 .bd-app .wk-next-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
-.bd-app .wk-next-acts-end { display: contents; }
+/* Custom cadence, Done and More stay one group (#1107: "Custom cadence" is wider than the old "Not this
+   week"): beside Call while they fit, else together on the next line, never split over two. */
+.bd-app .wk-next-acts-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .bd-app .wk-call { white-space: nowrap; }
 .bd-app .wk-next-phone { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-side { display: none; flex-direction: column; gap: 4px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--bd-line); font-size: 13px; }
@@ -1017,6 +1045,22 @@
 .bd-app .wk-co-body { padding: 4px 16px 12px 60px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
+/* "Email to write" (#991): a company whose No-answer email is due and not saved. One line under the row's head,
+   in line with the company's name, the bronze pill and the owner's one button (Write the email, Add an email,
+   Connect Gmail, ...) or the words why nothing can be pressed. On Next up it sits above the buttons; on a done or
+   taken-off row, under its outcome. A phone gives the button the rest of the line. */
+.bd-app .wk-na { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 16px 12px 60px; }
+.bd-app .wk-na .pill { margin: 0; }
+.bd-app .wk-na-btn { min-width: 0; white-space: normal; text-align: center; }
+.bd-app .wk-na-why { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
+.bd-app .wk-next-main > .wk-na { padding: 0; margin-top: 12px; }
+.bd-app .wk-list .wk-row.wk-done-row.has-na { grid-template-areas: "av who undo" "av outcome undo" ". na na"; }
+.bd-app .wk-done-row > .wk-na { grid-area: na; padding: 4px 0 0; }
+@media (max-width: 767px) {
+  .bd-app .wk-na { padding: 0 12px 12px 58px; }
+  .bd-app .wk-na .wk-na-btn { flex: 1 1 160px; }
+  .bd-app .wk-next-main > .wk-na { padding: 0; }
+}
 /* a person on a row (opened, or under Next up). Their primary star (#1015) heads the line, left of the avatar and
    name; a same-width gap where there is none, so the names line up.
    The opened row's left padding leaves room for it, so the names stay where they were. */
@@ -1064,7 +1108,7 @@
 .bd-app .wk-nowrap { white-space: nowrap; }
 .bd-app .wk-pill .pill { margin: 4px 0 2px; height: 24px; font-size: 12px; }
 .bd-app .wk-pill .pill + .pill { margin-left: 4px; }
-/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Not this week, Done and More,
+/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Custom cadence, Done and More,
    never a Call (each person inside the row has their own). Under a 720px list (every phone) they are
    icons named for the company (aria-label): a column of them beside the company under 520, a row from
    520; from 720 up, a row with their words. From 720 their column is at least 286px, their width in the
@@ -1158,6 +1202,7 @@
 @container wk-main (min-width: 520px) {
   .bd-app .wk-list .wk-row.wk-done-row { grid-template-columns: 40px minmax(0, 1fr) auto auto; grid-template-areas: "av who outcome undo";
     gap: 0 16px; padding: 8px 16px; }
+  .bd-app .wk-list .wk-row.wk-done-row.has-na { grid-template-areas: "av who outcome undo" ". na na na"; }
   .bd-app .wk-outcome { text-align: right; }
 }
 .bd-app .wk-done-head .section-title { margin-right: 4px; }
@@ -1333,6 +1378,37 @@
 .bd-app .call-decide-lg .call-rec-date { margin-top: 8px; font-size: 15px; }
 .bd-app .call-decide-lg .call-rec-why { margin-top: 8px; }
 .bd-app .call-decide-lg .call-rec-acts { margin-top: 16px; }
+/* Calls to check (#1099): the week's person's Recorded calls still waiting for their check, above Next up. One line
+   a call (the contact, the company, the day, the summary's first line, Accept and Open); Open shows the check box
+   (.cd-check, the contact page's) in place under the line. */
+/* At the top of the page, the full width, above Next up and the tray (which move down a row while it shows,
+   .wk-has-checks on .wk-layout); under 1100px it is simply first. */
+.bd-app .wk-main > #wk-checks { grid-column: 1 / -1; min-width: 0; margin: 0 0 14px; }
+@media (min-width: 1100px) {
+  .bd-app .wk-layout.wk-has-checks > .wk-main > #wk-checks { grid-row: 1; }
+  .bd-app .wk-layout.wk-has-checks > .wk-main > #lists > :first-child,
+  .bd-app .wk-layout.wk-has-checks > .wk-tray { grid-row: 2; }
+}
+.bd-app .wk-chk .section-head { margin-bottom: 8px; }
+.bd-app .wk-chk-sub { margin: -4px 0 8px; font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .wk-chk-item + .wk-chk-item { border-top: 1px solid var(--bd-line); }
+.bd-app .wk-chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; }
+.bd-app .wk-chk-main { flex: 1 1 260px; min-width: 0; }
+.bd-app .wk-chk-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.bd-app .wk-chk-who a { overflow-wrap: anywhere; }
+.bd-app .wk-chk-co { font-size: 13px; font-weight: 400; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-chk-line { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-chk-day { font-weight: 600; color: var(--bd-ink); }
+.bd-app .wk-chk-day::after { content: "\00b7"; margin: 0 6px; font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .wk-chk-acts { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.bd-app .wk-chk-acts .btn { padding: 0 14px; }
+.bd-app .wk-chk-body { padding: 0 16px 14px; }
+@media (max-width: 767px) {
+  .bd-app .wk-chk-row { padding: 12px; }
+  .bd-app .wk-chk-acts { width: 100%; }
+  .bd-app .wk-chk-acts .btn { flex: 1 1 0; }
+  .bd-app .wk-chk-body { padding: 0 12px 12px; }
+}
 /* == end: week == */
 
 /* == page: contacts == */
@@ -1476,9 +1552,10 @@
 /* A Done tab line (#1020): its words ("Done <date> by <name>", when it comes back) under the name, and Undo
    at its end where the line has one, else a gap as wide, so the columns line up. The headings make room for
    it: 1px border + 8px padding + the 64px Undo + its 4px gap. */
-.bd-app .ct-done-pill .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
-/* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it */
-.bd-app .ct-done-pill, .bd-app .ct-back { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
+.bd-app .ct-done-pill .tw-ico, .bd-app .ct-na .tw-ico, .bd-app .ct-rw .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
+/* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it; so may
+   a return week's "Back on This Week the week of ..." among a row's flags (#1108) */
+.bd-app .ct-done-pill, .bd-app .ct-back, .bd-app .ct-na, .bd-app .ct-rw { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
   line-height: 1.25; white-space: normal; text-wrap: balance; text-align: left; }
 .bd-app .ct-done-undo, .bd-app .ct-done-gap { flex: none; width: 64px; }
 .bd-app .ct-done-undo { padding: 0 8px; }
@@ -1634,6 +1711,13 @@
 .bd-app .cd-company { color: var(--bd-ink-2); }
 .bd-app .cd-score { font-size: 12px; font-weight: 500; color: var(--bd-ink-2); }
 .bd-app .cd-conn { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
+/* "Email to write" (#991): the company owes its No-answer email; "To <name>" when it goes to someone else there */
+.bd-app .cd-na { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.bd-app .cd-na .pill { margin: 0; }
+.bd-app .cd-na-to { font-size: 13px; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+/* the owner's button beside it (#992): Write the email, Add an email, Connect Gmail, ... */
+.bd-app .cd-na-btn { min-width: 0; white-space: normal; text-align: center; }
+.bd-app .cd-na-why { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
 .bd-app .cd-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-app .cd-log { padding: 0 12px 0 14px; }
 .bd-app .cd-log .tw-ico:last-child { width: 16px; height: 16px; color: var(--bd-ink-2); }
@@ -1775,8 +1859,7 @@
 .bd-app .cd-find-warn { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; padding: 6px 8px; border-radius: var(--bd-r-sm);
   background: var(--bd-warn-bg); color: var(--bd-warn); font-size: 12px; font-weight: 600; line-height: 1.4; }
 .bd-app .cd-find-warn .tw-ico { flex: none; width: 14px; height: 14px; margin-top: 2px; }
-.bd-app .cd-find-wait, .bd-app .cd-find-none, .bd-app .cd-find-failed { margin: 10px 0 8px; font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
-.bd-app .cd-find-wait:focus { outline: none; }
+.bd-app .cd-find-none, .bd-app .cd-find-failed { margin: 10px 0 8px; font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
 .bd-app .cd-find-failed { color: var(--bd-danger); }
 .bd-app .cd-find-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .bd-app .cd-find-item { padding: 10px 0; min-width: 0; }
@@ -1789,9 +1872,7 @@
 .bd-app .cd-find-why { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 .bd-app .cd-find-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px;
   border-top: 1px solid var(--bd-line); }
-.bd-app .cd-find-again { font-size: 13px; }
 .bd-app .cd-find-when { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--bd-ink-2); }
-.bd-app .cd-find-old { height: 22px; font-size: 12px; }
 .bd-app .cd-find-used { height: 22px; font-size: 12px; }
 /* The Found detail the Nightly search put into Details (#1066, settled question 24). */
 .bd-app .cd-find-filled { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; white-space: normal; line-height: 1.35; }
@@ -1826,6 +1907,7 @@
   .bd-app .cd-head .avatar-xl { width: 48px; height: 48px; font-size: 16px; }
   .bd-app .cd-name { font-size: 21px; }
   .bd-app .cd-head-actions:empty { display: none; }
+  .bd-app .cd-na .cd-na-btn { flex: 1 1 100%; }
   .bd-app .cd-layout { margin-top: 14px; }
   .bd-app .cd-tl-links .btn-link, .bd-app .cd-tl-links a, .bd-app .cd-tl-act { min-height: var(--bd-hit); }
   .bd-app .cd-fold-sum { min-height: var(--bd-hit); margin: -12px 0; }
@@ -1847,8 +1929,9 @@
 /* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
    and its player. */
 .bd-app .cd-record { padding: 0 14px; }
-/* The header's one-click Done (2026-12-14), while the company's row is open on this week's list. */
-.bd-app .cd-done-btn { padding: 0 14px; }
+/* The header's one-click Done (2026-12-14), while the company's row is open on this week's list, and its
+   Custom cadence (#1108: on that row, or with no row while no return week is set). */
+.bd-app .cd-done-btn, .bd-app .cd-cadence-btn { padding: 0 14px; }
 .bd-app .cd-record .tw-ico { color: var(--bd-red); }
 .bd-app .cd-record:disabled .tw-ico { color: inherit; }
 .bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }
@@ -1865,28 +1948,6 @@
 .bd-app .cd-tl-act.is-confirm-first { padding: 0 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn); }
 .bd-app .cd-tl-act.is-confirm-first:hover { color: var(--bd-warn); box-shadow: inset 0 0 0 1px var(--bd-warn); text-decoration: none; }
 .bd-app .cd-head-why { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
-/* The hint slot's two lines (Draft email's reason, Find email's line) read as one block, a line each. */
-.bd-app .cd-head-why + .cd-head-why { margin-top: -6px; }
-/* The header's Find email, after Draft email: the same button; while a search is open it stays in place,
-   off and busy, with a spinner (still, for reduced motion) and "Searching...". */
-.bd-app .cd-find-btn { padding: 0 14px; }
-.bd-app .cd-find-btn.is-searching:disabled { opacity: 1; background: var(--bd-recessed); border-color: var(--bd-line); color: var(--bd-ink-2); }
-.bd-app .cd-find-spin { flex: none; width: 16px; height: 16px; margin: 1px; }
-/* Its words sit over the other state's, unseen and no height, so both states are the same width. */
-.bd-app .cd-find-words { display: inline-grid; text-align: center; }
-.bd-app .cd-find-words::after { content: attr(data-alt); height: 0; overflow: hidden; visibility: hidden; }
-.bd-app .cd-find-say { overflow-wrap: anywhere; }
-.bd-app .cd-find-say:focus { outline: none; }
-.bd-app .cd-find-say:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 2px; }
-.bd-app .cd-find-see { min-height: 0; font-size: inherit; line-height: inherit; vertical-align: baseline; }
-/* On a phone See Details is a whole thumb tall: its line grows to fit it (the words stay on the line's
-   baseline), so the tap area never reaches over the buttons above. */
-@media (max-width: 767px) {
-  .bd-app .cd-find-see { min-height: var(--bd-hit); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bd-app .cd-find-btn .cd-find-spin { animation: none; }
-}
 .bd-app .cd-gd-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 14px; border-bottom: 1px solid var(--bd-line); }
 .bd-app .cd-gd-line { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .bd-app .cd-gd-k { display: inline-block; min-width: 96px; color: var(--bd-ink-2); }
@@ -1901,6 +1962,13 @@
 .bd-app .cd-gd-done-title { font-size: 18px; font-weight: 600; }
 .bd-app .cd-gd-done-text { font-size: 14px; line-height: 1.5; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-gd-open { margin-top: 6px; }
+/* The Saved view's own button (BDDraft savedAction: This Week's "Mark <Company> Done", #990). A long company
+   name wraps inside it; on a phone it takes its own full-width line above Close. */
+.bd-app .cd-gd-saved-act { min-width: 0; max-width: 100%; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: center; }
+@media (max-width: 767px) {
+  .bd-app .cd-gd-bar-act { flex-wrap: wrap-reverse; }
+  .bd-app .cd-gd-bar-act .cd-gd-saved-act { flex-basis: 100%; }
+}
 /* A recorded call's transcript (#885): not made yet / Make transcript, and the "Recorded on speaker" mark */
 .bd-app .cd-tl-txstate { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px;
   font-size: 13px; color: var(--bd-ink-2); }
@@ -1910,6 +1978,42 @@
   text-transform: uppercase; white-space: normal; }
 @media (max-width: 767px) {
   .bd-app .cd-tl-txstate .btn-link { min-height: var(--bd-hit); }
+}
+/* A recorded call nobody confirmed yet (#993): "Not confirmed yet. How did it go?" and the three outcomes */
+.bd-app .cd-tl-pick { margin-top: 8px; }
+.bd-app .cd-tl-pick-q { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--bd-ink-2); }
+.bd-app .cd-pick-seg > button { min-height: 36px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 767px) {
+  .bd-app .cd-pick-seg { display: flex; flex-wrap: nowrap; }
+  .bd-app .cd-pick-seg > button { flex: 1 1 auto; min-height: var(--bd-hit); padding: 0 6px; }
+}
+/* A Recorded call waiting for its salesperson's check (#1096): Claude's summary, the held step, and Accept */
+.bd-app .cd-check { margin-top: 6px; padding: 10px 14px 12px; border: 1px solid var(--bd-line); border-radius: var(--bd-r);
+  background: var(--bd-card); }
+.bd-app .cd-check-wait { margin: 0 0 2px; }
+.bd-app .cd-check-label { margin-top: 8px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--bd-ink-2); }
+.bd-app .cd-check-step { margin-top: 2px; max-width: 64ch; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.bd-app .cd-check-when { font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .cd-check-acts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+/* Edit on each part of the check box (#1097), the transcript under its toggle in the box, and the first transcript */
+.bd-app .cd-check-head { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 12px; min-height: 32px; }
+.bd-app .cd-check-head .cd-check-label { margin-top: 0; }
+.bd-app .cd-check-edit { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font-size: 12px; font-weight: 600; }
+.bd-app .cd-check-edit .tw-ico { width: 14px; height: 14px; }
+.bd-app .cd-check-txlink { margin-top: 0; }
+.bd-app .cd-check-stepedit { margin-top: 4px; }
+.bd-app .cd-tl-first-toggle { margin-top: 8px; white-space: normal; }
+.bd-app .cd-tl-first-toggle .btn-link { min-height: 32px; font-size: 13px; font-weight: 500; text-decoration: underline;
+  text-underline-offset: 3px; }
+.bd-app .cd-tl-first { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--bd-line); }
+/* The same box opened in place under a line of This Week's Calls to check (#1099, bd-check.js): no gap above it,
+   and on a phone its transcript toggle is a full-size control too */
+.bd-app .cd-check-inline { margin-top: 0; }
+@media (max-width: 767px) {
+  .bd-app .cd-check-edit, .bd-app .cd-tl-first-toggle .btn-link { min-height: var(--bd-hit); }
+  .bd-app .cd-check-inline .cd-tl-links .btn-link { min-height: var(--bd-hit); }
 }
 /* == end: contact == */
 

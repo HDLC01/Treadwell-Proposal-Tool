@@ -41,11 +41,12 @@ The defaults (#805, #806):
                                       and names its next step. Runs only with BD_ENABLED on too
   BD_CALL_SUMMARY_MODEL       sonnet  the Claude CLI's --model for the call summary (haiku if the
                                       subscription's allowance gets tight)
-  BD_FIND_EMAIL_ENABLED       off     Find email (#998): the contact page's button that asks Claude
-                                      to search the web for a contact's missing email or phone, and
-                                      its worker. Runs only with BD_ENABLED on too. Off: the routes
-                                      answer 409 "Find email is not turned on." and the contact
-                                      page shows no button. Staging sets
+  BD_FIND_EMAIL_ENABLED       off     Find email (#998): the web search that asks Claude for a
+                                      contact's missing email or phone, and its worker. No button
+                                      since #1103: only the Nightly search starts one. Runs only with
+                                      BD_ENABLED on too. Off: the Nightly search does nothing, the
+                                      routes answer 409 "Find email is not turned on." and the
+                                      contact page shows no results box. Staging sets
                                       it on (docker-compose.staging.yml); prod stays off until Hanz
                                       has tried it on Test contacts
   BD_FIND_EMAIL_MODEL         sonnet  the Claude CLI's --model for Find email (#997): the web-only

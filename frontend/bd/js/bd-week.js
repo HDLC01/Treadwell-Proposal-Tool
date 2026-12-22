@@ -23,8 +23,8 @@
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
  * (js/call.js, window.BDCall). The sheet saves the outcome and confirms the next step; this page
- * refreshes the row when it hears back (onChange). The row stays open: only Done or Not this week take
- * a row off (#1011, GLOSSARY.md "Done"). The click also records
+ * refreshes the row when it hears back (onChange). The row stays open: only Done or Custom cadence take
+ * a row off (#1011, GLOSSARY.md "Done"; #1107, GLOSSARY.md "Custom cadence"). The click also records
  * a call intent for the Call recorder (#846, BD.recorder.called: POST /api/bd/contacts/{id}/call-intents),
  * and a line under the header warns "Recorder is off: this call won't be recorded" while the person's
  * recorder is off (GET /api/bd/me/recorder); neither ever stops the call.
@@ -36,10 +36,10 @@
  * aria-expanded) it shows every person on the row with their title, phone, Call, last live talk,
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
  * logs on them; logging never closes the row, #1011). "Not the right person" is per person (its
- * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
+ * contact_id goes to the row's task); Done, Custom cadence and Reopen act on the whole row (any task id
  * of a row does). The company line has no Call (Hanz, 2026-12-15: "the call icon would be for the
- * contacts only"): its right end holds Not this week, Done and More, one click each, on every open
- * row, maintenance included (#1011); Next up keeps its Call, beside its own Not this week and Done. Both stay in More too. Next up is
+ * contacts only"): its right end holds Custom cadence, Done and More, one click each, on every open
+ * row, maintenance included (#1011); Next up keeps its Call, beside its own Custom cadence and Done. Both stay in More too. Next up is
  * the first open row, drawn as a card, with the others there under it.
  * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
  * one of them, maintenance rows included.
@@ -52,8 +52,16 @@
  * outside the 10 (section "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
  * companies (WeekView due_count). The first one is Next up; the rest sit in a "Due now" group at the
  * top, above "Rest of your 10", which then holds the BD rows only. Like any row it comes off only with
- * Done or Not this week (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
+ * Done or Custom cadence (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
  * or text clears the person's due state but leaves the row.
+ *
+ * Custom cadence (#1107, GLOSSARY.md "Custom cadence", "Return week"; it replaced Not this week): the
+ * row's button opens BD.customCadence, a picker named for the company (1 week, 2 weeks, 1 month, 3 months
+ * or a date), and POST /api/bd/tasks/{id}/snooze {return_week} takes the whole row off this week and
+ * names the week the company comes back (the Friday batch gives it a row that week for sure). The row
+ * then reads "Back the week of <date>" under "Taken off this week" (WeekRow taken_off "custom_cadence",
+ * return_week), with Undo; a row an old Not this week took off still reads "Not this week". It is not
+ * Done and does not count toward pace. The result is in a toast, which the live region reads out.
  *
  * Carry-over (#1012, GLOSSARY.md "Carried-over row"): the Friday batch moves every row left open (not
  * Done, not taken off) to the top of next week's 10. Such a row wears a "From last week" chip (WeekRow
@@ -113,6 +121,51 @@
  * while loading, on a load error and before a list is chosen. A count change after the list's first
  * paint is said in #live; a redraw with the same count says nothing.
  *
+ * THE NO-ANSWER EMAIL LEFT UNSAVED (#991, spec #988; NoAnswer in docs/bd/api-contract.md). While a row's
+ * company has a No-answer email due (WeekRow.no_answer_email, state "due"), the row says "Email to write",
+ * on Next up, an open row, a Done row, a carried row or one taken off alike: only its save (or the company
+ * answering) ends it, never Done. Its owner (for_me) gets the button its `blocked` names: Write the email
+ * (the pop-up again, with the words typed in this tab kept, BDDraft's kept words), Add an email (no email
+ * or a bad one: the person's contact page with Edit details ready, &add=email, which never starts a search),
+ * Confirm the email first (an Unconfirmed email: its confirm box), Connect Gmail / Reconnect Gmail (Google,
+ * then back here with ?noanswer=<id>, which opens the pop-up again), or the words "Gmail drafts are not set
+ * up on this server yet." Anyone else reads "Email to write (Avery's)" and gets no button. When the page
+ * loads with an email due for me that was never shown (NoAnswer.shown), the pop-up opens by itself once,
+ * for the first such row in list order, and only one at a time; every later opening is by the button. Its
+ * preview records the showing, so a reload does not open it again. An email that cannot be written now
+ * (no address, an Unconfirmed one, Gmail off) never opens by itself, after a call box either. Done and Not
+ * this week ask nothing first.
+ *
+ * BETWEEN TRIES (#994, spec #988). While a company's Unanswered tries are short of its number and no email is
+ * due (WeekRow.tries {count, needed}), an open row and Next up read "1 of 2 tries": a Maintenance account after
+ * its first try (it needs 2 by default), or a BD account when a BD admin set its number above 1. Nothing else
+ * changes on the row: Done and Custom cadence work as on any row, and a row left open carries over.
+ *
+ * READING THE WEEK AGAIN (#993, spec #988). The Call recorder files a call with nobody at this page, so the page
+ * reads the week again each time the tab is shown again (back from the phone app) and, while a call it started
+ * with the recorder on waits to be filed, every 15 seconds, then once a minute after 5 minutes, for up to 30 minutes
+ * (reread, recWait), never while an action waits on the server (S.busy). A row whose call the recorder filed then
+ * shows Email to write, and the pop-up opens by itself if it was never shown.
+ *
+ * CALLS TO CHECK (#1099, spec #1095; GLOSSARY.md "Calls to check"). At the top, above Next up (#wk-checks, its own
+ * section outside #lists), every Recorded call of the week's person that still waits for its check, from any week,
+ * oldest first (WeekView calls_to_check). A line shows the contact (to their contact page), the company, the call's
+ * day and the first line of its Call summary (BDCheck.firstLine: or why there is none yet), with Accept (one click,
+ * no confirm, the contact page's Accept: POST /api/bd/interactions/{id}/accept) and Open, which shows the full check
+ * box in place (BDCheck.box, bd-check.js: Edit on the summary, the suggested step and the transcript, Redo summary,
+ * Accept). Only one is open at a time (S.checkOpen). A call leaves the list the moment it is accepted, then the week
+ * is read again (Accept can put a next step on the contact). It is not a row: it never counts in "N of 10 done", the
+ * dots or the pace, never takes a row off, and is hidden when empty. Whoever may check the call (check.can_check:
+ * the person who logged it, or a BD admin) gets the buttons; a BD manager sees the lines without them, under
+ * "Waiting for <name> to check." While Claude's summary is still to come (the first one or a Redo summary) the line
+ * has only Open, no one-click Accept (summaryPending): nobody has read the call yet, and accepting it would let
+ * Claude's step reach the contact unchecked once it lands; the box keeps its Accept, in case Claude never answers.
+ * A redraw (a read again: the tab shown again, the recorder's wait, an action) keeps the open box as it is while it
+ * is being edited and draws the other lines around it, and puts focus back on the same line's button. While a
+ * call's summary is still to come the week is read again every few seconds, then once a minute (watchChecks), so
+ * the summary shows without a reload; that wait stops when the list hides, another person's week is picked, or the
+ * tab is hidden.
+ *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
  * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
  * carried;
@@ -126,6 +179,8 @@
  * GET /api/bd/contacts/{id}/interactions, POST /api/bd/tasks/{id}/done | snooze | reopen,
  * DELETE /api/bd/contacts/{id}, GET /api/bd/contacts/accounts/{id}/people, DELETE /api/bd/contacts/accounts/{id},
  * POST /api/bd/recommendations/{id}/confirm, POST /api/bd/week/ten-more,
+ * POST /api/bd/interactions/{id}/accept (and through BDCheck: PATCH /api/bd/interactions/{id},
+ * POST /api/bd/interactions/{id}/redo-summary),
  * POST /api/bd/admin/weekly/run. The week is drawn from what GET /api/bd/week answers: the page keeps
  * no list of its own.
  */
@@ -158,6 +213,7 @@
     ai: false,         // settings.ai_enabled
     settings: null,    // GET /api/bd/settings (null until it answers; the empty week reads its run day and hour)
     loadToken: 0,
+    busy: 0,           // actions waiting on the server (run): a read again (reread) waits for them
     nextWeek: undefined,   // undefined: not asked; null: none; else next week's WeekView
     preview: false,    // "See next week's 10" open
     showNames: false,  // the not-reached names shown
@@ -169,6 +225,8 @@
     dueSaid: null,     // the "Due now" count the banner last drew for this list (null: not drawn yet)
     bannerLostFocus: false, // the banner went (or lost Show) while it held focus: renderAll re-homes it
     doneSaid: null,    // the "N of 10 done" words last put in #live for this list
+    checkOpen: null,   // Calls to check (#1099): the call id whose check box is open in place
+    checkBox: null,    // ... and its BDCheck box ({editing(), interaction()})
   };
 
   var main = document.getElementById("main");
@@ -184,6 +242,7 @@
   var trayEl = document.getElementById("wk-tray");
   var layoutEl = document.getElementById("wk-layout");
   var bannerEl = document.getElementById("wk-due-banner");
+  var checksEl = document.getElementById("wk-checks");
 
   var icon = BD.icon;
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -198,7 +257,9 @@
   function run(btn, work) {
     if (btn && btn.classList.contains("is-busy")) return Promise.resolve();
     if (btn) { btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true"); }
+    S.busy++;
     var clear = function () {
+      S.busy--;
       if (btn) { btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); }
     };
     return work().then(function (r) { clear(); return r; }, function (e) { clear(); fail(e); });
@@ -402,13 +463,14 @@
 
   /** Quietly pull fresh numbers after a change (and the details of `ids` again), then repaint.
    *  Only the newest answer is used. */
-  function refreshAll(ids) {
+  function refreshAll(ids, quiet) {
     var token = ++S.loadToken;
     return Promise.all([
       BDApi.get(weekPath()).then(function (r) { return r.week; }),
       loadDetails(ids || [], true),
     ]).then(function (rs) {
       if (token !== S.loadToken) return;
+      if (quiet && S.busy) return "skipped";     // a read again (`quiet`) never redraws under a waiting action
       setWeek(rs[0]);
       S.nextWeek = undefined;
       renderAll();
@@ -468,11 +530,20 @@
   }
 
   /** The phone of `c` as its own piece of markup: in the caution style with the warning sign while it is
-   *  an Unconfirmed phone. "" when there is none. */
-  function phoneHTML(c) {
+   *  an Unconfirmed phone. With none: "Found, pick one" while a found phone waits to be picked (#1104,
+   *  waitingHTML), else "". `noWaiting`: "" with none (a person line whose Call cell says it instead). */
+  function phoneHTML(c, noWaiting) {
     var num = phoneOf(c);
-    if (!num) return "";
+    if (!num) return noWaiting ? "" : waitingHTML(c);
     return c.unconfirmed_phone ? BD.unconfirmed.valueHTML(uncOpts(c), esc(num)) : '<span class="wk-phone">' + esc(num) + "</span>";
+  }
+
+  /** Results waiting (#1104, spec #1102 S1; BD.waiting): no phone, and a found one waits to be picked on the
+   *  contact page: "Found, pick one", a link to that page, instead of "No phone". "" otherwise. The Call
+   *  buttons stay off: there is no number to call yet. */
+  function waitingHTML(c) {
+    var href = contactHref(c);
+    return href && BD.waiting.on(c, "phone") ? BD.waiting.linkHTML({ kind: "phone", name: c.name, href: href }) : "";
   }
 
   /** The person a warning sign belongs to, as a contact: the person line's, else the row's first (a preview
@@ -636,6 +707,9 @@
         if (!d) return;
         var rec = d.pending && BD.bizDateOf(d.pending.created_at) >= ws ? d.pending : null;
         var missed = d.missed && BD.bizDateOf(d.missed.occurred_at) >= ws ? d.missed : null;
+        // The No-answer email due for that very try is its follow-up (#990): one question, not two.
+        var na = r.no_answer_email;
+        if (missed && na && na.state === "due" && na.id === missed.interaction_id) missed = null;
         if (!rec && !missed) return;
         var iid = missed ? missed.interaction_id : rec.interaction_id;
         var inter = null;
@@ -840,7 +914,7 @@
 
   function callBtnHTML(c) {
     var href = BD.telHref(c);
-    if (!href) return '<span class="wk-nophone">No phone</span>';
+    if (!href) return waitingHTML(c) || '<span class="wk-nophone">No phone</span>';
     return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' +
       esc("Call " + c.name + ", " + phoneOf(c) + BD.unconfirmed.callWords(!!c.unconfirmed_phone)) + '">' + icon("phone", 20) + "</a>";
   }
@@ -858,13 +932,15 @@
       icon("check", 18) + '<span class="' + (onRow ? "wk-row-word" : "hide-phone") + '">Done</span></button>';
   }
 
-  /** The company line's Not this week (Hanz, 2026-12-15: "quick access buttons for the weekly list"): the
-   *  row comes off this week, as More's does (doSnooze; Undo through reopen). Named for the company, its
-   *  word from a 720px list up, as Done's. On every open row, maintenance included (#1011). */
+  /** The company line's Custom cadence (#1107; it replaced Not this week, Hanz 2026-12-15's "quick access
+   *  buttons for the weekly list"): opens the picker, and the row comes off this week, as More's does
+   *  (doSnooze; Undo through reopen). Named for the company, its word from a 720px list up, as Done's. On
+   *  every open row, maintenance included (#1011). */
+  var OFF_TITLE = "Take this row off this week and pick when the company comes back. It does not count as done.";
   function offBtnHTML(r) {
-    return '<button type="button" class="btn btn-warn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
-      '" title="Take this row off this week\'s list. It does not count as done.">' + icon("clock", 18) +
-      '<span class="wk-row-word">Not this week</span></button>';
+    return '<button type="button" class="btn btn-warn wk-row-btn" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName(r)) +
+      '" title="' + esc(OFF_TITLE) + '">' + icon("clock", 18) +
+      '<span class="wk-row-word">Custom cadence</span></button>';
   }
 
   /** One person on a company row (opened, or under Next up): name (to their contact page), title
@@ -875,8 +951,12 @@
     // The title, then the phone as its own piece of markup (#1067): an Unconfirmed one carries its sign. On
     // a phone, where the sign and the whole number do not fit beside Call, an Unconfirmed phone moves to a
     // line of its own under the name (bd.css .wk-person.has-uphone).
-    var phone = phoneHTML(c);
-    var uphone = !!(phone && c.unconfirmed_phone);
+    // With buttons, Call's cell says "Found, pick one" when a found phone waits (#1104), so the line does not.
+    // On a phone it takes the Unconfirmed phone's line under the name instead (bd.css .wk-person.has-uphone),
+    // out of the Call cell and the title's line, where its 48px would crowd them.
+    var phone = phoneHTML(c, S.canAct);
+    var wait = BD.telHref(c) ? "" : waitingHTML(c);
+    var uphone = !!(phone && c.unconfirmed_phone) || !!wait;
     // The dot rides with the phone (bd.css: .wk-p-subphone keeps one line), never left at the title's end.
     var sub = (c.title ? esc(c.title) : "") + (phone ? (c.title ? " " : "") + '<span class="wk-p-subphone">' + (c.title ? "· " : "") + phone + "</span>" : "");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
@@ -900,12 +980,12 @@
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + sub + "</span>" : "") + "</div>" +
-      (uphone ? '<div class="wk-p-uphone">' + phone + "</div>" : "") +
+      (uphone ? '<div class="wk-p-uphone">' + (wait || phone) + "</div>" : "") +
       '<div class="wk-p-facts">' + personFacts(p).map(function (l) { return "<span>" + esc(l) + "</span>"; }).join("") +
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
 
-  /** An opened row: everyone on it. Not this week and Done are on the company line, so the opened row
+  /** An opened row: everyone on it. Custom cadence and Done are on the company line, so the opened row
    *  does not repeat them. */
   function bodyHTML(r) {
     var foot = "";
@@ -919,8 +999,79 @@
       (r.people || []).map(function (p) { return personHTML(r, p); }).join("") + "</div>" + foot + "</div>";
   }
 
+  // ── "Email to write" (#991) ──────────────────────────────────────────────────────────────────
+  var NA_OFF = "Gmail drafts are not set up on this server yet.";
+  /** What a due email's `blocked` lets the pop-up do: Claude can write it (the save then asks for Gmail),
+   *  or not at all (no address, an Unconfirmed one, Gmail off on the server: the preview would refuse). */
+  var NA_WRITABLE = { GMAIL_NOT_CONNECTED: true, GMAIL_ENDED: true };
+
+  /** The row's company's No-answer email while it is due, else null. */
+  function naDue(r) {
+    var na = r && r.no_answer_email;
+    return na && na.state === "due" ? na : null;
+  }
+
+  /** May the pop-up open on this due email: mine, and its words can be written now. */
+  function naWritable(na) { return !!na && na.for_me === true && (!na.blocked || NA_WRITABLE[na.blocked] === true); }
+
+  /** The person the email is To, as a contact on the row (for the confirm box), or null. */
+  function naPerson(r, na) {
+    var p = (r.people || []).filter(function (x) { return x.id === na.contact_id; })[0];
+    return p ? asContact(r, p) : null;
+  }
+
+  /** The owner's button for `na` (its `blocked`), or the words when nothing can be pressed. */
+  function naActHTML(r, na) {
+    var to = (na.to && na.to.name) || "them";
+    var b = function (act, cls, glyph, words, label) {
+      return '<button type="button" class="btn wk-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '">' +
+        icon(glyph, 18) + "<span>" + esc(words) + "</span></button>";
+    };
+    switch (na.blocked || null) {
+      case null: return b("na-write", " btn-accent", "mail", "Write the email", "Write the email to " + to);
+      case "NO_EMAIL": case "BAD_EMAIL":
+        return '<a class="btn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week&add=email")) +
+          '" aria-label="' + esc("Add an email for " + to) + '">' + icon("plus", 18) + "<span>Add an email</span></a>";
+      case "UNCONFIRMED_EMAIL": {
+        var who = naPerson(r, na);
+        return who && who.unconfirmed_email
+          ? b("na-confirm", " btn-warn", "warning", "Confirm the email first", "Confirm " + to + "'s email first")
+          : '<a class="btn btn-warn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week")) +
+            '" aria-label="' + esc("Confirm " + to + "'s email first") + '">' + icon("warning", 18) + "<span>Confirm the email first</span></a>";
+      }
+      case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
+      case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
+      case "GMAIL_OFF": return '<span class="wk-na-why">' + esc(NA_OFF) + "</span>";
+      default: return "";
+    }
+  }
+
+  /** "Email to write" on a row whose company owes its No-answer email: the owner's button beside it, or
+   *  whose it is for anyone else ("Email to write (Avery's)"). "" while nothing is due. */
+  function naHTML(r) {
+    var na = naDue(r);
+    if (!na) return "";
+    var mine = na.for_me === true;
+    var who = mine ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
+    return '<div class="wk-na" data-na="' + esc(na.id) + '">' + BD.pill("warn", "Email to write" + who, "mail") +
+      (mine && S.canAct ? naActHTML(r, na) : "") + "</div>";
+  }
+
+  /** "1 of 2 tries" (#994) on an open row while the company's Unanswered tries are short of its number and
+   *  no email is due (WeekRow.tries); "" otherwise. */
+  function triesHTML(r) {
+    var t = r && r.tries;
+    if (!t || naDue(r)) return "";
+    var n = Number(t.count) || 0, need = Number(t.needed) || 0;
+    if (n < 1 || n >= need) return "";
+    var words = n + " of " + plural(need, "try", "tries");
+    return '<div class="wk-na wk-tries" data-tries="' + esc(n) + '">' +
+      BD.pill("neutral", words, "phone") + '<span class="wk-na-why">' + esc("No email until " + plural(need, "try", "tries") +
+      " with no answer.") + "</span></div>";
+  }
+
   /** One company row (Due now, Rest of the 10, an extra 10, next week's preview). Closed: the
-   *  company, the person to call first, the reason chip and the company's misses, with Not this week,
+   *  company, the person to call first, the reason chip and the company's misses, with Custom cadence,
    *  Done and More for the whole row (no Call: each person inside has their own); its toggle opens
    *  everyone there. A preview row has no toggle and no buttons. */
   function rowHTML(r, opts) {
@@ -933,7 +1084,8 @@
     var reason = reasonOf(r);
     // A row with no buttons shows its first person's phone (.wk-row-meta): an Unconfirmed one, with its 44px
     // sign, takes a line of its own under the company on a phone (bd.css .wk-co.has-uphone).
-    var uphone = (o.preview || !S.canAct) && !!(c.unconfirmed_phone && phoneOf(c));
+    // "Found, pick one" (#1104) there does the same.
+    var uphone = (o.preview || !S.canAct) && (!!(c.unconfirmed_phone && phoneOf(c)) || (!phoneOf(c) && !!waitingHTML(c)));
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
     // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
@@ -944,8 +1096,8 @@
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
-    // The line's buttons (bd.css .wk-row-acts): Not this week and Done on every open row, maintenance
-    // included (#1011), then More. A phone hides More (the row's Not this week and Done are on the line;
+    // The line's buttons (bd.css .wk-row-acts): Custom cadence and Done on every open row, maintenance
+    // included (#1011), then More. A phone hides More (the row's Custom cadence and Done are on the line;
     // a person's own choices are in their More inside the opened row, the account's delete under them).
     var quick = !o.preview && S.canAct && isOpen(r);
     if (o.preview) {
@@ -974,7 +1126,7 @@
       '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
-      (o.preview ? "" : bodyHTML(r)) + "</li>";
+      (o.preview ? "" : (naHTML(r) || triesHTML(r)) + bodyHTML(r)) + "</li>";
   }
 
   function nextHTML(r) {
@@ -992,12 +1144,14 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call"' + BD.unconfirmed.callAttr("Call " + phoneOf(c), !!c.unconfirmed_phone) + ">" +
             icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
-          : '<button type="button" class="btn" disabled>No phone number</button>') +
-        // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
+          // No number: "Found, pick one" in Call's place while a found phone waits (#1104), else Call off.
+          : waitingHTML(c) || '<button type="button" class="btn" disabled>No phone number</button>') +
+        // Custom cadence and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
         // they move together under Call instead of squeezing it.
         '<span class="wk-next-acts-end">' +
-        '<button type="button" class="btn btn-warn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+        '<button type="button" class="btn btn-warn hide-phone" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName(r)) +
+        '" title="' + esc(OFF_TITLE) + '">' + icon("clock", 18) + "Custom cadence</button>" +
         doneBtnHTML(r, false) +
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
@@ -1045,7 +1199,7 @@
       '<p class="wk-next-line">' + line + "</p>" +
       '<p class="wk-next-conn">' + esc(BD.connWords(r.last_connection_at)) + "</p>" +
       more.map(function (l) { return '<p class="wk-next-fact">' + esc(l) + "</p>"; }).join("") +
-      acts + "</div>" +
+      (naHTML(r) || triesHTML(r)) + acts + "</div>" +
       '<div class="wk-next-side"><p class="wk-next-label2">Last live talk</p>' + side +
       (contactHref(c) ? '<a class="btn-link wk-next-open" href="' + esc(contactHref(c)) + '">' + esc("Open " + c.name) + icon("arrow-right", 16) + "</a>" : "") +
       "</div>" + also +
@@ -1140,22 +1294,33 @@
     // Undo on the day it was marked Done, maintenance included (#1011).
     var undo = S.canAct && BD.bizDateOf(r.done_at) === S.today
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-done" data-task="' + esc(r.id) + '" data-status="done">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-done' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="done">' +
       BD.avatarHTML(companyName(r), "", "done") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
+      '<span class="wk-outcome">' + esc(line) + "</span>" + undo + na + "</li>";
   }
 
-  /** A row taken off with Not this week, or taken off because its company was archived (#1017,
-   *  WeekRow.taken_off "archived"): that one reads "Archived" and has no Undo (Restore the company). */
+  /** A row taken off with Custom cadence (#1107, WeekRow.taken_off "custom_cadence"): "Back the week of
+   *  <date>" (its return_week), with Undo; "Taken off this week" once its return week was cleared on the
+   *  contact page or the Contacts list (#1108: return_week null). One an old Not this week took off still
+   *  reads "Not this week".
+   *  One taken off because its company was archived (#1017, taken_off "archived") reads "Archived" and has
+   *  no Undo (Restore the company). */
+  function offWords(r) {
+    if (r.taken_off === "archived") return "Archived";
+    if (r.taken_off === "custom_cadence") return r.return_week ? BD.backWords(r.return_week, S.today) : "Taken off this week";
+    return "Not this week";
+  }
   function offRowHTML(r) {
     var arch = r.taken_off === "archived";
     var undo = S.canAct && S.offNow[r.id] && !arch
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="snoozed">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-off' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + "</li>";
+      '<span class="wk-outcome">' + esc(offWords(r)) + "</span>" + undo + na + "</li>";
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
@@ -1167,15 +1332,16 @@
       ? '<button type="button" class="btn btn-ok wk-row-btn wk-carried-done" data-act="done" aria-label="' +
         esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. It comes off next week\'s list.">' +
         icon("check", 18) + '<span class="wk-row-word">Done</span></button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="carried">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-off' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="carried">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Carried to next week</span>' + done + "</li>";
+      '<span class="wk-outcome">Carried to next week</span>' + done + na + "</li>";
   }
 
   function doneHTML(p, st) {
     var finished = st === "finished";
-    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Custom cadence
     // or because their company was archived (#1017; those stay "Archived", never "not reached").
     var isArch = function (r) { return r.taken_off === "archived"; };
     var off = p.carried.concat(finished ? p.off.filter(isArch) : p.off);
@@ -1252,6 +1418,14 @@
   function focusKey() {
     var a = document.activeElement;
     if (!a || !main.contains(a) || a === main) return null;
+    // A call to check (#1099): its line's button, or a button in its open box, by the call and the button.
+    var chk = a.closest("[data-check-call]");
+    if (chk) {
+      var named = a.getAttribute("data-act") ? '[data-act="' + a.getAttribute("data-act") + '"]'
+        : (a.getAttribute("data-chk") ? '[data-chk="' + a.getAttribute("data-chk") + '"]' +
+          (a.getAttribute("data-part") ? '[data-part="' + a.getAttribute("data-part") + '"]' : "") : null);
+      return named ? '[data-check-call="' + chk.getAttribute("data-check-call") + '"] ' + named : null;
+    }
     var host = a.closest("[data-task]"), act = a.getAttribute("data-act"), who = a.closest("[data-person]");
     // A person's primary star (#1015) goes by whose it is: marking can move its person to the row's
     // front, and under Next up out of "Also at" into the name line (or back).
@@ -1367,6 +1541,7 @@
     renderHead();
     renderSummary();
     renderBanner();
+    renderChecks();
     renderMain();
     renderTray();
     if (S.bannerLostFocus) {
@@ -1375,6 +1550,217 @@
       if (!a || a === document.body || !document.contains(a)) focusShown([]);
     }
     maybeNextWeek();
+  }
+
+  // ── Calls to check (#1099) ─────────────────────────────────────────────────────────────────
+  function checkCalls() { return (S.week && S.week.calls_to_check) || []; }
+
+  function checkCallOf(id) { return checkCalls().filter(function (i) { return i.id === id; })[0] || null; }
+
+  /** May this person Accept or edit the call? The server's word (check.can_check), never worked out here. */
+  function mayCheck(i) { return !!(i && i.check && i.check.can_check); }
+
+  /** Is Claude's summary (and so its step) still to come: the first one, a Redo summary, or a transcript not made
+   *  yet? Then the line has no one-click Accept: accepting a call nobody has read would let Claude's step reach the
+   *  contact unchecked once it lands (Q1, Q2). The box keeps its Accept, in case Claude never answers. */
+  function summaryPending(i) {
+    var c = (i && i.check) || {};
+    return !!(c.summary_coming || c.redoing || (i && !i.transcript && i.recording && !i.recording.transcribed_at));
+  }
+
+  /** The line's one-click Accept is on show (closed line, a summary to check, and the viewer may check it). */
+  function lineAccepts(i) { return mayCheck(i) && S.checkOpen !== i.id && !summaryPending(i); }
+
+  function hideChecks() {
+    stopCheckWatch();
+    S.checkOpen = null;
+    S.checkBox = null;
+    layoutEl.classList.remove("wk-has-checks");
+    if (!checksEl) return;
+    checksEl.hidden = true;
+    checksEl.innerHTML = "";
+  }
+
+  /** One call's line: the contact (to their contact page), the company, the day, the summary's first line; then
+   *  Accept and Open for whoever may check it. */
+  function checkLineHTML(i) {
+    var c = i.contact || {}, co = c.company || {};
+    var href = contactHref(c), open = S.checkOpen === i.id, bodyId = "wk-chk-b-" + i.id;
+    var day = window.BDCheck.dayWord(i.occurred_at, S.today);
+    var name = esc(c.name || "");
+    var acts = "";
+    if (mayCheck(i)) {
+      // While Claude's summary is still to come there is nothing to check yet: no one-click Accept (see summaryPending).
+      var accept = !lineAccepts(i) ? "" : '<button type="button" class="btn wk-chk-accept" data-act="chk-accept" aria-label="' +
+        esc((day === "Today" ? "Accept today's call with " : "Accept the call on " + day + " with ") + (c.name || "this contact")) + '">Accept</button>';
+      // aria-controls only while the box is drawn: a closed line has no box to name.
+      acts = '<div class="wk-chk-acts">' + accept +
+        '<button type="button" class="btn btn-secondary wk-chk-open" data-act="chk-open" aria-expanded="' + open + '"' +
+        (open ? ' aria-controls="' + bodyId + '"' : "") + ' aria-label="' + esc((open ? "Close the call with " : "Open the call with ") + (c.name || "this contact")) + '">' +
+        icon(open ? "chev-up" : "chev-down", 18) + (open ? "Close" : "Open") + "</button></div>";
+    }
+    return '<div class="wk-chk-row"><div class="wk-chk-main"><p class="wk-chk-who">' +
+      (href ? '<a href="' + esc(href) + '">' + name + "</a>" : name) +
+      (co.name ? '<span class="wk-chk-co">' + esc(co.name) + "</span>" : "") + "</p>" +
+      '<p class="wk-chk-line">' + (day ? '<span class="wk-chk-day">' + esc(day) + "</span>" : "") +
+      '<span class="wk-chk-sum" data-chk-line>' + esc(window.BDCheck.firstLine(i)) + "</span></p></div>" + acts + "</div>";
+  }
+
+  /** The section, drawn from the week's calls_to_check. The open box is kept as it is (the same element, so its
+   *  transcript stays open and focus stays inside) while it is being edited or waits on the server, or when its
+   *  call has not changed; the other lines are drawn again around it, so Accept on another line takes that line off
+   *  at once. Focus on a line's button goes back to the same button (or the same line's other one) after the
+   *  redraw. Hidden when there is nothing to check. */
+  function renderChecks() {
+    if (!checksEl) return;
+    var list = checkCalls();
+    if (!S.week || S.chooser || !list.length) { hideChecks(); return; }
+    if (S.checkOpen != null && !checkCallOf(S.checkOpen)) S.checkOpen = null;
+    var kept = null, keptBox = S.checkBox;
+    if (keptBox && S.checkOpen != null &&
+        (keptBox.editing() || JSON.stringify(keptBox.interaction()) === JSON.stringify(checkCallOf(S.checkOpen)))) {
+      kept = checksEl.querySelector("#wk-chk-b-" + S.checkOpen);
+    }
+    var hadFocus = !!(kept && kept.contains(document.activeElement)), focused = hadFocus ? document.activeElement : null;
+    var lineKey = !hadFocus && checksEl.contains(document.activeElement) ? focusKey() : null;
+    var lineOf = lineKey ? document.activeElement.closest("[data-check-call]") : null;
+    var owner = S.week.owner, meId = S.me && S.me.user && S.me.user.id;
+    var others = owner && owner.id !== meId ? '<p class="wk-chk-sub">Waiting for ' + esc(owner.name || "its salesperson") + " to check.</p>" : "";
+    checksEl.innerHTML = '<div class="section-head"><h2 class="section-title" id="wk-checks-h">Calls to check</h2>' +
+      '<span class="count count-warn">' + list.length + '<span class="sr-only"> to check</span></span></div>' + others +
+      '<div class="card card-flush"><ul class="list wk-chk-list">' + list.map(function (i) {
+        var open = S.checkOpen === i.id && mayCheck(i);
+        return '<li class="wk-chk-item' + (open ? " is-open" : "") + '" data-check-call="' + esc(i.id) + '">' + checkLineHTML(i) +
+          (open ? '<div class="wk-chk-body" id="wk-chk-b-' + esc(i.id) + '"></div>' : "") + "</li>";
+      }).join("") + "</ul></div>";
+    checksEl.hidden = false;
+    layoutEl.classList.add("wk-has-checks");
+    S.checkBox = null;
+    var openCall = checkCallOf(S.checkOpen);
+    var body = openCall ? checksEl.querySelector("#wk-chk-b-" + openCall.id) : null;
+    if (body && kept) {
+      body.parentNode.replaceChild(kept, body);
+      S.checkBox = keptBox;
+      if (focused && document.activeElement !== focused) { try { focused.focus({ preventScroll: true }); } catch (e) { focused.focus(); } }
+    } else if (body) {
+      S.checkBox = window.BDCheck.box(body, openCall, checkBoxOpts(openCall.id));
+    }
+    if (lineKey) {
+      var a = document.activeElement;
+      if (!a || a === document.body || !document.contains(a)) {
+        var sameLine = lineOf ? '[data-check-call="' + lineOf.getAttribute("data-check-call") + '"] ' : null;
+        focusLater(lineKey);
+        if (sameLine && !checksEl.contains(document.activeElement)) focusLater(sameLine + '[data-act="chk-open"]');
+      }
+    }
+    watchChecks();
+  }
+
+  function checkBoxOpts(id) {
+    return {
+      me: S.me && S.me.user, today: S.today,
+      onAccepted: function (ans) { checkAccepted(id, ans); },
+      onSaved: function (i) { checkSaved(i); },
+      onStale: function () { rereadChecks(); },
+    };
+  }
+
+  /** An edit or Redo summary in the open box went through: the call is the server's now. Its line follows in place;
+   *  the box keeps its focus. */
+  function checkSaved(i) {
+    var list = checkCalls();
+    for (var n = 0; n < list.length; n++) if (list[n].id === i.id) list[n] = i;
+    var li = checksEl && checksEl.querySelector('[data-check-call="' + i.id + '"] .wk-chk-row');
+    if (li) li.outerHTML = checkLineHTML(i);
+    watchChecks(true);
+  }
+
+  /** Open or close a call's check box in place (one at a time); focus stays on the same button. */
+  function openCheck(btn) {
+    var id = Number(btn.closest("[data-check-call]").getAttribute("data-check-call"));
+    if (S.checkBox && S.checkBox.editing() && S.checkOpen !== id) {
+      toast("Save or cancel the open edit first.", { kind: "info" });
+      return;
+    }
+    S.checkOpen = S.checkOpen === id ? null : id;
+    S.checkBox = null;
+    renderChecks();
+    focusLater('[data-check-call="' + id + '"] [data-act="chk-open"]');
+  }
+
+  /** Accept from a line: one click, no confirm, the same route and body as the contact page's (the step the call
+   *  holds, as this page has it). A 409 (the call changed meanwhile) reads the week again. */
+  function acceptCheck(btn) {
+    var id = Number(btn.closest("[data-check-call]").getAttribute("data-check-call"));
+    var i = checkCallOf(id);
+    if (!i || btn.disabled) return;
+    var held = i.check && i.check.held_step;
+    BD.setBusy(btn, true);
+    S.busy++;
+    BDApi.post(BDApi.path("interactions", id, "accept"), { held_step_id: held ? held.id : null }).then(function (ans) {
+      S.busy--;
+      checkAccepted(id, ans);
+    }, function (e) {
+      S.busy--;
+      BD.setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) rereadChecks();
+    });
+  }
+
+  /** The call is checked: it leaves the list at once and focus goes to the next line (else the one before, else
+   *  the week), then the week is read again (Accept can put a next step on the contact). */
+  function checkAccepted(id, ans) {
+    var list = checkCalls(), at = -1;
+    for (var n = 0; n < list.length; n++) if (list[n].id === id) at = n;
+    if (at >= 0) list.splice(at, 1);
+    if (S.checkOpen === id) { S.checkOpen = null; S.checkBox = null; }
+    renderChecks();
+    var next = list[at] || list[at - 1];
+    var cid = ans && ans.interaction && ans.interaction.contact_id;
+    if (next) focusLater('[data-check-call="' + next.id + '"] [data-act="' + (lineAccepts(next) ? "chk-accept" : "chk-open") + '"]');
+    else focusShown([]);
+    toast(window.BDCheck.acceptedWords(ans), { kind: "ok" });
+    refreshAll(cid != null ? [cid] : [], true);
+  }
+
+  /** The week again (a 409 from a call that changed, or Claude's new summary landing), with focus kept. */
+  function rereadChecks() {
+    var keep = focusKey();
+    return refreshAll([], true).then(function () { refocusKey(keep); });
+  }
+
+  // While a listed call's summary is still to come (the first one, or a Redo summary, #1098), read the week again
+  // every few seconds for about five minutes, then once a minute (Claude's retry waits). A new set of such calls
+  // starts the count again. The timer is for the week on show: it stops when the list hides, when another person's
+  // week is picked, and while the tab is hidden (showing it again reads the week, which arms it again). A read never
+  // redraws while an action waits on the server, nor while the page chooses whose week to show.
+  var CHECK_POLL_MS = 8000, CHECK_POLLS = 40;
+  var CHECK_SLOW_MS = 60000, CHECK_SLOW_POLLS = 45;
+  var checkWatch = { timer: null, left: CHECK_POLLS, slow: CHECK_SLOW_POLLS, ids: "", owner: null };
+
+  function stopCheckWatch() {
+    if (checkWatch.timer) { clearTimeout(checkWatch.timer); checkWatch.timer = null; }
+  }
+
+  function weekOwnerId() { return (S.week && S.week.owner && S.week.owner.id) || null; }
+
+  function watchChecks(fresh) {
+    var ids = checkCalls().filter(summaryPending).map(function (i) { return i.id; }).join(",");
+    if (fresh || ids !== checkWatch.ids || weekOwnerId() !== checkWatch.owner) {
+      checkWatch.left = CHECK_POLLS; checkWatch.slow = CHECK_SLOW_POLLS;
+    }
+    checkWatch.ids = ids;
+    checkWatch.owner = weekOwnerId();
+    if (checkWatch.timer || !ids || document.hidden || (checkWatch.left <= 0 && checkWatch.slow <= 0)) return;
+    var owner = checkWatch.owner;
+    checkWatch.timer = setTimeout(function () {
+      checkWatch.timer = null;
+      if (document.hidden || !S.week || S.chooser || weekOwnerId() !== owner) return;
+      if (checkWatch.left > 0) checkWatch.left -= 1; else checkWatch.slow -= 1;
+      if (S.busy) { watchChecks(); return; }        // an action is on its way: it reads the week itself; try later
+      rereadChecks().then(function () { watchChecks(); });
+    }, checkWatch.left > 0 ? CHECK_POLL_MS : CHECK_SLOW_MS);
   }
 
   // ── actions ──────────────────────────────────────────────────────────────────────────────
@@ -1387,6 +1773,11 @@
     if ("done_at" in x) r.done_at = x.done_at;
     if ("done_by_name" in x) r.done_by_name = x.done_by_name;
     if ("snoozed_until" in x) r.snoozed_until = x.snoozed_until;
+    // Custom cadence (#1107): the row reads "Back the week of <date>" at once; Undo (reopen) clears it.
+    if ("custom_cadence" in x) {
+      r.taken_off = x.status === "snoozed" && x.custom_cadence ? "custom_cadence" : (x.status === "snoozed" ? r.taken_off : null);
+      r.return_week = x.status === "snoozed" && x.custom_cadence ? x.snoozed_until : null;
+    }
     // "Due now" follows the change at once (the next refresh brings the server's own number).
     if (S.week && typeof S.week.due_count === "number" && isMaint(r)) {
       S.week.due_count = rowsOf(S.week).filter(function (y) { return isMaint(y) && isOpen(y); }).length;
@@ -1556,7 +1947,7 @@
     if (mode === "call") BD.store.set(CALL_KEY, { contact_id: c.id, task_id: r.id, at: Date.now() }, { session: true });
     window.BDCall.open({
       contact: c, task: t, mode: mode, startedAt: mode === "call" ? BD.bizNowISO() : null,
-      aiEnabled: S.ai, canSend: S.canSend,
+      aiEnabled: S.ai, canSend: S.canSend, noAnswerPopup: true,
       returnFocus: function () { return callFocusTarget(r); },
       onChange: function (ev) { onCallChange(r, c, ev); },
     });
@@ -1590,12 +1981,22 @@
     return shownTarget(['[data-task="' + r.id + '"] [data-act="reopen"]', '[data-task="' + r.id + '"] [data-act="call"]']);
   }
 
+  var callSeq = 0;                                     // the latest after-a-call event, so an older one never opens the email
+
   function onCallChange(r, c, ev) {
     BD.store.del(CALL_KEY, { session: true });
-    var res = ev && ev.result;
-    if (!res) return;                                 // closed with nothing sent: nothing changed
+    var res = ev && ev.result, closed = !!ev && ev.type === "closed";
+    if (!res) {                                       // closed with nothing sent: nothing changed
+      if (closed) naTakePending();
+      return;
+    }
+    var na = noAnswerFor(ev), seq = ++callSeq;
     // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
+      // The No-answer email this entry made due opens once the after-a-call box has closed (#990), as the
+      // sheet's latest answer has it (changed to Answered meanwhile, there is none).
+      if (na && seq === callSeq && !window.BDCall.isOpen()) { naPending = null; openNoAnswer(r, na); return; }
+      if (closed && seq === callSeq && naTakePending()) return;
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
       if (window.BDCall.isOpen() || (a && a !== document.body && document.contains(a))) return;
@@ -1605,6 +2006,178 @@
         try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); }
       }
     });
+  }
+
+  // ── The No-answer email (#990, spec #988) ─────────────────────────────────────────────────────
+  // A call nobody answered or a voicemail we left, at a BD account, makes the company's No-answer email
+  // due (NoAnswer, docs/bd/api-contract.md). The after-a-call sheet hands it over (ev.noAnswer, with the
+  // saved entry's id): when it is due, it is mine (for_me: the contact's owner alone), and the entry just
+  // logged is the try that made it due, the draft pop-up (BDDraft) opens by itself, already written, once
+  // the sheet has closed, and once per email on this page. Saving it leaves the row open; its Saved view
+  // offers "Mark <Company> Done", the row's own Done, never pressed for the person.
+  var naOpened = {}, naAsking = {};
+  /** An email that was to open by itself while a call box was open (back from Google with a dialled call
+   *  not yet saved): it opens once that box closes, unless something opened meanwhile. */
+  var naPending = null;
+
+  /** The No-answer email an after-a-call event should open, or null. */
+  function noAnswerFor(ev) {
+    var na = ev && ev.noAnswer;
+    if (!na || na.state !== "due" || !naWritable(na) || ev.iid == null || na.id !== ev.iid) return null;
+    return naOpened[na.id] ? null : na;
+  }
+
+  /** The pop-up for `na` on row `r`: opened by itself (`byButton` false: once per email on this page, after
+   *  a call box or on load) or by the row's Write the email (`byButton`: any time, on the words kept in this
+   *  tab when it was closed unsaved). `keepToasts`: back from Google, where the only toast is the Gmail result
+   *  ("Gmail connected."), which the person must still read; every other opening clears the toasts first. */
+  function openNoAnswer(r, na, byButton, keepToasts) {
+    if (!window.BDDraft || window.BDDraft.isOpen() || naAsking[na.id] || (!byButton && naOpened[na.id])) return;
+    naAsking[na.id] = true;
+    var to = na.to || {};
+    var btnSel = '[data-task="' + r.id + '"] [data-act="na-write"]';
+    var home = function () { return byButton ? shownTarget([btnSel, '[data-task="' + r.id + '"] [data-act="call"]']) : callFocusTarget(r); };
+    BD.gmail.status().then(function (g) {
+      delete naAsking[na.id];
+      // Something else opened meanwhile: not marked opened, so the next closed call box tries again.
+      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || window.BDCall.isOpen()) {
+        if (!byButton && !naOpened[na.id] && window.BDCall.isOpen()) naPending = na.id;
+        return;
+      }
+      if (naPending === na.id) naPending = null;
+      naOpened[na.id] = true;
+      // The call box's toast ("...waits in Next steps", Show the sheet) would sit over the pop-up's buttons.
+      if (!keepToasts) BD.clearToasts();
+      window.BDDraft.open({
+        key: "noanswer:" + na.id,
+        title: "No-answer email to " + (BD.firstName(to) || "them"),
+        from: g && g.connected && g.email ? g.email : "",
+        to: { name: to.name, email: to.email },
+        source: null,
+        waitText: "Claude is writing the email...",
+        preview: function () { return BDApi.post("/api/bd/no-answer-emails/preview", { contact_id: na.contact_id }); },
+        save: function (w) {
+          return BDApi.post("/api/bd/no-answer-emails", { contact_id: na.contact_id, subject: w.subject, body: w.body });
+        },
+        // Connect Gmail from a refused save comes back here with the pop-up open again (naResume).
+        connectTo: naReturnTo(na),
+        auto: !byButton,
+        returnFocus: home,
+        refocus: function () { focusShown([btnSel, '[data-task="' + r.id + '"] [data-act="call"]']); },
+        saved: function () { return refreshAll([na.contact_id]); },
+        savedAction: function (ans) {
+          var row = ans && ans.row;
+          if (!row || row.status !== "open" || row.task_id == null) return null;
+          var name = (row.company && row.company.name) || companyName(r);
+          return {
+            label: "Mark " + name + " Done",
+            run: function () {
+              return BDApi.post(BDApi.path("tasks", row.task_id, "done")).then(function () {
+                toast(name + " is done.", { kind: "ok" });
+                refreshAll([]);
+              });
+            },
+          };
+        },
+        gmailRefused: function () { BD.gmail.status(true).then(function (gs) { if (gs) BD.gmail.set(gs); }); },
+        addressChanged: function () { refreshAll([na.contact_id]); },
+        companyRefused: function (e) { fail(e); refreshAll([]); },
+      });
+    });
+  }
+
+  /** This Week again, with the email that opens once Google sends the person back (?noanswer=<id>). */
+  function naReturnTo(na) {
+    return "/bd/?" + (S.owner != null ? "owner=" + encodeURIComponent(S.owner) + "&" : "") + "noanswer=" + encodeURIComponent(na.id);
+  }
+
+  /** The rows in the order the page lists them: Next up, Due now, the rest of the 10, the extra companies,
+   *  then the ones done, carried and taken off. */
+  function listOrder() {
+    var p = parts();
+    return [p.next].concat(p.due, p.rest, p.openExtra.filter(function (r) { return r !== p.next; }), p.done, p.carried, p.off)
+      .filter(Boolean);
+  }
+
+  /** The row (in list order) whose due email is `id`, with that email, or null. */
+  function naRowOf(id) {
+    var rows = listOrder();
+    for (var i = 0; i < rows.length; i++) {
+      var na = naDue(rows[i]);
+      if (na && String(na.id) === String(id)) return { r: rows[i], na: na };
+    }
+    return null;
+  }
+
+  /** Write the email (the row's button): the pop-up again, on the words typed in this tab if it was
+   *  closed unsaved. */
+  function writeNoAnswer(r) {
+    var na = naDue(r);
+    if (na && naWritable(na)) openNoAnswer(r, na, true);
+  }
+
+  /** Connect Gmail / Reconnect Gmail (the row's button): Google, then back to This Week with the pop-up open. */
+  function connectNoAnswer(r, btn) {
+    var na = naDue(r);
+    if (!na) return;
+    BD.setBusy(btn, true);
+    BD.gmail.connect(naReturnTo(na)).then(null, function (e) { BD.setBusy(btn, false); fail(e); });
+  }
+
+  /** Confirm the email first (an Unconfirmed email, #1068): the email's confirm box, as on the contact page.
+   *  Confirmed, the week is read again and the button reads Write the email, with no page reload. */
+  function confirmNoAnswer(r, btn) {
+    var na = naDue(r), c = na && naPerson(r, na);
+    if (!c || !c.unconfirmed_email) return;
+    var back = '[data-task="' + r.id + '"] [data-act="na-write"]';
+    BD.unconfirmed.open(btn, {
+      kind: "email", mark: c.unconfirmed_email, name: c.name, canAct: mayConfirmValue(c), contactId: c.id, value: c.email,
+      done: function (res, act) {
+        refreshAll([c.id]).then(function () { focusShown([back, '[data-task="' + r.id + '"] [data-act="toggle"]']); });
+        BD.unconfirmed.settled("email", act, res);
+      },
+      stale: function (e) { BD.unconfirmed.close(false); fail(e); refreshAll([c.id]); },
+    });
+  }
+
+  /** Back from Google with ?noanswer=<id>: once connected, that email's pop-up opens again (its words kept
+   *  in this tab). The address forgets it either way. True when it was there. */
+  function naResume() {
+    var id = BD.qs("noanswer");
+    if (!id) return false;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("noanswer");
+      var rest = q.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    if (BD.gmail.takeReturn() !== "connected") return true;
+    var hit = naRowOf(id);
+    if (hit && naWritable(hit.na)) openNoAnswer(hit.r, hit.na, false, true);
+    return true;
+  }
+
+  /** The email that waited for a call box to close (naPending): its pop-up now, when it is still mine to
+   *  write and nothing else is open. True when it opens. */
+  function naTakePending() {
+    var id = naPending;
+    naPending = null;
+    if (id == null || naOpened[id] || window.BDCall.isOpen() || window.BDDraft.isOpen()) return false;
+    var hit = naRowOf(id);
+    if (!hit || !naWritable(hit.na)) return false;
+    openNoAnswer(hit.r, hit.na, false);
+    return true;
+  }
+
+  /** On load: the first row in list order with an email due for me that was never shown opens its pop-up
+   *  by itself, once. Never over a call box or another pop-up. */
+  function naAutoOpen() {
+    if (!S.canAct || !window.BDDraft || window.BDDraft.isOpen() || (window.BDCall && window.BDCall.isOpen())) return;
+    var rows = listOrder();
+    for (var i = 0; i < rows.length; i++) {
+      var na = naDue(rows[i]);
+      if (na && na.shown !== true && !naOpened[na.id] && naWritable(na)) { openNoAnswer(rows[i], na, false); return; }
+    }
   }
 
   /** Back from the phone app (or a reload) with a dialled call not saved: the sheet again. */
@@ -1632,17 +2205,29 @@
     });
   }
 
+  /** Custom cadence (#1107): the picker first (BD.customCadence, named for the company), then the whole row
+   *  comes off this week with the return week it named. Cancel changes nothing. */
   function doSnooze(r, btn) {
-    run(btn, function () { return BDApi.post(BDApi.path("tasks", r.id, "snooze"), {}); }).then(function (res) {
-      if (!res) return;
-      applyRow(r, res.task);
-      S.offNow[r.id] = true;
-      renderAll();
-      // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
-      // Call, so a closed list has none to fall back on), else the next thing on show.
-      focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
-      toast("Taken off this week.", { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
-      refreshAll(idsOf(r));
+    var name = companyName(r);
+    BD.customCadence({ company: name, rowWeek: S.week && S.week.week_start, today: S.today }).then(function (pick) {
+      if (!pick) return;
+      run(btn, function () {
+        return BDApi.post(BDApi.path("tasks", r.id, "snooze"), { return_week: pick.return_week });
+      }).then(function (res) {
+        if (!res) return;
+        var task = res.task || {};
+        if (res.return_week && !task.snoozed_until) task.snoozed_until = res.return_week;
+        applyRow(r, task);
+        S.offNow[r.id] = true;
+        renderAll();
+        // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
+        // Call, so a closed list has none to fall back on), else the next thing on show.
+        focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
+        var week = r.return_week || res.return_week || pick.week;
+        var said = name + " is off this week's list. " + (week ? BD.backWords(week, S.today) + "." : "");
+        toast(said, { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
+        refreshAll(idsOf(r));
+      });
     });
   }
 
@@ -1770,14 +2355,14 @@
     });
   }
 
-  /** The More menu. A row's (or Next up's): Not this week and Done for the whole row, maintenance
+  /** The More menu. A row's (or Next up's): Custom cadence and Done for the whole row, maintenance
    *  included (#1011), and the person to call first's own choices (named when the row has more than one
    *  person). A person's, inside an opened row: their own choices only. */
   function menuItems(r, where, p) {
     var items = [];
     var who = where === "person" ? p : firstOf(r);
     var named = where !== "person" && (r.people || []).length > 1 ? BD.firstName(who) : "";
-    if (where !== "person" && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (where !== "person" && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Custom cadence", icon: "clock" });
     if (who) {
       items.push({ act: "log-meeting", label: named ? "Log a meeting with " + named : "Log a meeting", icon: "users" });
       // An email or text, either way (#867): one the person sent us moves the row's Last connection.
@@ -1815,6 +2400,8 @@
     var act = btn.getAttribute("data-act");
     var r = rowOf(btn);
 
+    if (act === "chk-accept") return acceptCheck(btn);       // Calls to check (#1099): checkCall's own rule
+    if (act === "chk-open") return openCheck(btn);
     if (act === "toggle") return toggleRow(btn);
     if (act === "show-due") return showDue();         // focus only: every viewer of a list has it
     if (act === "call") {                         // a real tel: link: no preventDefault
@@ -1824,7 +2411,11 @@
       if (S.canAct && callee) BD.recorder.called(callee.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
       // Recorder on: it records and files the call, so there is nothing to fill in after it (Hanz,
       // 2026-12-01). Off, or no recorder: the after-a-call sheet, to log it by hand as before.
-      if (S.canAct && BD.recorder.state() === "on") { BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" }); return; }
+      if (S.canAct && BD.recorder.state() === "on") {
+        BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" });
+        if (callee) waitForRecorder(callee.id);         // read the week again until the recorder files it (#993)
+        return;
+      }
       openCall(r, callee, "call");
       return;
     }
@@ -1857,6 +2448,9 @@
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
     if (act === "primary-person") return togglePrimary(r, btn);
+    if (act === "na-write") return writeNoAnswer(r);
+    if (act === "na-connect") return connectNoAnswer(r, btn);
+    if (act === "na-confirm") return confirmNoAnswer(r, btn);
     if (act === "delete-person") return deletePerson(r, btn);
     if (act === "delete-company") return deleteCompany(r, btn);
     if (act === "more") {
@@ -1901,12 +2495,85 @@
   listsEl.addEventListener("focusout", function (e) { if (!listsEl.contains(e.relatedTarget)) hot(null); });
 
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && S.week) maybeReopenCall();
+    if (document.visibilityState !== "visible") { armRecTimer(); return; }   // hidden: the wait's timer stops
+    if (!S.week) return;
+    maybeReopenCall();
+    // Back on the tab (from the phone app, #993): the week again, so a call the recorder filed meanwhile shows.
+    reread().then(armRecTimer);
   });
+
+  // ── Reading the week again (#993, spec #988) ─────────────────────────────────────────────────────────
+  // With the recorder on, a Call opens no after-a-call box (Hanz, 2026-12-01): the Call recorder files the call with
+  // nobody at this page. So This Week reads the week again each time the tab is shown again, and every
+  // REC_WAIT_POLL_MS while a call it started waits for the recorder (recWait), REC_WAIT_SLOW_POLL_MS once it has
+  // waited REC_WAIT_SLOW_AFTER_MS (a long call, or a filing that never comes), for at most REC_WAIT_MAX_MS. The wait
+  // ends once that person's facts on the week change (the call was filed: a try, a live talk or a connection), or
+  // at the cap; a hidden tab stops its timer and coming back starts it again. A read never redraws while an action
+  // still waits on the server (S.busy): the next tick tries again. Each read redraws the rows, so a
+  // newly due No-answer email shows its Email to write badge, and its pop-up opens by itself if it was never shown
+  // (naAutoOpen: once per email, never over a call box or another pop-up). Focus stays where it was.
+  var REC_WAIT_POLL_MS = 15000;                  // how often the week is read while a call waits for the recorder
+  var REC_WAIT_SLOW_AFTER_MS = 5 * 60 * 1000;    // ... for its first 5 minutes, then
+  var REC_WAIT_SLOW_POLL_MS = 60000;             // once a minute
+  var REC_WAIT_MAX_MS = 30 * 60 * 1000;          // a call's wait gives up after this; showing the tab still reads it
+  var recWait = null;                            // {contactId, since, until, seen}: the call this page started, waiting
+  var recTimer = null;
+
+  /** What changes on the week when the recorder files a call to this person: their tries and live talks, and the
+   *  company's count, as one string ("" when they are not on the week). */
+  function recFacts(contactId) {
+    var rows = rowsOf(S.week);
+    for (var i = 0; i < rows.length; i++) {
+      var p = (rows[i].people || []).filter(function (x) { return x.id === contactId; })[0];
+      if (p) return JSON.stringify([p.attempts_since_live, p.last_live_at, p.last_connection_at, rows[i].tries]);
+    }
+    return "";
+  }
+
+  function waitForRecorder(contactId) {
+    var now = Date.now();
+    recWait = { contactId: contactId, since: now, until: now + REC_WAIT_MAX_MS, seen: recFacts(contactId) };
+    armRecTimer();
+  }
+
+  /** The wait's next read, while a call waits and the tab is on show; otherwise no timer. */
+  function armRecTimer() {
+    if (recTimer) { clearTimeout(recTimer); recTimer = null; }
+    if (!recWait || document.visibilityState === "hidden") return;
+    var now = Date.now();
+    if (now > recWait.until) { recWait = null; return; }
+    var every = now - recWait.since < REC_WAIT_SLOW_AFTER_MS ? REC_WAIT_POLL_MS : REC_WAIT_SLOW_POLL_MS;
+    recTimer = setTimeout(function () { recTimer = null; reread().then(armRecTimer); }, every);
+  }
+
+  /** The week again, with focus kept on the same control, then the waiting call checked and a never-shown email
+   *  opened once. Never while the page is choosing whose week to show, nor while an action waits on the server
+   *  (S.busy): a redraw would swap in its button without the busy state, and the action would then change a row
+   *  object no longer on show. The action reads the week itself once it is answered. */
+  function reread() {
+    if (!S.week || S.chooser || S.busy) return Promise.resolve();
+    var keep = focusKey();
+    return refreshAll([], true).then(function (skipped) {
+      if (skipped) return;
+      if (recWait && recFacts(recWait.contactId) !== recWait.seen) recWait = null;     // the recorder filed it
+      refocusKey(keep);
+      naAutoOpen();
+    });
+  }
+
+  /** Put focus back on the control `key` (renderMain's focusKey) names when the redraw dropped it (focus fell to
+   *  <body>). */
+  function refocusKey(key) {
+    var a = document.activeElement;
+    if (!key || (a && a !== document.body && document.contains(a))) return;
+    var n = document.querySelector(key);
+    if (n) { try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); } }
+  }
 
   // ── start ────────────────────────────────────────────────────────────────────────────────
 
   function showError(e) {
+    hideChecks();
     summaryEl.innerHTML = "";
     hideBanner();
     finishEl.innerHTML = "";
@@ -1963,6 +2630,7 @@
     summaryEl.innerHTML = "";
     summaryEl.hidden = true;          // no pace card until there is a week to show
     hideBanner();
+    hideChecks();
     finishEl.innerHTML = "";
     trayEl.hidden = true;
     layoutEl.classList.add("wk-solo");
@@ -1988,11 +2656,13 @@
       '<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></div></div>';
     finishEl.innerHTML = "";
     hideBanner();                     // the list being loaded draws its own
+    hideChecks();                     // ... and its own Calls to check
   }
 
   /** Show one salesperson's week (the picker and the "Whose week?" buttons both come here). */
   function pickOwner(v) {
     if (!v) return;
+    stopCheckWatch();                      // the last person's re-read must not drop this pick's answer
     S.owner = v;
     S.chooser = false;
     summaryEl.hidden = false;
@@ -2031,6 +2701,7 @@
     summaryEl.innerHTML = "";
     summaryEl.hidden = true;
     hideBanner();
+    hideChecks();
     listsEl.innerHTML = "";
     finishEl.innerHTML = "";
     trayEl.hidden = true;
@@ -2097,6 +2768,8 @@
         renderMain();
         renderTray();
         maybeReopenCall();
+        // The No-answer email (#991): back from Google with ?noanswer=, else the first never shown opens once.
+        if (!naResume()) naAutoOpen();
       });
     }).catch(showError);
   }

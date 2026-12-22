@@ -25,7 +25,7 @@ TABLE = [
      {"avery": OK, "blair": OK, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}),
     ("done", "POST", "/api/bd/tasks/302/done", {},                 # own list only
      {"avery": OK, "blair": NO, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}),
-    ("snooze", "POST", "/api/bd/tasks/302/snooze", {},
+    ("snooze", "POST", "/api/bd/tasks/302/snooze", {"return_week": "1_week"},
      {"avery": OK, "blair": NO, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}),
     ("reopen", "POST", "/api/bd/tasks/303/reopen", {},
      {"avery": OK, "blair": NO, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}),

@@ -96,12 +96,13 @@ def test_the_task_buttons_on_the_fixture_seed(bd_seeded, bd_as_user, monkeypatch
                         "done_count": 2, "total": 3}
     # 301 is Hal's maintenance task; Hal was followed up on Aug 20 (due again Dec 18), so the task
     # is stale and comes off like any other.
-    r = avery.post("/api/bd/tasks/301/snooze", json={"reason": "Not due yet"})
-    assert r.json() == {"ok": True, "task": {"id": 301, "status": "snoozed", "snoozed_until": "2026-11-09"},
-                        "done_count": 2, "total": 3}
+    r = avery.post("/api/bd/tasks/301/snooze", json={"return_week": "1_week"})
+    assert r.json() == {"ok": True, "task": {"id": 301, "status": "snoozed", "snoozed_until": "2026-11-09",
+                                             "custom_cadence": True},
+                        "return_week": "2026-11-09", "done_count": 2, "total": 3}
     r = avery.post("/api/bd/tasks/303/reopen", json={})
     assert r.json() == {"ok": True, "task": {"id": 303, "status": "open", "done_at": None, "snoozed_until": None,
-                                             "done_by_name": None}}
+                                             "done_by_name": None, "custom_cadence": False}}
     # Blair's task is not Avery's.
     r = avery.post("/api/bd/tasks/304/done", json={})
     assert (r.status_code, r.json()["message"]) == (403, "That task is on someone else's list.")
@@ -272,8 +273,9 @@ def test_before_the_first_batch_the_week_is_empty(team, bd_as_user, bd_db):
     assert week["touches_this_week"] == 0
     assert week["due_count"] == 0
     assert week["rows"] == []
+    assert week["calls_to_check"] == []
     assert set(week) == {"week_start", "week_end", "owner", "batch", "batches", "tasks", "rows", "done_count",
-                         "total", "due_count", "pace", "weekly_meetings", "touches_this_week"}
+                         "total", "due_count", "pace", "weekly_meetings", "touches_this_week", "calls_to_check"}
 
 
 def test_the_week_follows_central_time(team, bd_as_user, bd_today):
@@ -314,11 +316,13 @@ def test_friday_counts_only_and_ten_more_batches_follow(team, bd_as_user, bd_db)
     assert (w["done_count"], w["total"]) == (1, 3)
     task = w["tasks"][0]
     assert set(task) == {"id", "batch_id", "contact", "kind", "reason", "reasons", "score", "status",
-                         "done_at", "done_by_name", "snoozed_until", "carried_from_week", "closed_by_archive"}
+                         "done_at", "done_by_name", "snoozed_until", "carried_from_week", "closed_by_archive",
+                         "custom_cadence"}
     assert task["reasons"] == ["Key account"] and task["score"] == 50 and task["kind"] == "followup"
     assert set(task["contact"]) == {"id", "name", "title", "company", "phone", "phone_e164", "email",
                                     "category", "confirmed", "lead_source", "last_live_at", "cadence_status",
-                                    "primary", "unconfirmed_email", "unconfirmed_phone"}
+                                    "primary", "unconfirmed_email", "unconfirmed_phone",
+                                    "results_waiting_email", "results_waiting_phone"}
     assert w["tasks"][1]["snoozed_until"] == "2026-11-09"
 
     # Done on a ten_more task: the headline does not move.
@@ -377,7 +381,7 @@ def test_counts_take_in_the_maintenance_rows_of_the_10(team, bd_as_user, bd_db):
         (ids["more_bd_open"], "more", "followup")]
     r = sam.post("/api/bd/tasks/%d/done" % ids["bd_open"], json={})
     assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (3, 5)
-    r = sam.post("/api/bd/tasks/%d/snooze" % ids["more_bd_open"], json={})
+    r = sam.post("/api/bd/tasks/%d/snooze" % ids["more_bd_open"], json={"return_week": "1_week"})
     assert (r.json()["done_count"], r.json()["total"]) == (3, 5)        # a ten_more task: same
     r = sam.post("/api/bd/tasks/%d/reopen" % ids["bd_open"], json={})
     assert r.status_code == 200
@@ -420,7 +424,7 @@ def test_due_count(team, bd_as_user, bd_db):
     w = sam.get("/api/bd/week").json()["week"]
     assert w["due_count"] == 2 and (w["done_count"], w["total"]) == (2, 5)
     assert sam.post("/api/bd/tasks/%d/done" % ids["m_open"], json={}).status_code == 200
-    assert sam.post("/api/bd/tasks/%d/snooze" % ids["more_m_open"], json={}).status_code == 200
+    assert sam.post("/api/bd/tasks/%d/snooze" % ids["more_m_open"], json={"return_week": "1_week"}).status_code == 200
     w = sam.get("/api/bd/week").json()["week"]
     assert w["due_count"] == 0 and (w["done_count"], w["total"]) == (3, 5)
     # Reopen: a done maintenance task can be reopened and is due again.
@@ -463,7 +467,7 @@ def test_done_snooze_and_undo_work_on_a_maintenance_row_whose_person_is_still_du
     assert t == {"status": "open", "done_at": None, "done_by": None}
     assert _due(db, ids["m_open"]) is True
     # "Not this week" on the other list's due row, and its Undo.
-    r = me.post("/api/bd/tasks/%d/snooze" % ids["more_m_open"], json={"reason": "Plant shut"})
+    r = me.post("/api/bd/tasks/%d/snooze" % ids["more_m_open"], json={"return_week": "1_week"})
     assert r.status_code == 200 and r.json()["task"]["status"] == "snoozed"
     assert (r.json()["done_count"], r.json()["total"]) == (2, 5)
     assert _due(db, ids["more_m_open"]) is True
@@ -487,7 +491,7 @@ def test_the_maintenance_rows_buttons_keep_their_other_refusals(team, bd_as_user
     sam = as_(bd_as_user, team["sam"])
     r = sam.post("/api/bd/tasks/%d/done" % ids["m_done"], json={})
     assert (r.status_code, r.json()["message"]) == (409, "That task is already done.")
-    r = sam.post("/api/bd/tasks/%d/snooze" % ids["m_done"], json={})
+    r = sam.post("/api/bd/tasks/%d/snooze" % ids["m_done"], json={"return_week": "1_week"})
     assert (r.status_code, r.json()["message"]) == (409, "Only an open task can be skipped.")
     r = sam.post("/api/bd/tasks/%d/reopen" % ids["m_open"], json={})
     assert (r.status_code, r.json()["message"]) == (409, "That task is already open.")
@@ -677,7 +681,7 @@ def test_done_and_undo_move_the_pace_and_not_this_week_never_does(team, bd_as_us
     assert me.post("/api/bd/tasks/%d/done" % t1).status_code == 200
     got = pace_week(db, bd_as_user, team["sam"])
     assert got == pace.pace_from_totals(1, "2026-11-04", "2026-11-02")       # 4.3 due: 1 is behind
-    assert me.post("/api/bd/tasks/%d/snooze" % t2, json={"reason": "Out this week"}).status_code == 200
+    assert me.post("/api/bd/tasks/%d/snooze" % t2, json={"return_week": "1_week"}).status_code == 200
     assert pace_week(db, bd_as_user, team["sam"])["completed"] == 1
     assert me.post("/api/bd/tasks/%d/reopen" % t1).status_code == 200      # Undo: it leaves the count
     assert pace_week(db, bd_as_user, team["sam"])["completed"] == 0
@@ -960,13 +964,14 @@ def test_done_stamps_the_central_offset_of_the_moment(team, sams_list, bd_as_use
 @pytest.mark.parametrize("action", ["done", "snooze", "reopen"])
 def test_only_the_salesperson_on_the_list_or_an_admin(team, sams_list, bd_as_user, action):
     tid = sams_list["open1"] if action != "reopen" else sams_list["done1"]
+    body = {"return_week": "2_weeks"} if action == "snooze" else {}
     for who in ("amy", "max"):
-        r = as_(bd_as_user, team[who]).post("/api/bd/tasks/%d/%s" % (tid, action), json={})
+        r = as_(bd_as_user, team[who]).post("/api/bd/tasks/%d/%s" % (tid, action), json=body)
         assert r.status_code == 403 and r.json() == {"ok": False, "error": "forbidden",
                                                      "message": "Your role can't do that."}
-    r = as_(bd_as_user, team["sue"]).post("/api/bd/tasks/%d/%s" % (tid, action), json={})
+    r = as_(bd_as_user, team["sue"]).post("/api/bd/tasks/%d/%s" % (tid, action), json=body)
     assert r.status_code == 403 and r.json()["message"] == "That task is on someone else's list."
-    r = as_(bd_as_user, team["ada"]).post("/api/bd/tasks/%d/%s" % (tid, action), json={})
+    r = as_(bd_as_user, team["ada"]).post("/api/bd/tasks/%d/%s" % (tid, action), json=body)
     assert r.status_code == 200, r.text
 
 
@@ -984,34 +989,36 @@ def test_an_unknown_task_is_404_before_the_role_check(team, bd_as_user):
 
 
 def test_snooze(team, sams_list, bd_as_user, bd_db):
+    """Custom cadence (#1107) took over the route: a return week instead of a reason, which is ignored."""
     r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % sams_list["open1"],
-                                         json={"reason": "  Out of office until the 16th  "})
+                                         json={"return_week": "2_weeks", "reason": "Out of office until the 16th"})
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "task": {"id": sams_list["open1"], "status": "snoozed",
-                                             "snoozed_until": "2026-11-09"}, "done_count": 1, "total": 4}
-    row = bd_db.execute("select snooze_reason from bd.tasks where id = %s", (sams_list["open1"],)).fetchone()
-    assert row["snooze_reason"] == "Out of office until the 16th"
+                                             "snoozed_until": "2026-11-16", "custom_cadence": True},
+                        "return_week": "2026-11-16", "done_count": 1, "total": 4}
+    row = bd_db.execute("select snooze_reason, custom_cadence from bd.tasks where id = %s",
+                        (sams_list["open1"],)).fetchone()
+    assert row == {"snooze_reason": None, "custom_cadence": True}
     for tid in (sams_list["open1"], sams_list["done1"]):
-        r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % tid, json={})
+        r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % tid, json={"return_week": "1_week"})
         assert r.status_code == 409 and r.json()["message"] == "Only an open task can be skipped."
     r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % sams_list["open2"])
-    assert r.status_code == 200
-    assert bd_db.execute("select snooze_reason from bd.tasks where id = %s", (sams_list["open2"],)).fetchone() \
-        == {"snooze_reason": None}
+    assert r.status_code == 400, "a return week is needed"
 
 
 def test_snooze_runs_to_the_monday_after_the_tasks_week(team, bd_as_user, bd_db):
     sam = team["sam"]["id"]
     tid = mk_task(bd_db, mk_batch(bd_db, sam, "2026-10-26"), mk_contact(bd_db, sam))
-    r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % tid, json={})
+    r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/snooze" % tid, json={"return_week": "1_week"})
     assert r.json()["task"]["snoozed_until"] == "2026-11-02"
     assert (r.json()["done_count"], r.json()["total"]) == (0, 1)
 
 
 @pytest.mark.parametrize("body, field, message", [
-    ({"reason": 5}, "reason", "Type the reason as text."),
-    ({"reason": ["a"]}, "reason", "Type the reason as text."),
-    ({"reason": "x" * 501}, "reason", "Keep the reason under 500 characters."),
+    ({"return_week": 5}, "return_week", "Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."),
+    ({"return_week": ["1_week"]}, "return_week",
+     "Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."),
+    ({"reason": "x" * 501}, "return_week", "Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."),
     (["reason"], "body", "Send a JSON object."),
     ("text", "body", "Send a JSON object."),
 ])
@@ -1035,7 +1042,8 @@ def test_reopen(team, sams_list, bd_as_user, bd_db):
         r = as_(bd_as_user, team["sam"]).post("/api/bd/tasks/%d/reopen" % sams_list[key], json={})
         assert r.status_code == 200, r.text
         assert r.json() == {"ok": True, "task": {"id": sams_list[key], "status": "open", "done_at": None,
-                                                 "snoozed_until": None, "done_by_name": None}}
+                                                 "snoozed_until": None, "done_by_name": None,
+                                                 "custom_cadence": False}}
         row = bd_db.execute("select status, done_at, done_by, snoozed_until, snooze_reason from bd.tasks"
                             " where id = %s", (sams_list[key],)).fetchone()
         assert row == {"status": "open", "done_at": None, "done_by": None, "snoozed_until": None,

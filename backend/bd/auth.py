@@ -149,6 +149,13 @@ def is_admin(user) -> bool:
     return bool(user) and user.get("role") in ADMIN_ROLES
 
 
+def may_change_entry(user, logged_by) -> bool:
+    """May `user` change a logged entry that `logged_by` (a users id, or None) logged? The person who logged it,
+    or an admin: PATCH /api/bd/interactions/{id}'s rule, which Record a Call's transcript and a Recorded
+    call's Accept (#1096) reuse. Refused, they answer interactions_service.NOT_YOURS."""
+    return is_admin(user) or (bool(user) and logged_by is not None and logged_by == user.get("id"))
+
+
 def has_role(user, *roles) -> bool:
     """Admins and super admins pass every check (contract: "A route marked salesperson is also
     open to admin"); everyone else needs one of `roles`."""

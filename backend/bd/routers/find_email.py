@@ -1,7 +1,7 @@
 """Find email (#998, #999, spec #947): the routes. The rules are bd/find_email.py's; the search is the worker's.
 
-    POST /api/bd/contacts/{id}/find-email   salesperson, assistant, admin (the edit-contact rule, no owner
-                                            check): start a search, or find the open one
+    POST /api/bd/contacts/{id}/find-email   any BD role: always refused (#1103, spec #1102). The Nightly search
+                                            is the only search; nobody starts one by hand
     GET  /api/bd/contacts/{id}/find-email   any BD role (a BD manager reads the results, decision 10): the
                                             search's state and what it found
 
@@ -14,13 +14,15 @@
     POST /api/bd/contacts/{id}/found-details/{detail_id}/remove-value   salesperson, assistant, admin: Wrong,
                                             remove, on one (#1066)
 
-Each answers {"ok": true, "find_email": FindEmail}; the search's POST adds "started" (false when a search
-was already open; a new search over the person's limits, 5 a minute and 50 a Central day (#1001), is 429
-with find_email.TOO_MANY / USED_UP_TODAY); use adds "contact" (the full Contact) and "possible_duplicates". With the switch off
-(BD_FIND_EMAIL_ENABLED) all four are 409 "Find email is not turned on." after the role check, and
-GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no button. Confirmed and
-Wrong, remove answer with the switch off too ("find_email": null then), and add "contact" (the full Contact):
-an unconfirmed value must never be stranded by turning the search off.
+The search's POST answers 409 find_email.NIGHTLY_ONLY ("Search runs by itself overnight now. What it finds
+shows in Details.") for every role and records no find run: an old open page or a script cannot start a
+search. It reads no contact, so it says the same for any numeric id (a malformed id gets the usual 404).
+The other routes answer {"ok": true, "find_email": FindEmail}; use adds "contact" (the full Contact) and
+"possible_duplicates". With the switch off (BD_FIND_EMAIL_ENABLED) the search's POST, its GET, use and
+not-them are 409 "Find email is not turned on." after the role check (the search's POST has none), and
+GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no results box. Confirmed and Wrong, remove answer with the switch off too
+("find_email": null then), and add "contact" (the full Contact): an unconfirmed value must never be stranded
+by turning the search off.
 """
 from __future__ import annotations
 
@@ -36,12 +38,11 @@ router = web.make_router()
 
 
 @router.post("/api/bd/contacts/{id}/find-email")
-def start_find(id: str, user: dict = Depends(auth.require_role("salesperson", "assistant"))):
-    cid = path_id(id, CONTACT_NOT_FOUND)
+def start_find(id: str, user: dict = Depends(auth.current_user)):
+    """Refused, always (#1103): the switch's own sentence first, then NIGHTLY_ONLY. Nothing is recorded."""
+    path_id(id, CONTACT_NOT_FOUND)
     find_email.require_on()
-    with db.connect() as conn:
-        found, started = find_email.start(conn, user, cid)
-    return {"ok": True, "started": started, "find_email": found}
+    find_email.refuse_manual()
 
 
 @router.get("/api/bd/contacts/{id}/find-email")

@@ -12,7 +12,7 @@ the owner's tasks on every list of `day`'s week (the Friday batch, Give Me 10 Mo
 rows), grouped into company rows by the page's own rule (company_facts.row_key, which the page uses
 as week._row_key), each row's status by
 company_facts.row_status, in the page's order (each row's first task, the lists in the order they
-were made). A row marked Done, taken off with "Not this week", or carried is not due.
+were made). A row marked Done, taken off with Custom cadence (or an old "Not this week"), or carried is not due.
 
 Only active salespersons are read. It reads and never writes, and it holds no lock: the caller closes
 the connection before anything reaches the bell, so a BD transaction and a notification are never one.

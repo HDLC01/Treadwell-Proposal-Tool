@@ -82,13 +82,13 @@ import invoice_writer
 import leads
 import leads_worker
 import bell
+import bell_timers
 import notification_worker
 import library
 import item_categories
 import markup
 import nav_access
 import notification_store
-import notifications
 import pdf_writer
 import pipelines
 import project_facts
@@ -3492,8 +3492,10 @@ async def api_portal_invoice_preview(proposal_id: str, request: Request) -> Resp
 
 
 @app.post("/api/portal/proposal/{proposal_id}/deposit-received")
-def api_portal_deposit_received(proposal_id: str) -> Dict[str, Any]:
-    return _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/deposit-received", "POST", {})
+def api_portal_deposit_received(proposal_id: str, request: Request) -> Dict[str, Any]:
+    # `by` names who marked it, for the portal's staff-event outbox (#974: the bell's line says so).
+    return _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/deposit-received", "POST",
+                   {"by": _user_email(request)})
 
 
 @app.post("/api/portal/deposit/{deposit_id}/reveal")
@@ -8634,9 +8636,10 @@ def _bd_find_email_via_cli(user_input: str, system_prompt: str, model: str) -> D
 
 @app.on_event("startup")
 def _start_bd_find_email() -> None:
-    """Find email (#998, backend/bd/find_email_worker.py): a thread that runs the web searches people
-    ask for on BD contacts, one at a time. Handed its web-only Claude runner here, because BD never
-    imports main.py. Runs with BD_ENABLED and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
+    """Find email (#998, backend/bd/find_email_worker.py): a thread that runs the queued web searches
+    on BD contacts (the Nightly search queues them; nobody starts one by hand since #1103), one at a
+    time. Handed its web-only Claude runner here, because BD never imports main.py. Runs with BD_ENABLED
+    and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
     bd_find_email_worker.set_runner(_bd_find_email_via_cli)
     bd_find_email_worker.ensure_started()
 
@@ -10592,30 +10595,35 @@ def api_history() -> Dict[str, Any]:
 
 
 @app.get("/api/notifications")
-def api_notifications() -> Dict[str, Any]:
-    """The OLD notification-bell feed, kept for tabs opened before #969: proposal deadlines and
-    what the bell's worker found on Basisboard, with a global unread count. It reads no Basisboard
-    and no longer starts the Lead autopilot: the worker does both, on its own clock (#973)."""
+def api_notifications(request: Request) -> Dict[str, Any]:
+    """The OLD notification-bell feed, kept for one release for tabs opened before the bell shipped
+    (#974; removed by #980): the old shape, served from the notification store for the signed-in
+    person (bell.old_feed). It reads no source."""
     try:
-        return {"ok": True, **notifications.get_notifications()}
+        return {"ok": True, **bell.old_feed(_user_email(request) or "")}
+    except notification_store.NotSetUp:
+        return {"ok": True, "notifications": [], "unread": 0, "last_seen_at": None}
     except Exception as exc:  # noqa: BLE001
-        log.warning("notifications failed: %s", exc)
+        log.warning("notifications failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load notifications.", "notifications": [], "unread": 0}
 
 
 @app.post("/api/notifications/seen")
 def api_notifications_seen(request: Request) -> Dict[str, Any]:
-    """Mark the whole feed as seen (global/shared last-seen) — clears the badge."""
+    """The OLD "seen": this person's own cards, seen up to their newest (bell.old_mark_seen)."""
     try:
-        notifications.mark_seen(_user_email(request))
+        bell.old_mark_seen(_user_email(request) or "")
+        return {"ok": True}
+    except notification_store.NotSetUp:
         return {"ok": True}
     except Exception as exc:  # noqa: BLE001
-        log.warning("notifications seen failed: %s", exc)
+        log.warning("notifications seen failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't mark notifications as seen."}
 
 
 # ─── The bell (#969, spec #967): each person's own read state ─────────────
-# The two routes above stay as they are for one release, for tabs opened before this shipped. These
+# The two routes above answer in their old shape for one release, for tabs opened before this
+# shipped. These
 # read and act for the VERIFIED sign-in only (request.state.user_email, set by _auth_gate); an email
 # in the query or the body is never read. A bell table missing on this database answers
 # "set_up": false, never a 500.
@@ -10656,25 +10664,10 @@ def _bell_board_rows() -> Optional[List[Dict[str, Any]]]:
     return _PIPELINE_CACHE.get("rows")
 
 
-def _bell_sent_rows() -> List[Dict[str, Any]]:
-    """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
-    One pipeline read path for the whole app: the board's copy while it is under a minute old,
-    otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
-    did not answer, so the bell keeps its last good answer rather than taking a stale one as new.
-    An EMPTY board copy is not taken: the board reads an answer without its rows as empty, and the
-    bell must tell that from "nothing is sent" (_pipeline_read's `strict`), so it asks itself."""
-    rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
-    if rows and at is not None and time.time() - at < bell._TTL_S:
-        return rows
-    rows, status, error_type = _pipeline_read(quiet=True, strict=True)
-    if status != "live":
-        raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
-    return rows
-
-
 # Routing (#970): the Notification Sending roster through the portal, and a sent Project's
-# estimator off the portal's rows, both read away from the feed request (bell._PortalRead).
-bell.set_hooks(portal=_portal, portal_rows=_bell_board_rows, pipeline=_bell_sent_rows)
+# estimator off the portal's slim status read (#974), both read away from the feed request
+# (bell._PortalRead), and the portal's staff-event outbox (bell_outbox) on the worker's thread.
+bell.set_hooks(portal=_portal, portal_rows=_bell_board_rows)
 
 
 def _bell_denied_pages(request: Request, person: str) -> List[str]:
@@ -10799,6 +10792,16 @@ def api_bell_read(body: BellCardIn, request: Request) -> Dict[str, Any]:
 def api_bell_dismiss(body: BellCardIn, request: Request) -> Dict[str, Any]:
     """Take a card off the caller's list until something new happens on it."""
     return _bell_action(request, lambda person: notification_store.dismiss(person, body.card or ""))
+
+
+@app.post("/api/bell/handled")
+def api_bell_handled(body: BellCardIn, request: Request) -> Dict[str, Any]:
+    """The Handled button on a Project card holding a Customer question (#975, decision 20 on
+    #967): a call answered it, so the Project's questions and their 4-office-hour escalation are
+    read for everyone they went to, and no question asked before it is raised again. Only for a
+    person who was given a question or its escalation on that card (`found` False otherwise, and
+    nothing changes)."""
+    return _bell_action(request, lambda person: bell_timers.handle(person, body.card))
 
 
 class ToDropboxIn(BaseModel):

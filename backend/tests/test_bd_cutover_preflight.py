@@ -81,7 +81,7 @@ def test_the_migration_inserted_settings_keys_are_exactly_what_the_migrations_in
             found.add(m.group(1))
         assert len(re.findall(r"insert\s+into\s+(?:bd\.)?settings", text, re.I)) == \
             len(re.findall(r"insert\s+into\s+(?:bd\.)?settings\s*\(key,\s*value\)\s*select\s+'\w+'", text, re.I)), path
-    assert found == set(cutover.MIGRATION_SETTINGS_KEYS) == {"bd_cadence"}
+    assert found == set(cutover.MIGRATION_SETTINGS_KEYS) == {"bd_cadence", "no_answer_tries_from"}
 
 
 # ── the old database ────────────────────────────────────────────────────────────────────────────

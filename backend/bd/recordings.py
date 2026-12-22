@@ -79,7 +79,7 @@ import re
 import secrets
 from typing import NamedTuple
 
-from . import config, interactions_service, recorder
+from . import call_check, config, interactions_service, recorder
 
 log = logging.getLogger("bd.recordings")
 
@@ -222,6 +222,7 @@ def file_call(conn, person: dict, contact_id: int, *, recording_id: str, started
         duration_s=duration_s, summary=None, transcript=None, provider=PROVIDER,
         external_id=event_key(person["id"], recording_id), recommend=False)
     iid = logged["interaction"]["id"]
+    call_check.start(conn, iid)                 # it waits for the person's check (#1096)
     conn.execute("insert into call_recordings (interaction_id, file_name, format, size_bytes, duration_s)"
                  " values (%s, %s, %s, %s, %s)",
                  (iid, file_name(iid, upload.fmt), upload.fmt, upload.size, duration_s))
@@ -419,6 +420,8 @@ def save_transcript(conn, call, rec_row, segments) -> dict:
     heard = heard_outcome(segments)
     step_before = step_of(conn, call["contact_id"])
     changes = {"transcript": transcript_text(segments)}
+    if changes["transcript"] is None:
+        call_check.mark_checked(conn, call["id"])        # no speech: nothing to check (#1096)
     if rec_row["outcome_picked_at"] is None:
         changes["kind"], changes["outcome"] = interactions_service.normalize_kind("call", heard)
     interactions_service.update_interaction(conn, call, changes)

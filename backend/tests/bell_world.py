@@ -2,9 +2,9 @@
 
 Driven through the feed API as a signed-in person, the way the bell on every page drives it. The
 sources are faked where the bell reads them: the Projects (the drafts table and the drafts list),
-the portal's message cache and the old bell's state, the Notification Sending roster and the
-portal's rows of sent Proposals (through a fake portal call), and the role lists (the store's own
-table). The bell reads the portal away from the feed request (#970 review): here that read runs at
+the portal's staff-event outbox, its slim status read of sent Proposals, its follow-up tasks and
+the Notification Sending roster (all through a fake portal call), Basisboard's snapshots (the
+store), and the role lists (the store's own table). The bell reads the portal away from the feed request (#970 review): here that read runs at
 once and is never kept, so each poll sees the portal as the test has just left it. The store is the in-memory
 data-store fake with identity ids, and the clock is set in Central.
 
@@ -20,6 +20,7 @@ included), the way the spec's seam drives it; `tick=False` reads the feed alone.
 from datetime import datetime, timezone
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import basisboard_client
@@ -49,11 +50,18 @@ NOON_ISH = datetime(2026, 12, 15, 16, 0, tzinfo=timezone.utc)
 class World:
     def __init__(self):
         self.now = NOON_ISH
-        self.state = {}                    # the old bell's JSON state (its source caches)
-        self.portal_rows = []              # the board's cached portal rows (sent Proposals)
+        self.outbox = []                   # the portal's staff-event outbox (#974), oldest first
+        self.followup_tasks = []           # the portal's follow-up tasks
+        self.pruned = []                   # what the portal was asked to prune (the cursor)
+        self.portal_rows = []              # the portal's rows of sent Proposals (its status read)
         self.recipients = []               # the Notification Sending roster's rows
         self.overrides = []                # its per-project adds and mutes
         self.portal_down = False           # the portal answers nothing while this is set
+        self.alerts = []                   # what the bell asked the portal to email (#976)
+        self.alert_fail = set()            # addresses the portal's alert email fails to reach
+        self.alert_invalid = set()         # addresses the portal refuses as not an address
+        self.alert_status = 0              # the portal refuses the whole alert with this status
+        self.down_paths = set()            # ...or only these paths (no query string)
         self.store = {"profiles": [
             {"id": "u%d" % i, "email": e, "role": role, "status": s}
             for i, (e, role, s) in enumerate([
@@ -62,6 +70,7 @@ class World:
                 (GONE, "user", "paused")])]}
         self.db = FakeClient(self.store, identity=("notification_events", "notifications"))
         self._msg = 100
+        self._bb_items = []                # Basisboard items the next worker read finds
 
     # ── the Projects ──
     def project(self, pid, name, **kw):
@@ -101,33 +110,43 @@ class World:
         return out
 
     def sent(self, pid, name, **row):
-        """The Proposal has been sent: the portal has a row for it."""
-        self.portal_rows.append(dict({"proposal_id": pid, "project_name": name}, **row))
+        """The Proposal has been sent: the portal's status read has a row for it."""
+        self.portal_rows.append(dict({"proposal_id": pid, "project_name": name, "sent": True},
+                                     **row))
+
+    # ── the portal's staff-event outbox (#974) ──
+    def outbox_row(self, pid, event_type, *, actor_kind="customer", actor_email=None, at=None,
+                   project=None, emailed=(), **detail):
+        """One row the portal wrote: what happened, who did it and when."""
+        self._msg += 1
+        self.outbox.append({
+            "id": self._msg, "event_type": event_type, "proposal_id": pid,
+            "occurred_at": (at or self.now).isoformat(), "actor_kind": actor_kind,
+            "actor_email": actor_email, "detail": detail, "emailed": list(emailed),
+            "project_name": project, "scope_label": None})
+        return self._msg
 
     # ── the Customer ──
     def customer_message(self, pid, name, body="When can you start?", at=None, msg_type=""):
-        self._msg += 1
-        self.state.setdefault("portal_messages", []).insert(0, {
-            "id": self._msg, "proposal_id": pid, "project_name": name, "customer_name": "Dana",
-            "body": body, "created_at": (at or self.now).isoformat(), "msg_type": msg_type})
-        return self._msg
+        if msg_type == "deposit_submitted":
+            return self.outbox_row(pid, "deposit_details", actor_email="dana@customer.example",
+                                   at=at, project=name, method="check")
+        return self.outbox_row(pid, "customer_message", actor_email="dana@customer.example",
+                               at=at, project=name, source="chat", author="dana@customer.example",
+                               preview=body)
 
-    def approved(self, pid, name):
-        """The CRM diff saw the Customer approve (today's builder, until the outbox, #974)."""
-        self.state.setdefault("crm_events", []).append({
-            "id": "crm:proposal_status:approved:%s:%s" % (pid, self.now.isoformat()),
-            "kind": "crm_step", "icon": "check-circle", "proposal_id": pid,
-            "ts": self.now.isoformat(), "link": "/portal.html?open=" + pid, "title": name,
-            "body": "Approved the proposal"})
+    def approved(self, pid, name, **detail):
+        return self.outbox_row(pid, "proposal_approved", actor_email="dana@customer.example",
+                               project=name, **dict({"name": "Dana Reed", "total": 12000}, **detail))
 
-    def opened(self, pid, name):
-        self.state.setdefault("crm_events", []).append({
-            "id": "crm:proposal_status:viewed:%s:%s" % (pid, self.now.isoformat()),
-            "kind": "crm_step", "icon": "eye", "proposal_id": pid, "ts": self.now.isoformat(),
-            "link": "/portal.html?open=" + pid, "title": name, "body": "Opened the proposal"})
+    def opened(self, pid, name, revision_no=1):
+        return self.outbox_row(pid, "proposal_opened", actor_email="dana@customer.example",
+                               project=name, revision_no=revision_no)
 
     def basisboard_moved(self, ref, name):
-        self.state.setdefault("pipeline_events", []).append({
+        """Basisboard moved an opportunity: the worker's next read diffs it against the saved
+        snapshot (notifications.collect_items), read here as already done."""
+        self._bb_items.append({
             "id": "pl:stage:%s:%s" % (ref, self.now.isoformat()), "kind": "pipeline_stage",
             "icon": "arrow-right", "ref": ref, "ts": self.now.isoformat(), "link": "/crm.html",
             "title": name, "body": "Moved to Bidding"})
@@ -192,10 +211,31 @@ class World:
 
 def _fake_portal(world):
     def portal(path, method="GET", body=None):
-        if world.portal_down:
+        base, _, query = path.partition("?")
+        if world.portal_down or base in world.down_paths:
             raise RuntimeError("the portal is down")
-        if path == "/api/admin/pipeline":
+        args = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+        if base == "/api/admin/staff-events":
+            after, limit = int(args.get("after") or 0), int(args.get("limit") or 500)
+            rows = [dict(r) for r in world.outbox if r["id"] > after][:limit]
+            return {"ok": True, "events": rows,
+                    "max_id": max([r["id"] for r in world.outbox] or [0])}
+        if base == "/api/admin/staff-alert":
+            world.alerts.append(dict(body or {}))
+            if world.alert_status:
+                raise HTTPException(world.alert_status, "bad_recipients")
+            to = list((body or {}).get("to") or [])
+            bad = [e for e in to if e in world.alert_invalid]
+            good = [e for e in to if e not in world.alert_invalid]
+            return {"ok": True, "emailed": [e for e in good if e not in world.alert_fail],
+                    "failed": [e for e in good if e in world.alert_fail], "invalid": bad}
+        if base == "/api/admin/staff-events/prune":
+            world.pruned.append((body or {}).get("through"))
+            return {"ok": True, "deleted": 0}
+        if path == "/api/admin/proposal-status":
             return {"ok": True, "proposals": list(world.portal_rows)}
+        if path == "/api/admin/followup-tasks":
+            return {"ok": True, "tasks": list(world.followup_tasks)}
         if path == "/api/admin/notify-recipients":
             return {"ok": True, "recipients": list(world.recipients)}
         if path == "/api/admin/notify-overrides":
@@ -212,8 +252,13 @@ def world(monkeypatch):
     monkeypatch.setattr(drafts, "get_client", lambda: w.db)
     monkeypatch.setattr(project_facts, "now_utc", lambda: w.now)
     monkeypatch.setattr(drafts, "_now_iso", lambda: w.now.isoformat())
-    monkeypatch.setattr(notifications, "_load_state", lambda: w.state)
-    monkeypatch.setattr(notifications, "_save_state", lambda st: None)
+    real_read = notifications.collect_items
+
+    def basisboard_read(**kw):
+        items, saves = real_read(**kw)
+        found, w._bb_items[:] = list(w._bb_items), []
+        return found + list(items), saves
+    monkeypatch.setattr(notifications, "collect_items", basisboard_read)
     # The board's list keeps its 300 most recently updated; the Project scan reads every Project.
     w.list_reads = {"board": 0, "all": 0}
 
@@ -231,13 +276,14 @@ def world(monkeypatch):
     monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     monkeypatch.delenv("BELL_WORKER_ENABLED", raising=False)
     monkeypatch.delenv("BELL_WORKER_ONLY", raising=False)
+    monkeypatch.delenv("BELL_URGENT_EMAIL_ENABLED", raising=False)
+    monkeypatch.delenv("BELL_URGENT_EMAIL_NEEDS_ONLY", raising=False)
     monkeypatch.setattr(main.leads_worker, "ensure_started", lambda **k: None)
     monkeypatch.setattr(supabase_client, "verify_token",
                         lambda authorization: TOKENS[(authorization or "").split()[-1]])
     monkeypatch.setattr(nav_access, "get", lambda: {"version": 1, "deny": {}})
     monkeypatch.setitem(bell._HOOKS, "portal", _fake_portal(w))
     monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: list(w.portal_rows))
-    monkeypatch.setitem(bell._HOOKS, "pipeline", None)     # read through the fake portal above
     monkeypatch.setitem(bell._HOOKS, "portal_ready", lambda: True)
     monkeypatch.setattr(bell, "_spawn", lambda read: read())
     monkeypatch.setattr(bell, "_TTL_S", 0)

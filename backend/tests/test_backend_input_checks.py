@@ -23,12 +23,12 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import basisboard_client as bb
+import bell
 import cover_letter_writer
 import digest_worker
 import drafts
 import leads
 import main
-import notifications
 import profiles
 import proposal_writer
 
@@ -403,8 +403,8 @@ def _raise(*a, **k):
     ("put", "/api/draft/d1", drafts, "save_draft", {"data": {}}),
     ("post", "/api/draft/d1/archive", drafts, "set_archived", {"archived": True}),
     ("post", "/api/draft/d1/test", drafts, "set_test_flag", {"is_test": True}),
-    ("get", "/api/notifications", notifications, "get_notifications", None),
-    ("post", "/api/notifications/seen", notifications, "mark_seen", None),
+    ("get", "/api/notifications", bell, "old_feed", None),
+    ("post", "/api/notifications/seen", bell, "old_mark_seen", None),
 ])
 def test_a_failed_store_call_returns_a_sentence_not_the_exception(
         monkeypatch, method, path, target, attr, body):

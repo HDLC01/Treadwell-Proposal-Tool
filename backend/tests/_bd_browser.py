@@ -137,6 +137,10 @@ def server_env(database_url: str, data_dir: str) -> dict:
         # Find email (#998) on, so the contact page shows its button. Its worker never starts here (the
         # server imports pytest), so Claude is never asked: a test writes a search's outcome by SQL.
         "BD_FIND_EMAIL_ENABLED": "on",
+        # The Nightly search on for every owner, so the results box says when it looks again (#1105). Its worker
+        # never starts here either (the server imports pytest, and Find email's worker has no runner).
+        "BD_NIGHTLY_SEARCH_ENABLED": "on",
+        "BD_NIGHTLY_SEARCH_OWNERS": "everyone",
         "DIGEST_ENABLED": "off",
         "PVA_REFRESH_ENABLED": "off",
         "LEADS_AUTOPILOT": "off",
@@ -244,16 +248,24 @@ def set_sent_proposals(base: str, rows=(), freshness: str = "live") -> None:
     _SENT_PROPOSALS[base].write_text(json.dumps({"rows": list(rows), "freshness": freshness}), encoding="utf-8")
 
 
+# Gmail drafts ON (bd/gmail_drafts.setup_problem() is None), for a test that needs the server's own Gmail
+# answers (a No-answer email's `blocked`). Made-up client, a fixed throwaway Fernet key: Google is never
+# reached unless a test stores a token this key decrypts, and none does.
+GMAIL_ON = {"BD_GMAIL_CLIENT_ID": "e2e-client.apps.googleusercontent.com", "BD_GMAIL_CLIENT_SECRET": "e2e-not-a-secret",
+            "BD_GMAIL_TOKEN_KEY": "ZTJlLW5vdC1hLXJlYWwta2V5LWp1c3QtZm9yLXRlc3Q="}
+
+
 @contextlib.contextmanager
-def live_app(tool_roles: dict | None = None):
+def live_app(tool_roles: dict | None = None, extra_env: dict | None = None):
     """The live app on a fresh, seeded BD test database. Yields its base URL."""
-    with live_app_db(tool_roles) as (base, _url):
+    with live_app_db(tool_roles, extra_env) as (base, _url):
         yield base
 
 
 @contextlib.contextmanager
-def live_app_db(tool_roles: dict | None = None):
-    """live_app, yielding (base URL, the BD test database's admin URL) for reseed() and run_sql()."""
+def live_app_db(tool_roles: dict | None = None, extra_env: dict | None = None):
+    """live_app, yielding (base URL, the BD test database's admin URL) for reseed() and run_sql().
+    `extra_env` adds to (or overrides) server_env's settings, e.g. GMAIL_ON."""
     import _bd_db
 
     admin = _bd_db.admin_url()
@@ -268,9 +280,10 @@ def live_app_db(tool_roles: dict | None = None):
         port = _free_port()
         log_path = pathlib.Path(tmp) / "server.log"
         sent = pathlib.Path(tmp) / "sent-proposals.json"
+        env = dict(server_env(_bd_db.app_login_url(url), tmp), **(extra_env or {}))
         with open(log_path, "w", encoding="utf-8") as log:
             proc = subprocess.Popen([sys.executable, str(SERVER), str(port), str(roles), str(sent)],
-                                    cwd=str(BACKEND), env=server_env(_bd_db.app_login_url(url), tmp),
+                                    cwd=str(BACKEND), env=env,
                                     stdout=log, stderr=subprocess.STDOUT)
             try:
                 base = "http://127.0.0.1:%d" % port

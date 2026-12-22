@@ -46,6 +46,10 @@ means those accounts' rows lead with their best person again.
 And companies.archived_at, archived_by, archive_reason and cadence_from (028, #1017): a rollback loses
 the Archived accounts (the old app archives a person, contacts.archived_at, which the copy still carries
 both ways), which only means those companies are live again.
+And tasks.custom_cadence and return_row, and the table return_weeks (033, #1107): a rollback loses the
+Custom cadence return weeks and both marks, which only means those companies are scored on Friday like any
+other (no guaranteed row in their return week), and the rows taken off with Custom cadence read as an
+ordinary snooze until their snooze ends.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -159,9 +163,14 @@ TOOL_LEDGER = "schema_migrations"
 # tests/fixtures/bd_old_migrations).
 OLD_MIGRATIONS = ("001_schema.sql", "002_import_values_and_event_history.sql", "003_one_friday_batch.sql",
                   "004_cadence_rules.sql")
-# settings rows a migration inserts by itself (004: bd_cadence, when it finds BD contacts). On the
-# target they count as empty, and the copy replaces them with the source's.
-MIGRATION_SETTINGS_KEYS = ("bd_cadence",)
+# settings rows a migration inserts by itself (004: bd_cadence, when it finds BD contacts; 031: no_answer_tries_from,
+# release day of the No-answer email, #990). On the target they count as empty, and the copy replaces them with
+# the source's (the old app has no no_answer_tries_from, so after a copy no entry counts as an Unanswered try
+# until it is set again: bd/no_answer.py).
+MIGRATION_SETTINGS_KEYS = ("bd_cadence", "no_answer_tries_from")
+# Said after every forward copy, since the copy wipes release day without a word otherwise.
+NO_RELEASE_DAY = ("No-answer email: the old app has no release day, so no entry counts as an Unanswered try until "
+                  "settings.no_answer_tries_from is set again (bd/no_answer.py).")
 
 CHECKSUM_FORM = "md5 of each row's md5(json_build_array(non-generated columns)::text), key order, UTC"
 RECORD_NAME = "bd cut-over"
@@ -242,11 +251,13 @@ MAP: tuple = (
         ("id", BIGINT), ("batch_id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("reason", TEXT),
         ("reasons", TEXTS), ("score", INT), ("status", TEXT), ("done_at", TS), ("snoozed_until", DATE),
         ("snooze_reason", TEXT), ("closed_by_archive", BOOL), ("created_at", TS)),
-        tool_only=(("done_by", BIGINT), ("carried_from_task_id", BIGINT))),
+        tool_only=(("done_by", BIGINT), ("carried_from_task_id", BIGINT), ("custom_cadence", BOOL),
+                   ("return_row", BOOL))),
     Table("ai_recommendations", "ai_recommendations", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("action", TEXT), ("due_date", DATE),
         ("reason", TEXT), ("source", TEXT), ("status", TEXT), ("created_at", TS), ("decided_at", TS),
-        ("decided_by", BIGINT))),
+        ("decided_by", BIGINT)),
+        tool_only=(("promised", BOOL),)),
     Table("followup_drafts", "followup_drafts", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("channel", TEXT),
         ("to_address", TEXT), ("subject", TEXT), ("body", TEXT), ("source", TEXT), ("status", TEXT),
@@ -283,7 +294,8 @@ MAP: tuple = (
 # what was heard, 021, #885) and the Gmail connections and Connect states of the follow-up drafts (015;
 # keyed by the person's sign-in email since 017) and Find email's runs and found details (018, #998)
 # have no place in the old app, nor have Potential BD Contacts' per-person decisions (023, #1026; the old
-# per-project candidates table is still copied as it was, and nothing reads it any more):
+# per-project candidates table is still copied as it was, and nothing reads it any more), nor the No-answer
+# emails shown and saved (031, #990), nor the Custom cadence return weeks (033, #1107):
 # a rollback leaves them in schema bd, where the next forward copy's preflight names them like any table
 # holding rows.
 TOOL_ONLY_TABLES: tuple = (
@@ -301,6 +313,10 @@ TOOL_ONLY_TABLES: tuple = (
     Table("", "call_summary_runs", (
         ("interaction_id", BIGINT), ("attempts", INT), ("next_at", TS), ("last_error", TEXT), ("done_at", TS),
         ("updated_at", TS)), key=("interaction_id",), identity=False),
+    Table("", "call_checks", (
+        ("interaction_id", BIGINT), ("accepted_at", TS), ("accepted_by", BIGINT), ("edited_at", TS),
+        ("edited_by", BIGINT), ("first_transcript", TEXT), ("created_at", TS), ("transcript_changed", BOOL),
+        ("redo_at", TS)), key=("interaction_id",), identity=False),
     Table("", "call_recordings", (
         ("interaction_id", BIGINT), ("file_name", TEXT), ("format", TEXT), ("size_bytes", BIGINT),
         ("duration_s", INT), ("created_at", TS), ("dropbox_path", TEXT), ("dropbox_copied_at", TS),
@@ -315,7 +331,8 @@ TOOL_ONLY_TABLES: tuple = (
         ("created_at", TS), ("email", TEXT)), key=("nonce",), identity=False),
     Table("", "find_runs", (
         ("id", BIGINT), ("contact_id", BIGINT), ("started_by", BIGINT), ("created_at", TS), ("state", TEXT),
-        ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL), ("pressed_at", TS)),
+        ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL), ("pressed_at", TS),
+        ("wanted", TEXTS)),
         identity=False),
     Table("", "found_details", (
         ("id", BIGINT), ("contact_id", BIGINT), ("run_id", BIGINT), ("kind", TEXT), ("value", TEXT),
@@ -325,6 +342,14 @@ TOOL_ONLY_TABLES: tuple = (
         ("email", TEXT), ("state", TEXT), ("name", TEXT), ("company", TEXT), ("phone", TEXT), ("contact_id", BIGINT),
         ("decided_by", BIGINT), ("decided_at", TS), ("snapshot", JSONB), ("created_at", TS), ("updated_at", TS)),
         key=("email",), identity=False),
+    Table("", "no_answer_emails", (
+        ("id", BIGINT), ("company_id", BIGINT), ("contact_id", BIGINT), ("owner_id", BIGINT), ("kind", TEXT),
+        ("try_interaction_id", BIGINT), ("week_start", DATE), ("shown_at", TS), ("saved_at", TS), ("saved_by", BIGINT),
+        ("gmail_draft_id", TEXT), ("created_at", TS)), identity=False),
+    Table("", "return_weeks", (
+        ("company_id", BIGINT), ("owner_id", BIGINT), ("week_start", DATE), ("early_from", DATE),
+        ("contact_id", BIGINT), ("set_by", BIGINT), ("set_at", TS), ("old_steps", JSONB), ("prev", JSONB)),
+        key=("company_id", "owner_id"), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next
@@ -1090,6 +1115,7 @@ def _forward(old_url: str, tool_url: str, record: pathlib.Path, out: Any, err: A
         print("Sequences: every id sequence in schema bd continues past its highest id.", file=out)
         print("Freeze held: the old database did not change during the copy.", file=out)
         print("Cut-over record written: %s" % record.name, file=out)
+        print(NO_RELEASE_DAY, file=out)
         if applied is not None:
             print("bd_carry re-applied: %s, %s." % (_plural(len(applied["marks"]), "merge mark"),
                                                      _plural(len(applied["kept"]), "kept pair")), file=out)

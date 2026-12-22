@@ -27,6 +27,16 @@ URGENT (#971): a card holding an unread Urgent row is pinned above every other c
 CANDIDATES are the person's cards with an Urgent row they have neither read nor seen, newest first.
 Closing a pop-up marks that ONE card seen (mark_card_seen); opening it marks it read.
 
+THE URGENT EMAIL (#976, decision 2 on #967): each Urgent row carries when it is due an email
+(email_due_at) and when it was emailed (emailed_at). Due EMAIL_AFTER (15 minutes) after the bell got
+it, or at 7 AM Central when that falls in quiet hours (project_facts.after_quiet_hours); none at all
+for a person the portal already emailed about the same moment (the event's `emailed` list) and none
+for the first run's baseline. bell_email sends what is due while the row is still unread, once.
+A RECIPIENT WITH NO SIGN-IN (the event's `email_only` list: an Urgent recipient with no account at
+all, bell._email_only) gets a row due at once (quiet hours still hold it) and NO card, so nothing of
+theirs is ever on a bell; the row is the email's ledger, closed once the email has gone or been
+dropped, and by retention when it never could go.
+
 A MISSING TABLE IS "BELL NOT SET UP" (NotSetUp), never a crash: the DDL is applied by hand to two
 databases (backend/ops/notifications.sql), so for a while one of them may not have it.
 
@@ -37,7 +47,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import project_facts
@@ -65,6 +75,10 @@ CARD_COLUMNS = ("person_email", "subject_kind", "subject_key", "newest_event_id"
                 "counted_row_id", "unread_count", "level", "last_changed_at", "seen_up_to",
                 "read_at", "dismissed_at", "pinned")
 _CHUNK = 100                                       # ids per `in` filter, to keep URLs short
+EMAIL_AFTER = timedelta(minutes=15)                # decision 2: unread this long, then an email
+# A no-sign-in ledger row still unsent this long after the bell got it can never be sent (a whole
+# weekend of quiet hours plus bell_email.STALE_AFTER is under 72 hours): retention closes it.
+EMAIL_LEDGER_AFTER = timedelta(days=3)
 _WRITE_CHUNK = 500                                 # rows per insert or upsert
 _FEED_LIMIT = 200                                  # cards one feed read returns
 
@@ -210,7 +224,10 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str] = (), *, s
         events_in_order = [by_key[str(ev["source_key"])] for ev in fresh
                            if str(ev["source_key"]) in by_key]
         to = {str(ev["source_key"]): _recipients(ev, who) for ev in fresh}
-        if events_in_order and any(to.values()):
+        # A person with no sign-in is given a row too (#976): an Urgent event only for them is
+        # still emailed, though nobody's bell shows it.
+        if events_in_order and (any(to.values()) or any(
+                _people_in(ev, "email_only") for ev in events_in_order)):
             _give(sb, events_in_order, to, seen=seen, now_iso=now_iso)
     log.info("notification store: %d new event(s)", len(events_in_order))
     return len(events_in_order)
@@ -234,15 +251,52 @@ def known_keys(keys: Iterable[Any]) -> set:
     return _known(get_client(), wanted)
 
 
+def _people_in(ev: Mapping[str, Any], key: str) -> List[str]:
+    found = (ev.get("data") or {}).get(key)
+    return [e for e in (_email(x) for x in found or ()) if e] if isinstance(found, list) else []
+
+
+def email_due(level: str, now: datetime) -> Optional[datetime]:
+    """When an Urgent row is due its email: EMAIL_AFTER after the bell got it, held to 7 AM Central
+    by quiet hours. None for any other level."""
+    if level != URGENT:
+        return None
+    return project_facts.after_quiet_hours(now + EMAIL_AFTER)
+
+
+def _due_iso(when: Optional[datetime]) -> Optional[str]:
+    return when.astimezone(timezone.utc).isoformat() if when else None
+
+
 def _give(sb, events: List[Dict[str, Any]], to: Mapping[str, List[Tuple[str, str]]], *,
           seen: bool, now_iso: str) -> None:
-    rows = [{"event_id": ev["id"], "person_email": p, "level": lvl,
-             "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"]}
-            for ev in events for p, lvl in to.get(str(ev["source_key"]), ())]
+    now = _when(now_iso) or project_facts.now_utc()
+    rows: List[Dict[str, Any]] = []
+    for ev in events:
+        emailed = set(_people_in(ev, "emailed"))
+        pairs = list(to.get(str(ev["source_key"]), ()))
+        given = {p for p, _ in pairs}
+        for p, lvl in pairs:
+            due = None if seen or p in emailed else email_due(lvl, now)
+            rows.append({"event_id": ev["id"], "person_email": p, "level": lvl,
+                         "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"],
+                         "email_due_at": _due_iso(due), "created_at": now_iso})
+        if seen or ev.get("level") != URGENT:
+            continue
+        for p in _people_in(ev, "email_only"):
+            if p in emailed or p in given:
+                continue
+            rows.append({"event_id": ev["id"], "person_email": p, "level": URGENT,
+                         "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"],
+                         "email_due_at": _due_iso(project_facts.after_quiet_hours(now)),
+                         "created_at": now_iso})
     if not rows:
         return
+    email_only = {(ev["id"], p) for ev in events for p in _people_in(ev, "email_only")}
     people = {r["person_email"] for r in rows}
     made = _insert(sb, ROWS, rows)
+    # A person with no sign-in has no card: their row is only the email's ledger.
+    made = [r for r in made if (r.get("event_id"), r.get("person_email")) not in email_only]
     made.sort(key=lambda r: int(r.get("id") or 0))
     # The cards these rows touch, read once.
     subjects = {(ev["subject_kind"], ev["subject_key"]) for ev in events}
@@ -623,7 +677,8 @@ def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
     types = sorted({str(t) for t in types if t})
 
     def events():
-        q = (sb.table(EVENTS).select("id,type,source,source_key,project_key,proposal_id,data")
+        q = (sb.table(EVENTS)
+             .select("id,type,source,source_key,project_key,proposal_id,occurred_at,data")
              .eq("source", source))
         if types:
             q = q.in_("type", types)
@@ -636,6 +691,64 @@ def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
                       .in_("event_id", part).is_("read_at", "null").order("id"))
         unread.update(int(r["event_id"]) for r in rows if r.get("event_id") is not None)
     return [e for e in found if int(e["id"]) in unread]
+
+
+_EVENT_COLUMNS = "id,type,source,source_key,project_key,proposal_id,occurred_at,data"
+
+
+def find_events(types: Iterable[str], *, source: Optional[str] = None,
+                proposal_ids: Optional[Iterable[Any]] = None,
+                project_keys: Optional[Iterable[Any]] = None) -> List[Dict[str, Any]]:
+    """Every event of these types, read or not (of one source, when given), on these Proposals or
+    these Project keys (#975: a Handled marker, a Customer question on one Project). An empty list
+    of Proposals or Project keys finds nothing; neither given reads every event of the types.
+    Raises NotSetUp."""
+    sb = get_client()
+    types = sorted({str(t) for t in types if t})
+    if not types:
+        return []
+    column, values = ("proposal_id", proposal_ids) if proposal_ids is not None \
+        else ("project_key", project_keys) if project_keys is not None else ("", None)
+    wanted = None if values is None else sorted({str(v) for v in values if v})
+    if wanted is not None and not wanted:
+        return []
+
+    def build(part=None):
+        q = sb.table(EVENTS).select(_EVENT_COLUMNS).in_("type", types)
+        if source:
+            q = q.eq("source", source)
+        if part is not None:
+            q = q.in_(column, part)
+        return q.order("id")
+    if wanted is None:
+        found = _paged(build)
+    else:
+        found = []
+        for part in _chunks(wanted):
+            found.extend(_paged(lambda part=part: build(part)))
+    return [e for e in found if str(e.get("type")) in types
+            and (not source or e.get("source") == source)
+            and (wanted is None or str(e.get(column) or "") in wanted)]
+
+
+def cards_holding(person: str, event_ids: Iterable[Any], *, unread_only: bool = False) -> set:
+    """The card ids on this person's own Bell that hold a row of one of these events (an unread
+    one, with `unread_only`): who may press Handled, and on which card (#975). Raises NotSetUp."""
+    person = _email(person)
+    ids = sorted({int(i) for i in event_ids if i is not None})
+    if not person or not ids:
+        return set()
+    sb = get_client()
+    out = set()
+    for part in _chunks(ids):
+        q = (sb.table(ROWS).select("id,event_id,subject_kind,subject_key")
+             .eq("person_email", person).in_("event_id", part))
+        if unread_only:
+            q = q.is_("read_at", "null")
+        for r in _run(q).data or []:
+            if r.get("subject_kind") and r.get("subject_key"):
+                out.add(card_id(str(r["subject_kind"]), str(r["subject_key"])))
+    return out
 
 
 def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> int:
@@ -663,6 +776,171 @@ def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> in
         for person, kind, key in sorted(touched):
             _recount(sb, person, kind, key, now_iso)
     return closed
+
+
+# ── the Urgent email (#976) ───────────────────────────────────────────────
+_DUE_LIMIT = 200                                   # rows one pass may email
+
+
+def due_emails(now: datetime, limit: int = _DUE_LIMIT) -> List[Dict[str, Any]]:
+    """The Urgent rows due their email now: unread, not yet emailed, their time come. Each comes
+    with its `event` (the card's words, the rule, who the portal emailed, who has no sign-in).
+    Oldest first. Raises NotSetUp."""
+    sb = get_client()
+    cut = _due_iso(now + timedelta(seconds=1))
+    found = _run(sb.table(ROWS).select("id,event_id,person_email,level,email_due_at,created_at")
+                 .eq("level", URGENT).is_("read_at", "null").is_("emailed_at", "null")
+                 .lt("email_due_at", cut).order("id").limit(int(limit))).data or []
+    rows = [dict(r) for r in found if r.get("email_due_at") and r.get("level") == URGENT
+            and (_when(r.get("email_due_at")) or now) <= now]
+    ids = sorted({int(r["event_id"]) for r in rows})
+    events: Dict[int, Dict[str, Any]] = {}
+    for part in _chunks(ids):
+        for ev in _run(sb.table(EVENTS).select("*").in_("id", part)).data or []:
+            events[int(ev["id"])] = dict(ev)
+    out = []
+    for r in rows:
+        ev = events.get(int(r["event_id"]))
+        if ev is not None:
+            r["event"] = ev
+            out.append(r)
+    return out
+
+
+def mark_emailed(row_ids: Iterable[Any], now: datetime, *, close: Iterable[Any] = ()) -> None:
+    """These rows were emailed (once: never chosen again). `close`: the rows of people with no
+    sign-in among them, read by the system now, since the email was all there was for them.
+    Raises NotSetUp."""
+    ids = sorted({int(i) for i in row_ids})
+    shut = sorted({int(i) for i in close} & set(ids))
+    sb = get_client()
+    now_iso = _iso(now)
+    for part in _chunks(ids):
+        _run(sb.table(ROWS).update({"emailed_at": now_iso}).in_("id", part)
+             .is_("emailed_at", "null"))
+    for part in _chunks(shut):
+        _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"}).in_("id", part)
+             .is_("read_at", "null"))
+
+
+def put_off_email(row_ids: Iterable[Any], until: datetime) -> None:
+    """Try these rows' email again at `until` (the portal did not take it). Raises NotSetUp."""
+    ids = sorted({int(i) for i in row_ids})
+    sb = get_client()
+    for part in _chunks(ids):
+        _run(sb.table(ROWS).update({"email_due_at": _due_iso(until)}).in_("id", part)
+             .is_("emailed_at", "null"))
+
+
+def drop_email(row_ids: Iterable[Any], now: datetime, *, close: Iterable[Any] = ()) -> None:
+    """No email for these rows after all (too late, or a person this server may not email). The
+    card stays as it is; `close` (people with no sign-in) are read by the system, since nothing
+    else will ever read them. Raises NotSetUp."""
+    ids = sorted({int(i) for i in row_ids})
+    shut = sorted({int(i) for i in close} & set(ids))
+    sb = get_client()
+    for part in _chunks(ids):
+        _run(sb.table(ROWS).update({"email_due_at": None}).in_("id", part)
+             .is_("emailed_at", "null"))
+    now_iso = _iso(now)
+    for part in _chunks(shut):
+        _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"}).in_("id", part)
+             .is_("read_at", "null"))
+
+
+# ── retention (#974, decision 12 on #967) ──────────────────────────────────
+KEEP_DAYS = 90
+
+
+def retention(active: Iterable[str], now: Optional[datetime] = None,
+              days: int = KEEP_DAYS, keep_sources: Iterable[str] = (),
+              keep_keys: Iterable[str] = ()) -> Dict[str, int]:
+    """The daily tidy-up, run by the notification worker once a Central day. In this order:
+
+      1. Close (read, by the system) every unread row of a person who is no longer active staff
+         (`active`: the active accounts' emails; an empty list closes nothing, because "nobody is
+         active" is a failed read, never a fact). Unread Urgent rows are kept until read, but only
+         for people who can read them: a departed estimator's rows would otherwise grow forever.
+         A no-sign-in ledger row (#976) has no card to find it by, so an Urgent row of someone
+         not active that is EMAIL_LEDGER_AFTER old is closed too.
+      2. Delete every row read more than `days` ago.
+      3. Delete every event detected more than `days` ago that has no unread row left (its read
+         rows go with it). Not the events of `keep_sources`, nor those whose source key starts
+         with one of `keep_keys`: a fact that can still hold (the Project scan's overdue bid date,
+         a "Decide the other scopes" task still waiting) would be recorded again as news. Those
+         are one per Project and fact. A card that pointed at a deleted event is pointed at its
+         newest surviving line for that person, so an unread card is never left blank.
+      4. Delete every card with nothing unread that has not changed in `days`.
+
+    Answers what it did, by step. Raises NotSetUp."""
+    now = now or project_facts.now_utc()
+    now_iso = _iso(now)
+    cutoff = _iso(now - timedelta(days=int(days)))
+    keep = {e for e in (_email(p) for p in active) if e}
+    sb = get_client()
+    done = {"closed": 0, "rows": 0, "events": 0, "cards": 0}
+    with _LOCK:
+        if keep:
+            people = {_email(c.get("person_email")) for c in _paged(
+                lambda: sb.table(CARDS).select("person_email").gt("unread_count", 0)
+                .order("person_email"))}
+            for person in sorted(p for p in people if p and p not in keep):
+                done["closed"] += len(_run(sb.table(ROWS).select("id").eq("person_email", person)
+                                           .is_("read_at", "null")).data or [])
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .eq("person_email", person).is_("read_at", "null"))
+                _run(sb.table(CARDS).update({"unread_count": 0, "level": None, "pinned": False,
+                                             "read_at": now_iso})
+                     .eq("person_email", person).gt("unread_count", 0))
+            # The ledger rows of people with no sign-in (#976) have no card to lead here. One
+            # the email never took (switched off, no portal) is closed once it is too late to
+            # send, or its event could never be deleted.
+            late = _iso(now - EMAIL_LEDGER_AFTER)
+            shut = [int(r["id"]) for r in _paged(
+                lambda: sb.table(ROWS).select("id,person_email").eq("level", URGENT)
+                .is_("read_at", "null").lt("created_at", late).order("id"))
+                if _email(r.get("person_email")) not in keep]
+            for part in _chunks(shut):
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .in_("id", part).is_("read_at", "null"))
+            done["closed"] += len(shut)
+        res = _run(sb.table(ROWS).delete().lt("read_at", cutoff))
+        done["rows"] = len(res.data or [])
+        kept = {str(s) for s in keep_sources}
+        prefixes = tuple(str(k) for k in keep_keys if k)
+        old = [int(e["id"]) for e in _paged(
+            lambda: sb.table(EVENTS).select("id,source,source_key").lt("detected_at", cutoff)
+            .order("id"))
+            if str(e.get("source") or "") not in kept
+            and not (prefixes and str(e.get("source_key") or "").startswith(prefixes))]
+        repoint = set()
+        for part in _chunks(old):
+            busy = {int(r["event_id"]) for r in (_run(
+                sb.table(ROWS).select("event_id").in_("event_id", part)
+                .is_("read_at", "null")).data or [])}
+            gone = [i for i in part if i not in busy]
+            if not gone:
+                continue
+            for c in _run(sb.table(CARDS).select("person_email,subject_kind,subject_key")
+                          .in_("newest_event_id", gone)).data or []:
+                repoint.add((c["person_email"], c["subject_kind"], c["subject_key"]))
+            _run(sb.table(CARDS).update({"newest_event_id": None}).in_("newest_event_id", gone))
+            _run(sb.table(ROWS).delete().in_("event_id", gone))
+            res = _run(sb.table(EVENTS).delete().in_("id", gone))
+            done["events"] += len(res.data or [])
+        for person, kind, key in sorted(repoint):
+            left = _run(sb.table(ROWS).select("id,event_id").eq("person_email", person)
+                        .eq("subject_kind", kind).eq("subject_key", key)
+                        .order("id", desc=True).limit(1)).data or []
+            if left:
+                _run(sb.table(CARDS).update({"newest_event_id": left[0]["event_id"],
+                                             "newest_row_id": left[0]["id"]})
+                     .eq("person_email", person).eq("subject_kind", kind).eq("subject_key", key))
+        res = _run(sb.table(CARDS).delete().eq("unread_count", 0).lt("last_changed_at", cutoff))
+        done["cards"] = len(res.data or [])
+    log.info("notification store: retention closed %d row(s), deleted %d row(s), %d event(s), "
+             "%d card(s)", done["closed"], done["rows"], done["events"], done["cards"])
+    return done
 
 
 # ── closing a Project's cards ─────────────────────────────────────────────

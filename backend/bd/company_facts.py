@@ -33,12 +33,13 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             (the score's "tries" part: attempts_since_live = the company's misses). The
                             cadence part ("last live talk", "never had a live talk") stays the
                             person's own: their last_live_at is never laid over.
-  3. score_facts()          the 3-day rest is the company's: last_attempt_at = the latest try (TRY_SQL)
-                            with anyone there, so a company where anyone was tried in the last 3 days
-                            is left out of a new list and out of Give me another.
+  3. score_facts()          the 3-day rest is the company's: last_attempt_at = the latest call or
+                            voicemail (the rest query, REST_SQL) with anyone there, so a company where
+                            anyone was tried in the last 3 days is left out of a new list and out of
+                            Give me another.
      (2 and 3 are for the BD picks only: a due maintenance person keeps their own facts, as before
      #828, until the maintenance ticket makes that cycle the company's.)
-  4. (gone, #1011)          nothing logged closes a company's row: only Done (or "Not this week")
+  4. (gone, #1011)          nothing logged closes a company's row: only Done (or Custom cadence)
                             takes it off This Week (bd/routers/week.py).
      company_kind()         a company is "new" only when nobody there has had a live talk.
      (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied;
@@ -48,8 +49,9 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             (the row's misses line), not "Never reached after N tries".
 
 WORDS. The page and the ticket call misses "tries" ("Never reached after 2 tries", "2 tries since the
-last live talk"); this code says misses. TRY_SQL's "try" is any call or voicemail (answered or not),
-which is what the 3-day rest counts.
+last live talk"); this code says misses. What the 3-day rest counts is any call or voicemail (answered or
+not): the rest query (REST_SQL, #989), never called a "try", so it is not mixed up with an Unanswered try
+(spec #988). The view column it fills, last_attempt_at, keeps its name.
 
 And the row rules This Week and its buttons share:
 
@@ -78,8 +80,9 @@ MISS_OUTCOMES = {"voicemail": ("voicemail",), "call": ("no_answer",)}
 MISS_SQL = "(" + " or ".join(
     "(i.kind = '%s' and i.outcome in (%s))" % (k, ", ".join("'%s'" % o for o in outs))
     for k, outs in MISS_OUTCOMES.items()) + ")"
-# A try, for the 3-day rest: a call (any outcome) or a voicemail (contacts_summary.last_attempt_at's rule).
-TRY_SQL = "i.kind in ('call', 'voicemail')"
+# The rest query, what the 3-day rest counts: a call (any outcome) or a voicemail (contacts_summary.last_attempt_at's
+# rule). Not an Unanswered try (spec #988): an answered call counts here too.
+REST_SQL = "i.kind in ('call', 'voicemail')"
 
 # A live talk BD counts (interactions.counts_as_touch), dated on or before today, with anyone at company
 # `co` (#810's account last_live_at). An archive is the company's since #1017, never one person's, so nobody
@@ -100,7 +103,7 @@ _FACTS_SELECT = "select co.id as company_id, live.last_live_at, tries.last_attem
 _FACTS_LIVE = " from companies co left join lateral (" + LIVE_AT_COMPANY + ") live on true"
 _FACTS_TRIES = (
     " left join lateral ("
-    "   select max(i.occurred_at) filter (where " + TRY_SQL + ") as last_attempt_at,"
+    "   select max(i.occurred_at) filter (where " + REST_SQL + ") as last_attempt_at,"
     "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at)"
     "     and (co.cadence_from is null or bd_date(i.occurred_at) >= co.cadence_from)) as misses"
     "   from contacts c2 join interactions i on i.contact_id = c2.id"
@@ -209,7 +212,7 @@ def row_status(statuses: Any, due: bool = False) -> str:
     """The status of a row of tasks. A BD row (due False): done once any task is done, else open while
     any is open, else carried (#1012: moved to a later week's list) while any is carried, else snoozed.
     A "Due now" row (due True): open while any is open, else done when any is done, else carried, else
-    snoozed. Done, "Not this week" and Undo act on every task of a row at once, so a row's tasks share
+    snoozed. Done, Custom cadence and Undo act on every task of a row at once, so a row's tasks share
     one status since #1011 (only Done closes a row); the order matters only for a row that an account
     change took part of (a move, a merge or a Start week), or a carry that left a task behind."""
     found = set(statuses or ())

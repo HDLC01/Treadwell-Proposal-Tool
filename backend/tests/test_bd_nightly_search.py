@@ -25,7 +25,7 @@ import time
 import pytest
 
 from bd import bizdate, config as bd_config, db, find_email, find_email_worker, ledger, nightly_search
-from test_bd_find_email import AVERY, BLAIR, FakeClaude, ok, url
+from test_bd_find_email import AVERY, BLAIR, NIGHTLY_ONLY, FakeClaude, ok, queued_search, refused, url
 
 DANA, RORY, MARISA, THEO, PRIYA, OWEN, LENA, SAM, INES, HAL, NORA, WES, DUP = (21, 22, 23, 24, 25, 26, 27, 28, 29,
                                                                              30, 31, 32, 33)
@@ -297,15 +297,10 @@ def test_never_more_than_10_in_one_night_even_after_a_restart_and_a_new_contact_
     assert sorted(later) == sorted(set(range(21, 34)) - set(first + rest))
 
 
-def test_automatic_runs_have_no_starter_and_leave_every_persons_limits_untouched(night, bd_db, bd_as_user):
+def test_automatic_runs_have_no_starter(night, bd_db):
     blank(bd_db, "phone", *range(21, 33))
     assert len(search_night(night)) == 10
     assert [r["started_by"] for r in auto_runs(bd_db)] == [None] * 10
-    # Avery's 5 a minute (and 50 a day) are all still hers, in the same minute as the night's runs.
-    blank(bd_db, "email", THEO, OWEN, SAM, INES, DUP)
-    avery = bd_as_user(AVERY)
-    for cid in (THEO, OWEN, SAM, INES, DUP):
-        assert ok(avery.post(url(cid)))["started"] is True, cid
 
 
 # ── who is searched ──────────────────────────────────────────────────────────────────────────────
@@ -337,9 +332,9 @@ def test_a_contact_a_person_already_searched_is_still_searched(night, bd_db):
     assert search_night(night) == [MARISA]
 
 
-def test_a_contact_with_a_search_open_is_left_for_this_look(night, bd_db, bd_as_user):
+def test_a_contact_with_a_search_open_is_left_for_this_look(night, bd_db):
     blank(bd_db, "email", MARISA, THEO)
-    ok(bd_as_user(AVERY).post(url(MARISA)))                     # a person's search is waiting
+    queued_search(MARISA)                                       # a person's search from before #1103 is waiting
     made = queue(night)
     assert made["contact_id"] == THEO
 
@@ -354,26 +349,335 @@ def test_order_this_weeks_rows_first_then_bd_before_maintenance_then_oldest_firs
     assert search_night(night) == [RORY, HAL, LENA, MARISA, NORA]
 
 
-# ── once only ────────────────────────────────────────────────────────────────────────────────────
-def test_a_contact_whose_automatic_search_finished_is_never_queued_again(night, bd_db, at):
+# ── the 90-day retry (#1105, spec #1102 S3) ──────────────────────────────────────────────────────
+# The rule is per field: a field is due when it is empty, no found detail of its kind is still shown (Results
+# waiting), and the contact has no finished automatic search or the night is past the Central date 90 days after
+# its latest one (or after a later Wrong, remove of that field). 3 failed automatic tries wait 90 days from the
+# last one. Nov 5 + 90 days is Feb 3: the night of Feb 3 is not past it, the night of Feb 4 is.
+def central(day, clock="01:30"):
+    """A Central moment on `day` (YYYY-MM-DD) as ISO, with the offset that day has (CST, or CDT from Mar 14
+    2027)."""
+    y, m, d = (int(p) for p in day.split("-"))
+    h, mi = (int(p) for p in clock.split(":"))
+    return dt.datetime(y, m, d, h, mi, tzinfo=bizdate.BIZ_TZ).isoformat()
+
+
+def found_id(bd_db, cid, value):
+    return bd_db.execute("select id from bd.found_details where contact_id = %s and value = %s",
+                         (cid, value)).fetchone()["id"]
+
+
+def detail_url(cid, did, act):
+    return "/api/bd/contacts/%d/found-details/%d/%s" % (cid, did, act)
+
+
+def missing_line(claude, i=0):
+    return [line for line in claude.calls[i]["input"].splitlines() if line.startswith("Missing:")]
+
+
+def test_a_contact_whose_search_found_nothing_is_searched_again_only_after_90_days(night, bd_db, at):
     blank(bd_db, "email", MARISA)
     assert search_night(night) == [MARISA]                       # found nothing
-    assert search_night(at("2026-11-06T01:30:00-06:00")) == []
-    assert search_night(at("2026-12-06T01:30:00-06:00")) == []
-    assert [r["state"] for r in auto_runs(bd_db, MARISA)] == ["done"]
+    for day in ("2026-11-06", "2026-12-06", "2027-02-02", "2027-02-03"):   # ... the 89th and the 90th night
+        assert search_night(at(central(day))) == [], day
+    claude = FakeClaude(NOTHING)
+    assert search_night(at(central("2027-02-04")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: email address"]
+    assert [r["state"] for r in auto_runs(bd_db, MARISA)] == ["done", "done"]
+    # The retry starts the clock again: Feb 4 + 90 days is May 5.
+    assert search_night(at(central("2027-05-05"))) == []
+    assert search_night(at(central("2027-05-06"))) == [MARISA]
 
 
-def test_a_failed_automatic_search_is_tried_again_on_a_later_night_up_to_3_times(night, bd_db, at):
-    """Settled question 2: a failed or stopped run does not use up the contact's search; 3 failed tries and
-    it is left for a person."""
+def test_a_field_the_search_filled_is_never_searched_again_while_it_holds_the_value_confirmed_or_not(
+        night, bd_db, at, bd_as_user):
+    blank(bd_db, "email", MARISA)
+    search_night(night, FakeClaude({"results": [page_email()]}))
+    assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL     # unconfirmed
+    assert search_night(at(central("2027-06-01"))) == []
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "confirm-value")))
+    assert search_night(at(central("2028-01-04"))) == []
+    assert len(auto_runs(bd_db, MARISA)) == 1
+
+
+def test_a_value_removed_as_wrong_with_nothing_else_left_is_searched_90_days_after_the_removal(
+        night, bd_db, at, bd_as_user):
+    """The later of the search (Nov 5) and the Wrong, remove (Dec 15): Dec 15 + 90 days is Mar 15."""
+    blank(bd_db, "email", MARISA)
+    search_night(night, FakeClaude({"results": [page_email()]}))
+    at("2026-12-15T10:00:00-06:00")
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "remove-value")))
+    assert contact_row(bd_db, MARISA)["email"] is None
+    for day in ("2027-02-04", "2027-03-14", "2027-03-15"):       # 90 days after the search is not enough
+        assert search_night(at(central(day))) == [], day
+    other = "marisa.c@cottonwoodpaving.example.com"
+    claude = FakeClaude({"results": [page_email(other)]})
+    assert search_night(at(central("2027-03-16")), claude) == [MARISA]
+    assert PAGE_EMAIL in claude.calls[0]["input"]                # the wrong one is named, so never offered again
+    assert contact_row(bd_db, MARISA)["email"] == other
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "not_them"), ("email", other, "filled")]
+
+
+def test_a_value_removed_as_wrong_with_other_results_left_is_not_searched_again(night, bd_db, at, bd_as_user):
+    blank(bd_db, "email", MARISA)
+    search_night(night, FakeClaude({"results": [page_email(), guess()]}))
+    at("2026-11-06T10:00:00-06:00")
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "remove-value")))
+    assert search_night(at(central("2027-11-01"))) == []         # the guess waits for a person to pick it
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "not_them"), ("email", GUESS_EMAIL, "shown")]
+    # Not them on the last one leaves nothing to pick: the 90 days since the Wrong, remove are long past.
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, GUESS_EMAIL), "not-them")))
+    assert search_night(at(central("2027-11-02"))) == [MARISA]
+
+
+def test_email_filled_and_phone_found_nothing_the_phone_alone_is_searched_again_after_90_days(night, bd_db, at):
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", MARISA)
+    first = FakeClaude({"results": [page_email()]})
+    assert search_night(night, first) == [MARISA]
+    assert missing_line(first) == ["Missing: email address and phone number"]
+    assert search_night(at(central("2027-02-03"))) == []
+    claude = FakeClaude({"results": [page_email("marisa.c@cottonwoodpaving.example.com"), page_phone()]})
+    assert search_night(at(central("2027-02-04")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: phone number"]     # asks only for what is missing
+    c = contact_row(bd_db, MARISA)
+    assert (c["email"], c["phone"]) == (PAGE_EMAIL, "816-555-0142")
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "filled"), ("phone", "+18165550142", "filled")]
+
+
+def test_each_field_keeps_its_own_90_days_a_search_for_one_field_never_moves_the_other(night, bd_db, at, bd_as_user):
+    """Per field (S3). The email is filled on Nov 5 and removed as wrong on Dec 15 (due after Mar 15); the phone found
+    nothing (due after Feb 3). The phone's retry on Feb 4 searches only the phone, so it leaves the email's wait."""
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", MARISA)
+    search_night(night, FakeClaude({"results": [page_email()]}))
+    at("2026-12-15T10:00:00-06:00")
+    ok(bd_as_user(AVERY).post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "remove-value")))
+    phone_only = FakeClaude(NOTHING)
+    assert search_night(at(central("2027-02-04")), phone_only) == [MARISA]
+    assert missing_line(phone_only) == ["Missing: phone number"]
+    assert search_night(at(central("2027-03-15"))) == []
+    email_only = FakeClaude(NOTHING)
+    assert search_night(at(central("2027-03-16")), email_only) == [MARISA]
+    assert missing_line(email_only) == ["Missing: email address"]
+
+
+def test_failed_tries_for_one_field_never_hold_back_the_other(night, bd_db, at):
+    """3 failed phone-only tries wait 90 days for the phone, not for an email nobody has searched for yet."""
+    blank(bd_db, "phone", MARISA)
+    broken = FakeClaude(RuntimeError("the CLI fell over"))
+    for day in ("2026-11-05", "2026-11-06", "2026-11-07"):
+        assert search_night(at(central(day)), broken) == [MARISA], day
+    blank(bd_db, "email", MARISA)
+    claude = FakeClaude(NOTHING)
+    assert search_night(at(central("2026-11-08")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: email address"]
+
+
+def test_a_field_no_search_looked_for_has_no_wait(night, bd_db, at, bd_as_user):
+    """The Nov 5 search looked only for the email (her phone was there). A phone cleared on Nov 10 was never
+    searched for, so it is searched the next night, and the box names no date for it."""
+    blank(bd_db, "email", MARISA)
+    assert search_night(night) == [MARISA]
+    at("2026-11-10T10:00:00-06:00")
+    blank(bd_db, "phone", MARISA)
+    st = find_state(bd_as_user(AVERY), MARISA)
+    assert (st["looks_again_email"], st["looks_again_phone"]) == ("2027-02-03", None)
+    claude = FakeClaude(NOTHING)
+    assert search_night(at(central("2026-11-11")), claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: phone number"]
+
+
+def test_a_field_with_results_waiting_is_not_searched(night, bd_db, at):
+    """A generic address the fill passed over waits for a person to pick (Results waiting, #1104)."""
+    blank(bd_db, "email", RORY)
+    search_night(night, FakeClaude({"results": [
+        page_email("info@prairieridgebuilders.example.com", "https://prairieridgebuilders.example.com/contact")]}))
+    assert contact_row(bd_db, RORY)["email"] is None
+    assert search_night(at(central("2027-11-01"))) == []
+    assert len(auto_runs(bd_db, RORY)) == 1
+
+
+def test_a_person_s_earlier_result_waits_for_them_and_a_search_for_the_other_field_leaves_it(night, bd_db):
+    """A shown found email from a search a person ran before #1102 is Results waiting: the email is not searched
+    and the Nightly search does not fill it; the phone, with nothing found, is searched alone."""
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", MARISA)
+    rid = bd_db.execute("insert into bd.find_runs (contact_id, started_by, state, started_at, finished_at)"
+                        " values (%s, %s, 'done', bd_now(), bd_now()) returning id", (MARISA, AVERY)).fetchone()["id"]
+    bd_db.execute("insert into bd.found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                  " values (%s, %s, 'email', %s, %s, true, 'On the team page.')", (MARISA, rid, PAGE_EMAIL, TEAM_PAGE))
+    claude = FakeClaude({"results": [guess(), page_phone()]})
+    assert search_night(night, claude) == [MARISA]
+    assert missing_line(claude) == ["Missing: phone number"]
+    c = contact_row(bd_db, MARISA)
+    assert (c["email"], c["phone"]) == (None, "816-555-0142")
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown"), ("phone", "+18165550142", "filled")]
+
+
+def test_a_contact_searched_only_by_hand_before_is_searched_as_today(night, bd_db):
+    """Only automatic searches start the 90 days: a person's search a week ago that found nothing keeps nobody
+    out (#1064 settled question 3 (b))."""
+    blank(bd_db, "email", MARISA)
+    bd_db.execute("insert into bd.find_runs (contact_id, started_by, state, created_at, started_at, finished_at)"
+                  " values (%s, %s, 'done', '2026-10-29 10:00-05', '2026-10-29 10:00-05', '2026-10-29 10:01-05')",
+                  (MARISA, AVERY))
+    assert search_night(night) == [MARISA]
+
+
+def test_3_failed_tries_wait_90_days_from_the_last_one_then_get_3_more(night, bd_db, at):
+    """Settled question 2 and #1105: a failed or stopped run does not use up the search; after 3 failed tries the
+    contact waits 90 days from the last (Nov 7 + 90 days is Feb 5), then gets 3 more."""
     blank(bd_db, "email", MARISA)
     broken = FakeClaude(RuntimeError("the CLI fell over"))
     assert search_night(night, broken) == [MARISA]
     assert search_night(night, broken) == []                     # not again the same night
-    assert search_night(at("2026-11-06T01:30:00-06:00"), broken) == [MARISA]
-    assert search_night(at("2026-11-07T01:30:00-06:00"), broken) == [MARISA]
-    assert search_night(at("2026-11-08T01:30:00-06:00"), broken) == []
-    assert [r["state"] for r in auto_runs(bd_db, MARISA)] == ["failed"] * 3
+    assert search_night(at(central("2026-11-06")), broken) == [MARISA]
+    assert search_night(at(central("2026-11-07")), broken) == [MARISA]
+    for day in ("2026-11-08", "2027-01-15", "2027-02-05"):
+        assert search_night(at(central(day)), broken) == [], day
+    for day in ("2027-02-06", "2027-02-07", "2027-02-08"):
+        assert search_night(at(central(day)), broken) == [MARISA], day
+    assert search_night(at(central("2027-02-09")), broken) == []
+    assert [r["state"] for r in auto_runs(bd_db, MARISA)] == ["failed"] * 6
+    # Feb 8 + 90 days is May 9. A try that works then is a finished search, with its own 90 days.
+    assert search_night(at(central("2027-05-09"))) == []
+    assert search_night(at(central("2027-05-10"))) == [MARISA]
+    assert search_night(at(central("2027-05-11")), broken) == []
+    assert auto_runs(bd_db, MARISA)[-1]["state"] == "done"
+
+
+def test_never_searched_contacts_go_before_retries_and_each_group_keeps_todays_order(night, bd_db, at):
+    """Rory (BD) and Hal (maintenance), on the Nov 2 list, are searched on Nov 5 and found nothing. On Feb 4 the
+    week is Feb 1: Hal and Marisa are on that week's list. Never searched: Marisa (this week), Lena (BD), Nora
+    (maintenance); then the retries: Hal (this week), Rory."""
+    blank(bd_db, "phone", RORY, HAL)
+    assert search_night(night) == [RORY, HAL]
+    blank(bd_db, "phone", MARISA, LENA, NORA)
+    batch = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (%s, '2027-02-01',"
+                          " 'friday') returning id", (AVERY,)).fetchone()["id"]
+    for cid in (HAL, MARISA):
+        bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, %s, 'new')", (batch, cid))
+    assert search_night(at(central("2027-02-04"))) == [MARISA, LENA, NORA, HAL, RORY]
+
+
+def test_the_nights_cap_and_one_run_at_a_time_hold_with_retries_even_after_a_restart(night, bd_db, at):
+    blank(bd_db, "phone", *range(21, 33))                        # 12: 10 on Nov 5, 2 on Nov 6
+    assert len(search_night(night)) == 10
+    assert len(search_night(at(central("2026-11-06")))) == 2
+    clock = at(central("2027-02-05"))                            # all 12 are past their 90 days
+    first = queue(clock)
+    assert first is not None and queue(clock) is None            # one automatic run open at a time
+    finish(FakeClaude(NOTHING))
+    done = [first["contact_id"]] + search_night(clock, limit=3)  # then the app restarts
+    done += search_night(at(central("2027-02-05", "03:15")))
+    assert len(done) == 10 and len(set(done)) == 10
+    start, end = nightly_search.night_bounds(dt.date(2027, 2, 5), 1)
+    assert bd_db.execute("select count(*) as n from bd.find_runs where automatic and created_at >= %s"
+                         " and created_at < %s", (start, end)).fetchone()["n"] == 10
+    assert sorted(search_night(at(central("2027-02-06")))) == sorted(set(range(21, 33)) - set(done))
+
+
+def test_a_retry_fills_an_empty_field_like_a_first_run_and_never_overwrites_a_typed_value(night, bd_db, at):
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", MARISA)
+    search_night(night)                                          # found nothing
+
+    class TypedMeanwhile(FakeClaude):
+        def __call__(self, user_input, system_prompt, model):
+            bd_db.execute("update bd.contacts set phone = '913-555-0199' where id = %s", (MARISA,))
+            return super().__call__(user_input, system_prompt, model)
+
+    claude = TypedMeanwhile({"results": [guess(), page_email(), page_phone()]})
+    assert search_night(at(central("2027-02-04")), claude) == [MARISA]
+    c = contact_row(bd_db, MARISA)
+    assert (c["email"], c["phone"]) == (PAGE_EMAIL, "913-555-0199")   # page beats guess; the typed phone stays
+    assert details(bd_db, MARISA) == [("email", GUESS_EMAIL, "shown"), ("email", PAGE_EMAIL, "filled"),
+                                      ("phone", "+18165550142", "shown")]
+
+
+# ── the results box's foot: when the nightly search looks again ──────────────────────────────────
+def find_state(client, cid):
+    return ok(client.get(url(cid)))["find_email"]
+
+
+def test_the_search_state_says_when_the_nightly_search_looks_again_for_a_field_with_nothing_found(
+        night, bd_db, at, bd_as_user, monkeypatch):
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    blank(bd_db, "phone", THEO)
+    st = find_state(avery, MARISA)
+    assert (st["looks_again_email"], st["looks_again_phone"]) == (None, None)    # not searched yet
+    # One answer for both: Marisa only lacks an email, so the phone is not kept for her; Theo's is filled.
+    search_night(night, FakeClaude({"results": [page_phone("816-555-0144")]}))
+    st = find_state(avery, MARISA)
+    assert (st["looks_again_email"], st["looks_again_phone"]) == ("2027-02-03", None)   # her phone is there
+    assert ok(avery.get("/api/bd/contacts/%d" % MARISA))["find_email"]["looks_again_email"] == "2027-02-03"
+    st = find_state(bd_as_user(BLAIR), THEO)                     # his phone was filled: nothing to look for
+    assert (st["looks_again_email"], st["looks_again_phone"]) == (None, None)
+    # Nothing will look again with the Nightly search switched off, or for an owner it may not touch: no date.
+    monkeypatch.setattr(bd_config, "BD_NIGHTLY_SEARCH_OWNERS", "blair.fenn@example.com")
+    assert find_state(avery, MARISA)["looks_again_email"] is None
+    monkeypatch.setattr(bd_config, "BD_NIGHTLY_SEARCH_OWNERS", "everyone")
+    monkeypatch.setattr(bd_config, "BD_NIGHTLY_SEARCH_ENABLED", False)
+    assert find_state(avery, MARISA)["looks_again_email"] is None
+
+
+def test_the_date_follows_a_wrong_remove_and_3_failed_tries_and_is_gone_while_results_wait(
+        night, bd_db, at, bd_as_user):
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    search_night(night, FakeClaude({"results": [page_email(), guess()]}))
+    assert find_state(avery, MARISA)["looks_again_email"] is None            # filled
+    at("2026-12-15T10:00:00-06:00")
+    ok(avery.post(detail_url(MARISA, found_id(bd_db, MARISA, PAGE_EMAIL), "remove-value")))
+    st = find_state(avery, MARISA)
+    assert (st["results_waiting_email"], st["looks_again_email"]) == (True, None)   # the guess waits
+    ok(avery.post(detail_url(MARISA, found_id(bd_db, MARISA, GUESS_EMAIL), "not-them")))
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-03-15"    # 90 days after the removal
+    broken = FakeClaude(RuntimeError("the CLI fell over"))
+    for day in ("2027-03-16", "2027-03-17", "2027-03-18"):
+        assert search_night(at(central(day)), broken) == [MARISA], day
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-06-16"    # 90 days after the 3rd failed try
+    assert find_state(avery, MARISA)["nothing_found_email"] is True          # what was found was all wrong
+
+
+def test_nothing_found_only_when_a_finished_search_found_nothing_for_the_field(night, bd_db, at, bd_as_user):
+    """The foot's "Nothing found yet" (nothing_found_*): a finished search found nothing for the field. Not after
+    failed tries alone (nothing finished), and not for a value the search found that a person then cleared."""
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    search_night(night)
+    st = find_state(avery, MARISA)
+    assert (st["looks_again_email"], st["nothing_found_email"]) == ("2027-02-03", True)
+    assert (st["looks_again_phone"], st["nothing_found_phone"]) == (None, False)
+    blank(bd_db, "email", THEO)                                  # Blair's: only failed tries, Nov 6 to Nov 8
+    broken = FakeClaude(RuntimeError("the CLI fell over"))
+    for day in ("2026-11-06", "2026-11-07", "2026-11-08"):
+        assert search_night(at(central(day)), broken) == [THEO], day
+    st = find_state(bd_as_user(BLAIR), THEO)
+    assert (st["looks_again_email"], st["nothing_found_email"]) == ("2027-02-06", False)
+    blank(bd_db, "phone", DANA)                                  # found on Nov 9, then cleared by a person
+    search_night(at(central("2026-11-09")), FakeClaude({"results": [page_phone("816-555-0177")]}))
+    assert contact_row(bd_db, DANA)["phone"] == "816-555-0177"
+    blank(bd_db, "phone", DANA)
+    st = find_state(avery, DANA)
+    assert (st["looks_again_phone"], st["nothing_found_phone"]) == ("2027-02-07", False)
+
+
+def test_no_date_for_an_archived_account_or_a_possible_duplicate(night, bd_db, bd_as_user):
+    """The Nightly search never looks at either, so the box promises no next look."""
+    avery = bd_as_user(AVERY)
+    blank(bd_db, "email", MARISA)
+    search_night(night)
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-02-03"
+    bd_db.execute("update bd.contacts set duplicate_of = %s where id = %s", (DANA, MARISA))
+    assert find_state(avery, MARISA)["looks_again_email"] is None
+    bd_db.execute("update bd.contacts set duplicate_of = null where id = %s", (MARISA,))
+    assert find_state(avery, MARISA)["looks_again_email"] == "2027-02-03"
+    bd_db.execute("update bd.companies set archived_at = now() where id = (select company_id from bd.contacts"
+                  " where id = %s)", (MARISA,))
+    assert find_state(avery, MARISA)["looks_again_email"] is None
 
 
 def test_a_run_stopped_by_a_restart_does_not_use_up_the_search(night, bd_db, at):
@@ -389,37 +693,27 @@ def test_a_run_stopped_by_a_restart_does_not_use_up_the_search(night, bd_db, at)
     assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL
 
 
-def test_a_person_pressing_find_email_on_a_queued_automatic_search_skips_only_the_fill(night, bd_db, bd_as_user, at):
-    """Settled question 4: the run keeps no starter and its automatic mark (never in the person's limits); its
-    results stay as found details, nothing is filled, and the contact's automatic search is used up."""
+def test_a_press_from_an_old_page_is_refused_and_the_queued_automatic_search_still_fills(night, bd_db, bd_as_user):
+    """#1103: nobody can start a search by hand, so a press never marks the automatic run either."""
     blank(bd_db, "email", MARISA)
     made = queue(night)
-    pressed = ok(bd_as_user(AVERY).post(url(MARISA)))
-    assert pressed["started"] is False and pressed["find_email"]["run"]["id"] == made["run_id"]
+    refused(bd_as_user(AVERY).post(url(MARISA)), 409, NIGHTLY_ONLY)
+    finish(FakeClaude({"results": [page_email()]}))
+    [run] = auto_runs(bd_db, MARISA)
+    assert (run["id"], run["state"], run["started_by"], run["pressed_at"]) == (made["run_id"], "done", None, None)
+    assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "filled")]
+
+
+def test_an_automatic_run_a_person_pressed_on_before_the_change_still_fills_nothing(night, bd_db, at):
+    """Settled question 4, for a run marked before #1103 retired the press: the fill still reads the mark, so
+    its results stay as found details, nothing is filled, and the contact's automatic search is used up."""
+    blank(bd_db, "email", MARISA)
+    made = queue(night)
+    bd_db.execute("update bd.find_runs set pressed_at = bd_now() where id = %s", (made["run_id"],))
     finish(FakeClaude({"results": [page_email()]}))
     [run] = auto_runs(bd_db, MARISA)
     assert (run["state"], run["started_by"], run["automatic"]) == ("done", None, True)
-    assert contact_row(bd_db, MARISA)["email"] is None
-    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
-    assert search_night(at("2026-11-06T01:30:00-06:00")) == []
-
-
-def test_a_press_that_meets_a_nightly_run_queued_that_same_moment_still_skips_the_fill(night, bd_db, bd_as_user,
-                                                                                       monkeypatch):
-    """Settled question 4, at the same instant: the press saw no open search, then the nightly look queued one
-    before the press's own insert. The press answers that run, so it marks it pressed too."""
-    blank(bd_db, "email", MARISA)
-    real = find_email._check_limits
-
-    def nightly_queues_meanwhile(conn, user):
-        real(conn, user)
-        assert queue(night) is not None
-
-    monkeypatch.setattr(find_email, "_check_limits", nightly_queues_meanwhile)
-    pressed = ok(bd_as_user(AVERY).post(url(MARISA)))
-    [run] = auto_runs(bd_db, MARISA)
-    assert pressed["started"] is False and pressed["find_email"]["run"]["id"] == run["id"]
-    finish(FakeClaude({"results": [page_email()]}))
     assert contact_row(bd_db, MARISA)["email"] is None
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
 
@@ -531,20 +825,74 @@ def test_only_a_company_line_is_skipped_never_the_persons_own_line(reason, compa
     assert find_email.company_line(reason) is company
 
 
+# Prod, 2026-12-22: Claude's reasons name an own line only to say there is none. "No direct line" is not the
+# person's own line, so the office number stays a found detail; a real own line (direct, cell, an extension) wins.
+# Accepted miss, the safe way: a "no" about something else earlier in the clause ("Listed with no title as her
+# direct line beside the main number") also skips. The number stays a found detail a person can still pick.
+@pytest.mark.parametrize("reason, company", [
+    ("General office line for the apartment community; no direct personal line listed", True),
+    ("The main office number; no direct line is listed for her.", True),
+    ("Company main line, not a direct line.", True),
+    ("The general number on the contact page, not her own.", True),
+    ("Front desk number, without a direct extension.", True),
+    ("Main office line. No cell or mobile number listed.", True),
+    ("The site doesn't list a direct number, only the main line.", True),
+    ("Corporate phone number; there is no personal number.", True),
+    ("It doesn\u2019t list her cell; the general number only.", True),
+    ("Her direct line, listed beside the main office number.", False),
+    ("Her cell phone, given on the company's contact page.", False),
+    ("Ext. 214 at the main office.", False),
+    ("Main line, ask for extension 12.", False),
+    ("No cell listed, but her direct line is on the team page beside the main number.", False),
+    ("No cell, direct line to her desk, beside the main number.", False),
+    ("No cell but her direct line is listed beside the main number.", False),
+    ("Not the main office number: her own line.", False),
+    # The "not" comes after the own-line word.
+    ("Main office line; direct line not listed.", True),
+    ("Main office line; a direct line is not listed.", True),
+    ("Main office line; her direct line isn't published.", True),
+    ("The company's main number; a direct number for her was not found.", True),
+    ("Main number only. Direct line: none listed.", True),
+    ("Main office line; direct line unavailable.", True),
+    ("Main office line; no direct line.\nHer cell is not listed.", True),
+    # A list of own-line words shares one "no".
+    ("Main office line; no direct, cell, or mobile line", True),
+    ("Main office number for the company, with no direct, cell or personal number shown for her", True),
+    ("Main office line, not a direct or a personal or a mobile line", True),
+    ("Main office line; she has no listed direct line or cell.", True),
+    # Other ways to say there is none.
+    ("General company number - neither a direct nor a cell number is listed", True),
+    ("General office line; nothing direct listed.", True),
+    ("Main office line rather than a direct line.", True),
+    ("Main office line instead of her cell.", True),
+    ("Main office line; lacks a direct line.", True),
+    ("Main office line; unable to find a direct line.", True),
+    # A plain office line is a company line too.
+    ("Office line for the apartment community; no direct personal line listed", True),
+    ("Office number on the leasing page; no direct line listed", True),
+    ("Leasing office phone; no direct line listed", True),
+    ("The property's phone number; no direct line listed", True),
+    # Real own lines still win.
+    ("Direct line, not the main office.", False),
+    ("Cell, not the office number.", False),
+    ("Main office: no; her cell: yes.", False),
+    ("Not the main office line; this is her direct line.", False),
+    ("Not the main line but her direct line.", False),
+    ("Her direct line (not the main office number).", False),
+    ("Not the main number, her cell.", False),
+    ("Not a general office number - her direct extension", False),
+    ("Main line ext. 214 for Jane.", False),
+    ("No main office number listed; this is her cell.", False),
+    ("Her personal cell; not the company line.", False),
+    ("Her office line, on the team page.", False),
+])
+def test_a_negated_own_line_does_not_save_an_office_line(reason, company):
+    """Settled question 16: "no direct line" says the number is NOT the person's own, so it does not cancel a main line."""
+    assert find_email.company_line(reason) is company
+
+
 def test_the_prompt_asks_claude_to_mark_a_company_line():
     assert 'start its reason with "Company line:"' in find_email.SYSTEM_PROMPT
-
-
-def test_a_shown_found_detail_from_an_earlier_persons_search_is_a_candidate_too(night, bd_db):
-    """Settled question 3 (b): the run's new results and the contact's shown found details, page beats guess."""
-    blank(bd_db, "email", MARISA)
-    rid = bd_db.execute("insert into bd.find_runs (contact_id, started_by, state, started_at, finished_at)"
-                        " values (%s, %s, 'done', bd_now(), bd_now()) returning id", (MARISA, AVERY)).fetchone()["id"]
-    bd_db.execute("insert into bd.found_details (contact_id, run_id, kind, value, source_url, found, reason)"
-                  " values (%s, %s, 'email', %s, %s, true, 'On the team page.')", (MARISA, rid, PAGE_EMAIL, TEAM_PAGE))
-    search_night(night, FakeClaude({"results": [guess()]}))
-    assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL
-    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "filled"), ("email", GUESS_EMAIL, "shown")]
 
 
 def test_a_value_marked_not_them_is_never_filled(night, bd_db):
@@ -684,12 +1032,14 @@ def test_the_logs_never_name_the_person_or_a_value(night, bd_db, caplog):
     assert "Marisa" not in caplog.text and PAGE_EMAIL not in caplog.text and "cottonwood" not in caplog.text
 
 
-def test_a_person_s_find_email_still_fills_nothing_on_its_own(bd_seeded, at, bd_db, bd_as_user, monkeypatch):
-    """Only the Nightly search makes an Unconfirmed value: a person's search waits for their Use, as before."""
+def test_a_person_s_search_left_from_before_still_fills_nothing_on_its_own(bd_seeded, at, bd_db, monkeypatch):
+    """Only the Nightly search makes an Unconfirmed value: a person's search still queued from before the press
+    went (#1103) waits for their Use, as before."""
+    monkeypatch.setattr(bd_config, "BD_ENABLED", True)
     monkeypatch.setattr(bd_config, "BD_FIND_EMAIL_ENABLED", True)
     at("2026-11-04T10:30:00-06:00")
     blank(bd_db, "email", MARISA)
-    ok(bd_as_user(AVERY).post(url(MARISA)))
+    queued_search(MARISA)
     finish(FakeClaude({"results": [page_email()]}))
     assert contact_row(bd_db, MARISA)["email"] is None
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]

@@ -324,6 +324,7 @@
     restored: "restored this contact", added_from_quote: "added this contact from a proposal",
     // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
     email_drafted: "drafted a follow-up email in Gmail",
+    no_answer_email_drafted: "drafted a no-answer email in Gmail",
     // A Find email found detail someone used (#999).
     email_found: "used an email found on the web", phone_found: "used a phone found on the web",
     // A Primary contact marked or unmarked (#1015).
@@ -333,6 +334,11 @@
     phone_search_filled: "found a phone by search, not confirmed",
     email_checked: "confirmed the email", phone_checked: "confirmed the phone",
     email_wrong: "removed the email: wrong", phone_wrong: "removed the phone: wrong",
+    // Custom cadence (#1107): the return week (the events carry their own words in detail).
+    return_week_set: "chose when the company comes back on This Week",
+    return_week_changed: "changed when the company comes back on This Week",
+    return_week_cleared: "cleared when the company comes back on This Week",
+    return_week_dropped: "dropped the return week",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -791,10 +797,7 @@
       inerted.push(c);
     });
     doc.body.classList.add("bd-locked");
-    var toastBox = doc.getElementById("bd-toasts");
-    if (toastBox && window.matchMedia && window.matchMedia("(max-width: 767px)").matches) {
-      Array.prototype.forEach.call(toastBox.children, function (t) { if (t._bdDismiss) t._bdDismiss("dismissed"); });
-    }
+    if (window.matchMedia && window.matchMedia("(max-width: 767px)").matches) clearToasts();
 
     var state = { scrim: scrim, inerted: inerted, opener: doc.activeElement, opts: o };
     state.onKey = function (e) {
@@ -917,6 +920,133 @@
         onClose: function () {
           setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
           resolve(answer && input ? (input.value.trim() || true) : answer);
+        },
+      });
+    });
+  }
+
+  // ── Custom cadence (#1107, spec #1106): when a company comes back on This Week ─────────────────
+  /** The Custom cadence choices, in the order the picker shows them (bd/return_weeks.py CHOICES). */
+  var CADENCE_CHOICES = [
+    { key: "1_week", label: "1 week" }, { key: "2_weeks", label: "2 weeks" },
+    { key: "1_month", label: "1 month" }, { key: "3_months", label: "3 months" },
+  ];
+
+  /** The Monday a Custom cadence choice means: the server's own rule (bd/return_weeks.py parse), for the
+   *  picker's "Week of" words. Weeks count from the row's week (`rowWeek`, a Monday), months from
+   *  `today`, kept as that week's Monday; a picked day is kept as its week's Monday. "" when it cannot tell. */
+  function cadenceWeek(choice, rowWeek, today) {
+    if (choice === "1_week" || choice === "2_weeks") {
+      return bizDateOf(rowWeek) ? addDays(rowWeek, choice === "1_week" ? 7 : 14) : "";
+    }
+    if (choice === "1_month" || choice === "3_months") {
+      return bizDateOf(today) ? bizWeekStart(addMonths(today, choice === "1_month" ? 1 : 3)) : "";
+    }
+    return bizDateOf(choice) ? bizWeekStart(choice) : "";
+  }
+
+  /** "Back the week of Dec 28": the words a row taken off with Custom cadence reads, and the toast. */
+  function backWords(week, today) {
+    return "Back the week of " + fmtMonthDay(week, today);
+  }
+
+  /** "Back on This Week the week of Jan 11" (#1108): a return week where RJ looks for a company (the contact
+   *  page's line, the Contacts list's flag, the Done tab's comes-back line). */
+  function backOnWords(week, today) {
+    return "Back on This Week the week of " + fmtMonthDay(week, today);
+  }
+
+  /** What a set or Change of a return week did (#1108, PUT .../accounts/{id}/return-week's answer `r`), for
+   *  company `co`: "<co> is off this week's list." first when it took a row off (`taken_off`, a Change too),
+   *  then the week it comes back, or, when that week's list was already built, whether the row went on it. */
+  function returnWeekWords(co, r, today) {
+    var off = r && r.taken_off && r.taken_off.length ? co + " is off this week's list. " : "";
+    if (r && r.return_week) {
+      return off + (off ? "It comes" : co + " comes") + " back on This Week the week of " +
+        fmtMonthDay(r.return_week.week_start, today) + ".";
+    }
+    return off + co + (r && r.placed ? " is on that week's list now." : " is already on that week's list.");
+  }
+
+  /** The Custom cadence picker (#1107): 1 week, 2 weeks, 1 month, 3 months, or a picked date, named for the
+   *  company. A centred pop-up from 768px up, a bottom sheet on a phone (.sheet-pop's own rule, here on a
+   *  .dialog). Every choice is a button, so Tab and Enter work it; Escape or Cancel close it. opts:
+   *  {company (its name), rowWeek (the row's week, its Monday), today (Central), text (#1108: the words under
+   *  the title, for a choice that takes no row off: the contact page with no open row, Change)}. Resolves
+   *  {return_week: "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD", week: the Monday it means}
+   *  or null. A picked day in the row's week or earlier, or more than a year from today, is refused here
+   *  with the server's own words, before anything is sent. */
+  function customCadence(opts) {
+    var o = opts || {};
+    var co = o.company || "this company";
+    var today = o.today || bizToday();
+    var rowWeek = bizDateOf(o.rowWeek) ? o.rowWeek : bizWeekStart(today);
+    var first = addDays(rowWeek, 7);
+    var last = addMonths(today, 12);
+    return new Promise(function (resolve) {
+      var el = document.createElement("div");
+      el.className = "dialog cc-dialog";
+      var tid = "bd-cc-" + Date.now(), did = tid + "-d", fid = tid + "-f", hid = tid + "-h", eid = tid + "-e";
+      el.setAttribute("aria-labelledby", tid);
+      el.setAttribute("aria-describedby", did);
+      el.innerHTML = '<h2 class="dialog-title" id="' + tid + '">' + esc("Custom cadence for " + co) + "</h2>" +
+        '<p class="dialog-text" id="' + did + '">' + esc(o.text || ("When should " + co + " come back on This Week? It comes off this week's list now. It does not count as done.")) + "</p>" +
+        '<div class="cc-choices" role="group" aria-labelledby="' + tid + '">' +
+        CADENCE_CHOICES.map(function (c) {
+          var wk = cadenceWeek(c.key, rowWeek, today);
+          var when = wk ? "Week of " + fmtMonthDay(wk, today) : "";
+          return '<button type="button" class="btn cc-choice" data-cc="' + esc(c.key) + '" aria-label="' +
+            esc(c.label + ": " + co + " back" + (wk ? " the week of " + fmtMonthDay(wk, today) : "")) + '">' +
+            '<span class="cc-word">' + esc(c.label) + "</span>" +
+            (when ? '<span class="cc-when">' + esc(when) + "</span>" : "") + "</button>";
+        }).join("") + "</div>" +
+        '<div class="field dialog-field"><label for="' + fid + '">Or pick a date</label>' +
+        '<div class="cc-date"><input class="input" type="date" id="' + fid + '" min="' + esc(first) + '" max="' + esc(last) +
+        '" aria-describedby="' + hid + " " + eid + '" />' +
+        '<button type="button" class="btn btn-primary" data-act="date" aria-label="' + esc("Use this date for " + co) + '">Use this date</button></div>' +
+        '<p class="cc-hint" id="' + hid + '">Any day works: it counts as that Monday-to-Sunday week.</p>' +
+        '<p class="cc-err" id="' + eid + '" role="alert" hidden></p></div>' +
+        '<div class="dialog-actions"><button type="button" class="btn" data-act="no">Cancel</button></div>';
+      var input = el.querySelector("#" + fid);
+      var err = el.querySelector("#" + eid);
+      var answer = null;
+      var refuse = function (words) {
+        err.textContent = words;
+        err.hidden = false;
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+      };
+      var useDate = function () {
+        var v = input.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return refuse("Pick a date first.");
+        if (bizWeekStart(v) <= rowWeek) return refuse("Pick a day after this row's week.");
+        if (v > last) return refuse("Pick a day within a year from today.");
+        answer = { return_week: v, week: bizWeekStart(v) };
+        sheetClose(el, "date");
+      };
+      input.addEventListener("input", function () { err.hidden = true; input.removeAttribute("aria-invalid"); });
+      input.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        useDate();
+      });
+      el.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("button");
+        if (!b || !el.contains(b)) return;
+        var key = b.getAttribute("data-cc");
+        if (key) {
+          answer = { return_week: key, week: cadenceWeek(key, rowWeek, today) };
+          sheetClose(el, "choice");
+          return;
+        }
+        if (b.getAttribute("data-act") === "date") return useDate();
+        if (b.getAttribute("data-act") === "no") sheetClose(el, "no");
+      });
+      sheetOpen(el, {
+        initialFocus: ".cc-choice",
+        onClose: function () {
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+          resolve(answer);
         },
       });
     });
@@ -1279,6 +1409,14 @@
    *  0 = stays until closed), onGone(reason)}. The timer pauses while the pointer is over the toast
    *  or focus is inside it. Returns a function that closes it; its .update(message) changes the
    *  text and starts the timer again. */
+  /** Dismiss every toast on show (BD.clearToasts): a sheet that opens over them on a phone, or a pop-up
+   *  whose buttons they would cover. */
+  function clearToasts() {
+    var box = document.getElementById("bd-toasts");
+    if (!box) return;
+    Array.prototype.slice.call(box.children).forEach(function (t) { if (t._bdDismiss) t._bdDismiss("dismissed"); });
+  }
+
   function toast(message, opts) {
     var o = opts || {};
     var doc = document;
@@ -2180,11 +2318,42 @@
 
   // What Confirmed and Wrong, remove change on a person a list page holds (the Contacts page's account
   // person, This Week's person and task contact): the server's answer's full Contact carries them all.
-  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone"];
-  /** Copy the email, the phone and their unconfirmed marks of `contact` onto `who`, when it is that person. */
+  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone",
+                  "results_waiting_email", "results_waiting_phone"];
+  /** Copy the email, the phone, their unconfirmed marks and their Results waiting flags (#1104: Wrong, remove
+   *  with other results left turns the field "Found, pick one") of `contact` onto `who`, when it is that person. */
   function uncPatch(who, contact) {
     if (!who || !contact || String(who.id) !== String(contact.id)) return;
     UNC_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(contact, k)) who[k] = contact[k]; });
+  }
+
+  // ── Results waiting (#1104, spec #1102 S1; GLOSSARY.md) ──────────────────────────────────────
+  // An empty email or phone with a Found detail of that kind still to pick (the contact's
+  // results_waiting_email / results_waiting_phone, worked out by the server). Drawn where the empty field
+  // would read "None", "No email" or "No phone": a real link in BD's caution style with the warning icon and
+  // words, never colour alone. The contact page's goes to its results box ("Found on the web, pick one"),
+  // a list's to the contact page ("Found, pick one"). Picking is the box's Use (a confirmed value).
+  var RW_WORDS = { page: "Found on the web, pick one", list: "Found, pick one" };
+
+  /** Whether `c`'s email (kind "email") or phone ("phone") is "results waiting": the server says so and the
+   *  field is still empty on the page. */
+  function rwOn(c, kind) {
+    if (!c || !c["results_waiting_" + kind]) return false;
+    var v = kind === "phone" ? (c.phone || c.phone_e164) : c.email;
+    return !String(v == null ? "" : v).trim();
+  }
+
+  /** The link. o: {kind, name, href, page (the contact page's own, to the box), act (its data-act, if any)}.
+   *  Its spoken name starts with the words shown, then names the person and the field and where it goes.
+   *  A list's goes to the contact page's results box (#cd-find): the page unfolds Details and focuses it. */
+  function rwLinkHTML(o) {
+    var words = o.page ? RW_WORDS.page : RW_WORDS.list;
+    var href = o.page ? o.href : String(o.href).split("#")[0] + "#cd-find";
+    var label = words + ": " + (o.name ? o.name + "'s " : "the ") + UNC_FIELD[o.kind] +
+      (o.page ? ". Go to the results." : ". Open the contact page.");
+    return '<a class="rw-link" data-rw="' + esc(o.kind) + '" href="' + esc(href) + '"' +
+      (o.act ? ' data-act="' + esc(o.act) + '"' : "") + ' aria-label="' + esc(label) + '">' +
+      icon("warning", 16) + '<span class="rw-text">' + esc(words) + "</span></a>";
   }
 
   /** Under the sign on a wide screen, above it when there is no room below, inside the screen; on a phone
@@ -2406,6 +2575,11 @@
     sheet: { open: sheetOpen, close: sheetClose },
     tips: { use: tipsUse, wire: tipsWire, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
+    customCadence: customCadence,
+    cadenceWeek: cadenceWeek,
+    backWords: backWords,
+    backOnWords: backOnWords,
+    returnWeekWords: returnWeekWords,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,
@@ -2426,6 +2600,7 @@
     unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
                    callHTML: uncCallHTML, callAttr: uncCallAttr, callWords: uncCallWords, patch: uncPatch,
                    open: uncOpen, close: uncClose, settled: uncSettled },
+    waiting: { on: rwOn, linkHTML: rwLinkHTML, words: RW_WORDS },
     pageHref: pageHref,
     setting: setting,
     errText: errText,
@@ -2435,6 +2610,7 @@
     withRole: withRole,
     closeMenu: closeMenu,
     toast: toast,
+    clearToasts: clearToasts,
     dupWords: dupWords,
     announce: announce,
     callWords: callWords,

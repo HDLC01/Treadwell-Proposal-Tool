@@ -128,7 +128,7 @@ def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch)
     r = bd_as_user(BLAIR).post("/api/bd/contacts/22/interactions", json=VM_BODY)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert set(got) == {"ok", "interaction", "contact", "task", "recommendation", "missed_call"}
+    assert set(got) == {"ok", "interaction", "contact", "task", "recommendation", "missed_call", "no_answer_email"}
     i = got["interaction"]
     # The fixture's ids end at 108 (interactions) and 402 (recommendations): the next are 109 and 403.
     assert i == {"id": 109, "contact_id": 22,
@@ -138,7 +138,7 @@ def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch)
                  "occurred_at": "2026-11-04T10:05:00-06:00", "duration_s": 40, "outcome": "voicemail",
                  "summary": "Left a voicemail about the dock coating.", "transcript": None,
                  "recording_url": None, "recording": None, "provider": "manual", "external_id": None,
-                 "user": {"id": BLAIR, "name": "Blair Fenn"}}
+                 "user": {"id": BLAIR, "name": "Blair Fenn"}, "check": None}
     c = got["contact"]
     assert (c["id"], c["last_attempt_at"], c["attempts_since_live"], c["last_live_at"], c["cadence_status"]) == (
         22, "2026-11-04T10:05:00-06:00", 1, None, "never")

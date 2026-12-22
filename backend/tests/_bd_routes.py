@@ -94,6 +94,8 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/interactions"): _open("salesperson", "assistant"),   # assistant: notes only
     ("PATCH", "/api/bd/interactions/{id}"): ANY,                                       # whoever logged it, admin
     ("DELETE", "/api/bd/interactions/{id}"): ADMIN_ONLY,
+    ("POST", "/api/bd/interactions/{id}/accept"): ANY,                                 # whoever logged it, admin (#1096)
+    ("POST", "/api/bd/interactions/{id}/redo-summary"): ANY,                           # whoever logged it, admin (#1098)
     # Record a Call (#884): record on a contact (can.send), Play for anyone who sees the history
     ("POST", "/api/bd/contacts/{id}/recordings"): _open("salesperson"),
     ("GET", "/api/bd/interactions/{id}/recording"): ANY,
@@ -114,6 +116,7 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/accounts/{id}/move"): _open("salesperson", "manager"),
     ("POST", "/api/bd/contacts/accounts/moves/{id}/undo"): _open("salesperson", "manager"),  # your own move only
     ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
+    ("PUT", "/api/bd/contacts/accounts/{id}/return-week"): _open("salesperson"),     # that list's salesperson only (#1108)
     ("GET", "/api/bd/contacts/accounts/{id}/people"): _open("salesperson"),         # whom its delete takes (#904)
     ("DELETE", "/api/bd/contacts/accounts/{id}"): _open("salesperson"),              # the account's owner only (#904)
     ("POST", "/api/bd/contacts/accounts/{id}/archive"): _open("salesperson"),        # the account's owner only (#1017)
@@ -156,10 +159,13 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/gmail-draft/preview"): _open("salesperson"),
     ("POST", "/api/bd/contacts/{id}/gmail-draft"): _open("salesperson"),
     ("POST", "/api/bd/contacts/{id}/gmail-compose"): _open("salesperson"),
-    # Find email (#998): the edit-contact rule to start; a BD manager reads the results (decision 10)
-    ("POST", "/api/bd/contacts/{id}/find-email"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/no-answer-emails/preview"): _open("salesperson"),
+    ("POST", "/api/bd/no-answer-emails"): _open("salesperson"),
+    # Find email (#998): nobody starts a search by hand since #1103, so the start route has no role rule (it
+    # refuses every BD role alike); a BD manager reads the results (decision 10)
+    ("POST", "/api/bd/contacts/{id}/find-email"): ANY,
     ("GET", "/api/bd/contacts/{id}/find-email"): ANY,
-    # Use this email / phone and Not them (#999): the edit-contact rule, as Find is.
+    # Use this email / phone and Not them (#999): the edit-contact rule.
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/use"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/not-them"): _open("salesperson", "assistant"),
     # Confirmed and Wrong, remove on an Unconfirmed email or phone (#1066): the edit-contact rule, as Use is.
@@ -187,7 +193,8 @@ ROUTE_ROLES = {
 
 # Routes whose heading names a person, not a role ("whoever logged it"): every role can be that
 # person, so the door is ownership, tested in test_bd_authz_matrix.py (the entry's author).
-OWNERSHIP_GATED = frozenset({("PATCH", "/api/bd/interactions/{id}")})
+OWNERSHIP_GATED = frozenset({("PATCH", "/api/bd/interactions/{id}"), ("POST", "/api/bd/interactions/{id}/accept"),
+                             ("POST", "/api/bd/interactions/{id}/redo-summary")})
 
 
 # ── the contract's route list ────────────────────────────────────────────────────────────────────

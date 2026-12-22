@@ -134,7 +134,7 @@ def acts(html, act):
 
 def test_the_contact_page_runs_the_bd_shell_then_the_call_sheet_then_the_page():
     assert page_scripts("contact.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
-                                            "bd/js/bd-countries.js", "bd/js/bd-call.js", "bd/js/bd-record.js",
+                                            "bd/js/bd-countries.js", "bd/js/bd-call.js", "bd/js/bd-draft.js", "bd/js/bd-record.js",
                                             "bd/js/bd-whisper.js", "bd/js/bd-transcribe.js", "bd/js/bd-contact.js"]
     assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
                                         "bd/js/bd-countries.js", "bd/js/bd-add.js"]
@@ -505,9 +505,19 @@ def test_an_archived_contact_has_no_header_draft(tmp_path):
     assert header_draft(html) is None
 
 
-# ── Find email in the header, after Draft email (Hanz, 2026-12-15) ─────────────────────────────────
-FIND_ON = {"run": None, "open": False, "searched_on": None, "older_than_90_days": False, "details": []}
+# ── Find email: no button, no search line, no Search again (#1103, spec #1102) ───────────────────────
+FIND_ON = {"run": None, "open": False, "searched_on": None, "details": []}
 FIND_OPEN = dict(FIND_ON, run={"id": 9, "state": "queued", "failure": None}, open=True)
+FIND_FAILED = dict(FIND_ON, run={"id": 9, "state": "failed", "failure": "The search took too long."},
+                   searched_on=None)
+FIND_DONE = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-07-01",
+                 details=[{"id": 1, "run_id": 9, "kind": "email", "value": "dana@example.com", "source_url": None,
+                           "found": False, "reason": "", "status": "shown", "created_at": "2026-07-01T10:00:00-05:00",
+                           "unconfirmed": False}])
+# An old server's answer still carrying the mark: the page shows nothing of it.
+FIND_OLD = dict(FIND_DONE, older_than_90_days=True)
+NO_FIND = ('data-act="find-email"', "cd-find-btn", "cd-find-say", "cd-find-again", "Search again", "Searching",
+           "Find email", "Find phone", "older than 90 days", "cd-find-old", "cd-find-wait", "find-see")
 
 
 def find_responses(find, contact=None, status=GMAIL_ON):
@@ -516,30 +526,20 @@ def find_responses(find, contact=None, status=GMAIL_ON):
     return res
 
 
-def header_find(html):
-    """The header's Find button's opening tag and words, or None."""
-    m = re.search(r'(<button[^>]*?data-act="find-email"[^>]*>)(.*?)</button>', actions_of(html))
-    return m and (m.group(1), re.sub(r"<[^>]+>", "", m.group(2)))
-
-
 def details_of(html):
     return html[html.index('<section id="cd-details"'):html.index("</section>", html.index('<section id="cd-details"'))]
 
 
-@pytest.mark.parametrize("missing, label", [({"email": None}, "Find email"),
-                                            ({"phone": None, "phone_e164": None}, "Find phone"),
-                                            ({"email": None, "phone": None, "phone_e164": None}, "Find email and phone")],
-                         ids=["email", "phone", "both"])
-def test_find_sits_in_the_header_right_after_draft_email(tmp_path, missing, label):
-    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_ON, missing), name="hf-" + label[-5:])
-    tag, words = header_find(html)
-    assert words == label
-    assert 'class="btn cd-find-btn"' in tag and "disabled" not in tag
-    assert 'aria-label="%s for Dana Whitlow"' % label in tag
-    row = actions_of(html)
-    draft_end = row.index("</button>", row.index('data-entry="contact"')) + len("</button>")
-    assert row[draft_end:].startswith(tag), "Find comes straight after Draft email"
-    assert 'data-act="find-email"' not in details_of(html), "no Find inside Details any more"
+@pytest.mark.parametrize("role", ["salesperson", "assistant", "admin", "manager"])
+@pytest.mark.parametrize("find", [FIND_ON, FIND_OPEN, FIND_FAILED, FIND_OLD], ids=["none-yet", "open", "failed", "old"])
+@pytest.mark.parametrize("missing", [{"email": None}, {"phone": None, "phone_e164": None},
+                                     {"email": None, "phone": None, "phone_e164": None, "category": "maintenance"}],
+                         ids=["email", "phone", "both-maintenance"])
+def test_no_find_button_no_search_line_and_no_search_again_for_any_role(tmp_path, role, find, missing):
+    out, html = contact_page(tmp_path, role, responses=find_responses(find, missing),
+                             name="nf-%s-%s-%d" % (role, find["run"] and find["run"]["state"], len(missing)))
+    for words in NO_FIND:
+        assert words not in html, words
 
 
 def test_details_show_none_and_nothing_else_beside_a_missing_email(tmp_path):
@@ -548,52 +548,70 @@ def test_details_show_none_and_nothing_else_beside_a_missing_email(tmp_path):
         det = details_of(html)
         assert '<dt>Email</dt><dd><span class="cd-none-val">None</span></dd>' in det
         assert "Searching" not in det and "cd-find-busy" not in det
+        assert 'id="cd-find"' not in det, "an open search with nothing found yet shows no box"
 
 
-def test_with_no_email_the_draft_reason_points_at_find(tmp_path):
-    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_ON, {"email": None}), name="hf-why")
-    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first, ' \
-           'or press Find email.</span>' in head_of(html)
-    assert 'id="cd-find-say"' not in html, "nothing to say until a search runs"
+@pytest.mark.parametrize("find", [FIND_ON, FIND_OPEN, FIND_DONE, None], ids=["none-yet", "open", "results", "off"])
+def test_with_no_email_the_draft_reason_never_mentions_find(tmp_path, find):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(find, {"email": None}),
+                             name="hf-why-%s" % (find and find["run"] and find["run"]["state"]))
+    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first.</span>' \
+        in head_of(html)
+    assert "Find" not in htmlmod.unescape(head_of(html))
 
 
-def test_while_a_search_is_open_the_same_button_says_searching_and_one_line_says_why(tmp_path):
-    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_OPEN, {"email": None}), name="hf-open")
-    tag, words = header_find(html)
-    assert words == "Searching…"
-    assert " disabled" in tag and 'aria-busy="true"' in tag and "Dana Whitlow" in tag
-    assert 'class="spinner cd-find-spin" aria-hidden="true"' in actions_of(html)
-    head = htmlmod.unescape(head_of(html))
-    assert "Add an email address for Dana in Details first.</span>" in head, "no 'or press Find' while it searches"
-    assert re.search(r'<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">'
-                     r"Searching the web for Dana's email\. It takes about a minute\.</p></div>$", actions_of(html)
-                     .replace("&#39;", "'")), actions_of(html)
-
-
-def test_the_found_box_is_a_named_group_under_email(tmp_path):
-    """See Details sends the focus to the box, so it must have a name a screen reader says."""
-    done = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-11-04",
-                details=[{"id": 1, "run_id": 9, "kind": "email", "value": "dana@example.com", "source_url": None,
-                          "found": False, "reason": "", "status": "new", "created_at": "2026-11-04T10:00:00-06:00"}])
-    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(done, {"email": None}), name="hf-box")
+def test_the_found_box_is_a_named_group_under_email_with_its_searched_on_date_and_no_old_mark(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_OLD, {"email": None}), name="hf-box")
     det = details_of(html)
     assert '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h">' in det
     assert det.index("<dt>Email</dt>") < det.index('id="cd-find"')
-    assert 'id="cd-find-say"' not in html, "results from an earlier visit are the box's to show"
+    assert '<div class="cd-find-foot"><p class="cd-find-when">Searched on Jul 1</p></div>' in det
+    assert 'data-act="find-use"' in det and 'data-act="find-not-them"' in det
 
 
-def test_a_person_who_edits_but_does_not_call_gets_find_without_draft(tmp_path):
-    out, html = contact_page(tmp_path, "assistant", responses=find_responses(FIND_ON, {"email": None}), name="hf-asst")
-    assert header_draft(html) is None
-    assert header_find(html)[1] == "Find email"
-    assert "cd-head-why" not in head_of(html)
+FIND_NOTHING = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-11-04")
+NOTHING_YET = "Nothing found yet. "
+AGAIN = NOTHING_YET + "The nightly search looks again after "
+LATER = "The nightly search looks again after "
+SOON = "The nightly search looks again on one of the coming nights."
 
 
-def test_find_switched_off_leaves_the_header_as_it_was(tmp_path):
-    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(None, {"email": None}), name="hf-off")
-    assert header_find(html) is None
-    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first.</span>' \
-        in head_of(html)
+@pytest.mark.parametrize("email, phone, nothing, lines", [
+    ("2027-02-02", None, (True, False), [AGAIN + "Feb 2, 2027."]),
+    (None, "2026-12-30", (False, True), [AGAIN + "Dec 30."]),
+    ("2027-02-02", "2027-02-02", (True, True), [AGAIN + "Feb 2, 2027."]),   # one line for one date
+    ("2027-01-18", "2026-12-30", (True, True), ["Email: " + AGAIN + "Jan 18, 2027.", "Phone: " + AGAIN + "Dec 30."]),
+    (None, None, (False, False), []),
+    # Failed tries alone, or a found value a person cleared: a date, but nothing says nothing was found.
+    ("2027-02-02", None, (False, False), [LATER + "Feb 2, 2027."]),
+    ("2027-02-02", "2027-02-02", (True, False), ["Email: " + AGAIN + "Feb 2, 2027.", "Phone: " + LATER + "Feb 2, 2027."]),
+    # The date has passed while the contact waits its turn (the page's today is Nov 4); today itself still reads.
+    ("2026-11-03", None, (True, False), [NOTHING_YET + SOON]),
+    ("2026-11-04", None, (True, False), [AGAIN + "Nov 4."]),
+    ("2026-11-03", "2026-10-01", (True, True), [NOTHING_YET + SOON]),         # the same words: one line
+    ("2026-11-03", "2026-10-01", (True, False), ["Email: " + NOTHING_YET + SOON, "Phone: " + SOON]),
+], ids=["email", "phone", "same-date", "two-dates", "none", "not-nothing", "same-date-mixed", "passed", "today",
+        "both-passed", "both-passed-mixed"])
+def test_the_foot_says_when_the_nightly_search_looks_again(tmp_path, email, phone, nothing, lines):
+    """#1105: FindEmail's looks_again_email / _phone and nothing_found_email / _phone, under "Searched on", in the
+    foot's own small words: one line when both fields would read the same, else one line each."""
+    find = dict(FIND_NOTHING, looks_again_email=email, looks_again_phone=phone, nothing_found_email=nothing[0],
+                nothing_found_phone=nothing[1])
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(find, {"email": None}),
+                             name="hf-again-%s-%s-%s-%s" % (email, phone, nothing[0], nothing[1]))
+    det = details_of(html)
+    foot = det[det.index('<div class="cd-find-foot">'):]
+    got = re.findall(r'<p class="cd-find-when cd-find-next">([^<]*)</p>', foot)
+    assert got == lines
+    assert '<p class="cd-find-when">Searched on Nov 4</p>' in foot
+
+
+def test_a_bd_manager_reads_the_box_with_no_buttons(tmp_path):
+    out, html = contact_page(tmp_path, "manager", responses=find_responses(FIND_DONE, {"email": None}), name="hf-mgr")
+    det = details_of(html)
+    assert 'id="cd-find"' in det and det.count('class="cd-find-item"') == 1
+    box = det[det.index('id="cd-find"'):det.index('<dl class="cd-kv">', det.index('id="cd-find"'))]
+    assert "cd-find-foot" in box and "<button" not in box
 
 
 # ── Add a contact ───────────────────────────────────────────────────────────────────────────────

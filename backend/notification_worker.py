@@ -5,11 +5,13 @@ One daemon thread, started from a startup hook like the 6 AM digest and the 7:30
 10 PM question whether or not anybody has a tab open. The words are GLOSSARY.md's.
 
 EVERY MINUTE, one tick:
-  * reads the portal: the Notification Sending roster and the sent Proposals' rows (the pipeline
-    endpoint, the board's one read path), on this thread and never on a request;
-  * runs today's item builder (bell.record_todays_items): the portal's messages, its CRM steps and
-    follow-up tasks, and Basisboard and the Lead inbox when they are due (below), and records what
-    is new, routed, in the notification store; after a Basisboard read, the Bid Calendar's
+  * reads the portal: the Notification Sending roster and the sent Proposals' rows (its slim
+    status read, /api/admin/proposal-status, #974), on this thread and never on a request;
+  * pulls the portal's staff-event outbox after its cursor (bell_outbox.pull, #974): every
+    Customer step and every staff action in the portal, with its actor and its real time, routed
+    and recorded;
+  * records today's items (bell.record_todays_items): Basisboard and the Lead inbox when they are
+    due (below); after a Basisboard read, the Bid Calendar's
     opportunities with no Project (bell.scan_basisboard), and the Lead autopilot is handed the
     inbox it read, and started (leads_worker);
   * keeps the portal's health: when it last answered, and since when it has not;
@@ -17,7 +19,13 @@ EVERY MINUTE, one tick:
     bid dates, "No bid date set" and holds ending, over every Project. Only with the portal's
     answer from that same tick: only the portal knows what is sent, so while it can't be reached,
     or answers without its rows, the scan waits (it never treats everything as unsent, which would
-    raise "Overdue" on sent jobs).
+    raise "Overdue" on sent jobs). The timers run beside it, on the same answer (#975,
+    bell_timers.scan): a Customer question with no staff reply for 4 office hours, a deposit not in
+    7 days after approval, and the system marking read what has since been answered or paid;
+  * once a Central day, the retention job (#974, decision 12 on #967): events and read rows older
+    than 90 days are deleted, unread rows of people no longer active are closed
+    (notification_store.retention), and the portal is asked to delete the outbox rows the cursor
+    passed 30 days ago (bell_outbox.prune_portal);
   * once a Central office day, from 7 AM, the BD morning list (#979, bell_bd.calls_due): one Normal
     item for each salesperson listing their This Week calls due, read from BD's own database (never
     BasisBoard) on a connection closed before anything is recorded. A read that fails waits
@@ -48,8 +56,8 @@ first read is a baseline: what Basisboard holds then is not news. The board and 
 each take their own: one that did not answer then takes it at its next answer (FIRST_READS).
 
 THE SWITCHES:
-  BELL_WORKER_ENABLED  on | off  (default ON: the bell gets nothing new without it. It sends no
-                                  email yet, and reads only what the feed used to read.)
+  BELL_WORKER_ENABLED  on | off  (default ON: the bell gets nothing new without it, and no Urgent
+                                  email goes out. It reads only what the feed used to read.)
   BELL_WORKER_ONLY     emails    (bell.only_people: when set, only these people get bell rows, for
                                   staging's fixture users)
   BELL_BASISBOARD_ENABLED       on | off  (default ON: Basisboard and the Lead inbox on the clock
@@ -58,6 +66,14 @@ THE SWITCHES:
                                            it works only from this worker's read)
   BELL_BASISBOARD_EVERY_MIN     minutes between reads (default 15, 5 to 240)
   BELL_BASISBOARD_DAILY_BUDGET  requests a Central day (default 1000, 0 to 10000)
+  BELL_URGENT_EMAIL_ENABLED     on | off  (default ON: each tick ends by emailing the Urgent rows
+                                           whose time has come, through the portal's staff
+                                           alert endpoint (#976, bell_email). Staging's
+                                           compose defaults it to OFF: it would email real
+                                           people)
+  BELL_URGENT_EMAIL_NEEDS_ONLY  on | off  (default OFF. Staging's compose sets it ON: the Urgent
+                                           email sends nothing unless BELL_WORKER_ONLY names
+                                           the fixture users)
   BELL_BD_MORNING_ENABLED       on | off  (default ON: the BD morning list above. Staging's compose
                                            keeps it OFF, whatever its .env says: staging's BD data
                                            holds RJ's real contacts)
@@ -85,6 +101,9 @@ from typing import Any, Dict, Iterable, List, Optional
 import basisboard_client
 import bell
 import bell_bd
+import bell_email
+import bell_outbox
+import bell_timers
 import leads_worker
 import notification_store as store
 import project_facts
@@ -115,13 +134,14 @@ _HEALTH: Dict[str, Dict[str, Any]] = {}       # source -> {"first_failure_at": d
 
 
 def reset_for_tests() -> None:
+    bell_timers.reset_for_tests()
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
         # bd_day: the Central day the BD morning list was read (bd_morning_due); bd_retry_at: not
         # before this moment, after a read that failed or found BD's database behind its code.
         _CLOCK.update(bb=None, scan_at=None, scan_day=None, tick_at=None, bd_day=None,
-                      bd_retry_at=None)
+                      bd_retry_at=None, retention_day=None)
         _HEALTH.clear()
 
 
@@ -423,21 +443,29 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - not read without knowing the day's spend
         log.warning("bell: Basisboard's read clock could not be read (%s)", type(exc).__name__)
         wants_basisboard, first = False, frozenset()
-    health: Dict[str, Any] = {}
     found: Dict[str, Any] = {}
     new = 0
     with basisboard_client.metered() as meter:
         try:
             new = bell.record_todays_items(basisboard=wants_basisboard, rost=rost, rows=rows,
-                                           health=health, baseline=first, found=found)
+                                           baseline=first, found=found)
         except store.NotSetUp:
             raise
         except Exception as exc:  # noqa: BLE001 - the scan and the health still run
             log.warning("bell: today's items were not recorded (%s)", type(exc).__name__)
     if wants_basisboard:
         new += _after_basisboard_read(now, found, first, meter["n"])
+    outbox_ok: Optional[bool] = None
+    try:
+        outbox_ok, got = bell_outbox.pull(now, rost=rost, rows=rows)
+        new += got
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the cursor stays; the next tick reads again
+        log.warning("bell: the outbox was not recorded (%s)", type(exc).__name__)
+        outbox_ok = False
     if configured:
-        note_health(PORTAL, rost_ok and rows_ok and health.get("portal") is not False, now)
+        note_health(PORTAL, rost_ok and rows_ok and outbox_ok is not False, now)
     scanned = False
     # rows_ok is a real answer with its rows in it: an answer without them is a failed read
     # (bell._read_sent_rows, main._pipeline_read's `strict`), never "nothing is sent".
@@ -451,10 +479,63 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
             raise
         except Exception as exc:  # noqa: BLE001 - tried again on the next tick
             log.warning("bell: the Project scan failed (%s)", type(exc).__name__)
+        try:
+            new += bell_timers.scan(now, rows or {}, rost)
+        except store.NotSetUp:
+            raise
+        except Exception as exc:  # noqa: BLE001 - tried again on the next scan
+            log.warning("bell: the timers failed (%s)", type(exc).__name__)
     if bd_morning_due(now):
         new += _bd_morning(now)
+    try:
+        # After everything new is recorded: an Urgent row's email (#976, bell_email).
+        bell_email.send_due(now)
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the rows wait for the next tick
+        log.warning("bell: the Urgent email failed (%s)", type(exc).__name__)
+    tidied = retention_due(now) and _retention(now)
     return {"ran": True, "set_up": True, "new": new, "scanned": scanned,
-            "basisboard": wants_basisboard}
+            "basisboard": wants_basisboard, "retention": bool(tidied)}
+
+
+def retention_due(now: datetime) -> bool:
+    """Once a Central day (a restart runs it again, which deletes nothing twice)."""
+    with _LOCK:
+        return _CLOCK.get("retention_day") != project_facts.biz_today(now)
+
+
+def _retention(now: datetime) -> bool:
+    """The daily tidy-up (notification_store.retention, then the portal's outbox). Only with the
+    staff list read: closing "everyone not active" on a failed read would close everybody's rows.
+    A failure is tried again on the next tick's day check, so it waits for tomorrow only when it
+    worked. Raises NotSetUp."""
+    try:
+        active = bell.active_staff()
+    except Exception as exc:  # noqa: BLE001 - tried again tomorrow
+        log.warning("bell: retention skipped, the staff list could not be read (%s)",
+                    type(exc).__name__)
+        active = []
+    try:
+        # The scan's events stay while their fact can still hold: deleting one would raise the
+        # same overdue bid date again as news. So do the timers' whose fact the last scan saw
+        # still holding (a question still late, a deposit still not in, the Handled line a
+        # waiting question rests on); before any scan in this process, all of the timers'.
+        live = bell_timers.live_keys()
+        if live is None:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE, bell_timers.SOURCE))
+        else:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,),
+                            keep_keys=sorted(live))
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - tried again on the next tick
+        log.warning("bell: retention failed (%s)", type(exc).__name__)
+        return False
+    bell_outbox.prune_portal(now)
+    with _LOCK:
+        _CLOCK["retention_day"] = project_facts.biz_today(now)
+    return True
 
 
 # ── the thread ───────────────────────────────────────────────────────────────

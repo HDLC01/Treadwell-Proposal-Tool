@@ -206,6 +206,6 @@ def test_next_weeks_follow_up_can_be_taken_off_by_hand_on_the_weekend(bd_seeded,
     assert put(avery, {"start_week": "2026-11-09"}).status_code == 200
     bd_today("2026-11-07")
     tid = _next_weeks_task(bd_db)
-    r = avery.post("/api/bd/tasks/%d/snooze" % tid, json={})
+    r = avery.post("/api/bd/tasks/%d/snooze" % tid, json={"return_week": "1_week"})
     assert r.status_code == 200, r.text
     assert _task(bd_db, tid)[0] == "snoozed"

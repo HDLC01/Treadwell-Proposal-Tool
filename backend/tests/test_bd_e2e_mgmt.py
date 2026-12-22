@@ -54,7 +54,7 @@ ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/
 
 CAD_HINT = "Every BD contact follows this unless their contact page sets a different one."
 MAINT_HINT = ("Live talks a year a new maintenance contact starts with. Separately, a maintenance contact comes "
-              "due 120 days after its last call, voicemail, meeting, event, email or text.")
+              "due 120 days after its last real conversation with us, or after the no-answer email to them was saved.")
 CSV = "Company,Name,Email\nTallgrass Dental,Rae Lindgren,rae.lindgren@tallgrass.example.com\n"
 
 
@@ -380,9 +380,11 @@ def test_goals_has_the_bd_cadence_as_a_segmented_radio_group(page_as, expect):
     assert [t.strip() for t in card.locator("dt").all_inner_texts()] == [
         "Counts", "Does not count", "When maintenance contacts come due"]
     maint = card.locator("div", has=pg.locator("dt", has_text="When maintenance contacts come due")).locator("dd")
-    for word in ("call", "voicemail", "meeting", "event", "email", "text"):
-        expect(maint).to_contain_text(word)
-    expect(maint).to_contain_text("A note does not count.")
+    # The new clock (#994): real conversations and the saved no-answer email restart it, our own misses do not.
+    for words in ("last real conversation with us", "a live talk, or an email or text they sent",
+                  "after the no-answer email to them was saved",
+                  "Our own calls, voicemails, emails and texts with no answer do not restart it."):
+        expect(maint).to_contain_text(words)
 
 
 def test_goals_save_the_bd_cadence_as_a_word_and_the_numbers(page_as, expect):

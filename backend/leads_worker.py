@@ -45,7 +45,6 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 import leads
-import notifications
 import project_facts
 
 log = logging.getLogger("proposal_tool.leads_worker")
@@ -174,7 +173,8 @@ def _bell(msg: Dict[str, Any], draft_id: str, score: float) -> None:
         body += f" · {company}"
     if score >= 0:
         body += f" · fit {int(score)}"
-    notifications.add_lead_estimate(draft_id, title, body)
+    import bell   # here, not at the top: bell's import chain is the app's, not this worker's
+    bell.record_lead_estimate(draft_id, title, body)
 
 
 def _process(msg: Dict[str, Any], mode: str) -> None:

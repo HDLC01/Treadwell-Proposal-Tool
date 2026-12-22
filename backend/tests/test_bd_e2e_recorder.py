@@ -8,8 +8,9 @@
   * a recorded call (sent by a curl-shaped client with a recorder key, as the Windows recorder will)
     shows in the contact's History, its words under the Transcript toggle;
   * its call summary (#848, the worker run in this process with Claude faked) shows on top of the call,
-    over the Transcript toggle; the next step is set on a contact with none ahead, and under a person's
-    own step ahead the AI's shows as a suggestion;
+    over the Transcript toggle, in the check box while the call waits for its check (#1096); on Accept the
+    next step is set on a contact with none ahead, and under a person's own step ahead the AI's shows as a
+    suggestion (tests/test_bd_e2e_call_check.py covers the check box itself);
   * the BD Admin page: the super admin makes a key and sees it once, and turns it off; a plain admin
     sees the list only.
 
@@ -37,6 +38,23 @@ DANA, MARISA = 21, 23
 DANA_TASK = 302
 KEY = "twrec_" + "E2eTestKeyForAveryOnly0123456789abcdefABCD"
 OFF = "Recorder is off: this call won't be recorded"
+
+
+def call_times(seconds):
+    """started_at and ended_at for a recorded call of `seconds` that the server never calls "in the future".
+
+    The e2e server's now is the fixture day (BD_TODAY, Wed 2026-11-04) at the REAL Central time of day
+    (bd/bizdate.py), so a call pinned at 00:05 was refused for the first minutes after midnight Central, which
+    is 06:00 UTC, when CI runs. The call starts at the fixture day's first second and ends within the clock lead
+    the server lets a recorder have (bd/routers/recorder.py CLOCK_AHEAD), so it is accepted at any hour, its
+    day is still Today, and every call made this way has the same times, as before."""
+    import datetime as dt
+
+    from bd.ops.fixture_seed import FIXTURE_TODAY
+    from bd.routers.recorder import CLOCK_AHEAD
+    assert seconds <= CLOCK_AHEAD.total_seconds(), "a call this long would end in the future just after midnight"
+    start = dt.datetime.fromisoformat(FIXTURE_TODAY + "T00:00:00-06:00")
+    return {"started_at": start.isoformat(), "ended_at": (start + dt.timedelta(seconds=seconds)).isoformat()}
 
 
 @pytest.fixture(scope="module")
@@ -250,7 +268,7 @@ def test_an_unmatched_recorded_call_shows_who_recorded_it_and_how_it_went(env, p
     add_key(url)
     upload = {
         "recorder_call_id": "E2E-0002", "intent_id": None,
-        "started_at": "2026-11-04T00:05:00-06:00", "ended_at": "2026-11-04T00:06:12-06:00",
+        **call_times(72),
         "segments": [
             {"speaker": "them", "start": 2.0, "end": 9.0, "text": "You've reached Dana. Leave a message after the tone."},
             {"speaker": "me", "start": 10.0, "end": 70.0, "text": "Hi Dana, Avery at Treadwell, about the sample board."},
@@ -276,7 +294,7 @@ def test_a_recorded_call_shows_in_history_with_its_transcript(env, page_as, expe
     assert status == 200, body
     upload = {
         "recorder_call_id": "E2E-0001", "intent_id": body["call_intent"]["id"],
-        "started_at": "2026-11-04T00:05:09-06:00", "ended_at": "2026-11-04T00:07:44-06:00",
+        **call_times(155),
         "segments": [
             {"speaker": "me", "start": 0.4, "end": 3.0, "text": "Hi Marisa, it's Avery at Treadwell."},
             {"speaker": "them", "start": 3.2, "end": 12.0, "text": "Hi Avery. Send me the sealer spec sheet."},
@@ -310,7 +328,7 @@ def record_call(base, contact, phone, call_id, them):
     assert status == 200, body
     upload = {
         "recorder_call_id": call_id, "intent_id": body["call_intent"]["id"],
-        "started_at": "2026-11-04T00:05:09-06:00", "ended_at": "2026-11-04T00:07:44-06:00",
+        **call_times(155),
         "segments": [
             {"speaker": "me", "start": 0.4, "end": 3.0, "text": "Hi, it's Avery at Treadwell."},
             {"speaker": "them", "start": 3.2, "end": 12.0, "text": them},
@@ -345,13 +363,15 @@ def test_a_recorded_calls_summary_shows_above_its_transcript_and_its_step_is_set
     done = summarize(url, {"summary": "Marisa wants the sealer spec sheet.\nCall her after the 15th.",
                            "outcome": "answered",
                            "next_step": {"action": "Call Marisa about the sealer", "date": "2026-11-16"}}, monkeypatch)
-    assert done["result"] == "summarized" and done["step"] == "confirmed", done
+    assert done["result"] == "summarized" and done["step"] == "held", done
     pg = page_as("/bd/contact.html?id=%d" % MARISA, AVERY, wait="#cd-title")
     item = pg.locator('[data-interaction="%d"]' % iid)
     expect(item.locator(".cd-tl-text")).to_have_text("Marisa wants the sealer spec sheet.\nCall her after the 15th.")
     text = item.inner_text()
     assert text.index("Marisa wants the sealer spec sheet.") < text.index("Transcript"), "the summary sits on top"
     expect(item.locator(".cd-tl-transcript")).to_be_hidden()
+    item.get_by_role("button", name="Accept").click()               # the step waits for the check (#1096)
+    expect(item.locator("[data-check]")).to_have_count(0)
     nxt = pg.locator("#cd-next")
     expect(nxt.locator(".cd-step-title")).to_have_text("Call Marisa about the sealer")
     expect(nxt).to_contain_text("Mon, Nov 16")
@@ -364,8 +384,10 @@ def test_a_persons_step_ahead_stays_with_the_ai_step_shown_under_it_as_a_suggest
     done = summarize(url, {"summary": "Dana wants the sample board.", "outcome": "answered",
                            "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}},
                      monkeypatch)
-    assert done["step"] == "pending", done
+    assert done["step"] == "held", done
     pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    pg.locator("[data-check]").get_by_role("button", name="Accept").click()     # the check first (#1096)
+    expect(pg.locator("[data-check]")).to_have_count(0)
     nxt = pg.locator("#cd-next")
     own = nxt.locator("[data-own-step]")
     expect(own).to_be_visible()
