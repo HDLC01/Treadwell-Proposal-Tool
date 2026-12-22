@@ -747,7 +747,8 @@ out on every read from the logged entries. Only the shown mark and the save are 
   each 1 to 5, read on every count, so a change applies at once. At a Maintenance account the tries can fall
   in different weeks, and a try counts only when the person tried is due at that moment: dated on or after
   the latest of their clock (`maintenance_clock_at` as it stood then) + 120 days, `cadence_from` + 120 days
-  and the Start week. A BD-category person at a Maintenance account has no due date, so their tries count.
+  and the Start week. Open question (spec #988 does not decide it): a BD-category person at a Maintenance
+  account has no due date, so for now their tries always count toward the account's number.
   The whole count is one walk in SQL (`bd_no_answer_walk`, migration 036) that both this count and the
   view's clock read.
 - **The round's email** (#992) ends a round of tries, in three kinds (`kind`): a saved No-answer email

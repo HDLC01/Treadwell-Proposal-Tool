@@ -105,7 +105,6 @@ drafts' runner with their limit of 10 previews a minute per person (bd/gmail_dra
 """
 from __future__ import annotations
 
-import datetime as _dt
 import logging
 import re
 from typing import Any
@@ -158,12 +157,6 @@ NO_ANSWER_PROMPT = (
 
 
 # ── the count, worked out on read ───────────────────────────────────────────────────────────────
-def release_day(conn) -> _dt.date | None:
-    """settings.no_answer_tries_from (migration 031) as a date, or None when the database has none or it is not a
-    YYYY-MM-DD date (SQL bd_no_answer_release, migration 036, which the walk reads)."""
-    return conn.execute("select bd_no_answer_release() as d").fetchone()["d"]
-
-
 def _companies(conn, ids: list) -> dict:
     """{company_id: {id, archived_at, maintenance, needed}}: a Maintenance account has anyone there in the
     maintenance category; `needed` is its number of Unanswered tries before the email (bd_tries_needed)."""
@@ -270,8 +263,7 @@ def blocked(r: Any, off: bool) -> str | None:
 
 def load(conn, company_ids: Any, me_id: Any = None) -> dict:
     """{company_id: {"tries": {"count", "needed"} | None, "email": NoAnswer | None}} for these companies, as
-    of the session's bd_today(). `tries` is None where this ticket counts nothing (a Maintenance account, an
-    Archived account); `for_me` is true for `me_id` alone when it owns the email."""
+    of the session's bd_today(). `tries` is None where nothing is counted (an Archived account); `for_me` is true for `me_id` alone when it owns the email."""
     return {cid: {"tries": v["tries"], "email": v["email"]} for cid, v in _load(conn, company_ids, me_id).items()}
 
 

@@ -251,6 +251,25 @@ def test_tries_at_nora_after_her_own_round_email_do_not_count_until_she_is_due_a
     assert due(avery, NORA) == (False, "2027-03-04")
 
 
+def test_tries_at_nora_after_her_saved_email_do_not_count_until_she_is_due_again(on, released, bd_as_user,
+                                                                                 bd_client, bd_today):
+    """Avery saves the No-answer email To Nora on Wednesday. The walk moves Nora's clock to that save at once, so
+    two misses at her the next week, well inside her 120 days, are made while she is not due: they count for
+    nothing and open no second email."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    missed(avery, hhmm="09:00")
+    missed(avery, hhmm="10:00")
+    ok(avery.post(SAVE, json=dict(WORDS, contact_id=NORA)))
+    assert due(avery, NORA) == (False, "2027-03-04")
+    bd_today("2026-11-12")
+    missed(avery)
+    got = missed(avery, kind="voicemail")
+    assert got["no_answer_email"] is None
+    assert person(avery, NORA)["tries"] == {"count": 0, "needed": 2}
+    assert due(avery, NORA) == (False, "2027-03-04")
+
+
 def test_our_own_email_that_does_not_reach_the_count_restarts_nothing(released, bd_as_user):
     avery = bd_as_user(AVERY)
     assert sent(avery)["no_answer_email"] is None

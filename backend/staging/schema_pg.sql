@@ -7636,7 +7636,7 @@ set local search_path = bd, pg_catalog;
 -- 036: Maintenance accounts get the No-answer email after 2 Unanswered tries, and the 120 days run from a
 -- Real conversation or the round's email (#994, spec #988: BD auto email 6/7; GLOSSARY.md "Maintenance
 -- account", "Maintenance follow-up", "Unanswered try", "No-answer email"). It never takes 019 or 020: those
--- gaps would run before 021 to 034 on a fresh test database but after them on staging and prod.
+-- gaps would run before 021 to 035 on a fresh test database but after them on staging and prod.
 --
 --   * bd_tries_needed(maintenance): the BD Admin setting settings.tries_before_email ("bd" 1, "maintenance"
 --     2 by default; bd/appsettings.py holds the same defaults for GET /api/bd/settings). A stored value that
@@ -7698,21 +7698,20 @@ as $$
   from (select case when p_maintenance then 'maintenance' else 'bd' end as key) k
 $$;
 
+-- No exception block (a subtransaction on every call, and the view calls it once per maintenance row): the
+-- shape, the year 0000 and the month's last day are checked before the one cast, which can then never fail.
 create or replace function bd_no_answer_release() returns date
-language plpgsql stable
+language sql stable
 set search_path = bd, pg_catalog
 as $$
-declare
-  v text;
-begin
-  select s.value #>> '{}' into v from settings s where s.key = 'no_answer_tries_from';
-  if v is null or v !~ '^\d{4}-\d{2}-\d{2}$' then
-    return null;
-  end if;
-  return v::date;
-exception when others then
-  return null;
-end
+  select case when x.v ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' then
+    case when substr(x.v, 1, 4) = '0000' then null
+         when substr(x.v, 9, 2)::integer > extract(day from make_date(substr(x.v, 1, 4)::integer,
+                                                   substr(x.v, 6, 2)::integer, 1) + interval '1 month - 1 day')
+           then null
+         else x.v::date end
+  end
+  from (select (select s.value #>> '{}' from settings s where s.key = 'no_answer_tries_from') as v) x
 $$;
 
 create or replace function bd_no_answer_walk(p_company_id bigint)
@@ -7991,9 +7990,20 @@ cross join lateral (
   select case when d.last_live_at is not null
               then greatest(bd_date(d.last_live_at), co.cadence_from) end as clock_start
 ) s
+-- The company's own round's emails (#994): {person id: their last own round's email}, from the walk. It reads
+-- only the company (and the category, a one-time filter, so a BD row never walks), with no join condition,
+-- so the planner can Memoize it per company and walk a company once on a full read of the view rather than
+-- once per maintenance person there. A read of one contact still walks only their company.
+left join lateral (
+  select jsonb_object_agg(x.person_id::text, x.own_at) as own
+    from (select w.person_id, max(w.try_at) as own_at
+            from bd_no_answer_walk(c.company_id) w
+           where w.own and c.category = 'maintenance'
+           group by w.person_id) x
+) ow on true
 -- A maintenance person's clock (#994): the latest of their last Real conversation, the last saved round's
--- email To them here, the last own round's email To them (the walk), and before release day only, their last
--- follow-up of any kind but a note. The walk runs only for a maintenance person (a one-time filter).
+-- email To them here, the last own round's email To them (the walk, above), and before release day only,
+-- their last follow-up of any kind but a note.
 left join lateral (
   select greatest(
     d.last_connection_at,
@@ -8004,7 +8014,7 @@ left join lateral (
       where i.contact_id = c.id and i.kind in ('call', 'voicemail', 'meeting', 'hosted', 'email', 'sms')
         and bd_date(i.occurred_at) <= t.today
         and (r.release is null or bd_date(i.occurred_at) < r.release)),
-    (select max(w.try_at) from bd_no_answer_walk(c.company_id) w where w.own and w.person_id = c.id)
+    (ow.own ->> c.id::text)::timestamptz
   ) as clock_at
   from (select bd_no_answer_release() as release) r
   where c.category = 'maintenance'

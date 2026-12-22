@@ -197,3 +197,33 @@ def test_the_page_counts_the_same_tries(tmp_path):
     res = _harness([{"id": "t:%d" % n, "fn": "maintenanceTryCounts", "args": [due, day + "T15:00:00Z"]}
                     for n, (_, _, day, due, _) in enumerate(TRY_CASES)], tmp_path)
     assert [res["t:%d" % n] for n in range(len(TRY_CASES))] == [c[4] for c in TRY_CASES]
+
+
+# ── release day as the database reads it ───────────────────────────────────────────────────────────────
+# bd_no_answer_release(): settings.no_answer_tries_from as a date, or null when it is missing or not a real
+# YYYY-MM-DD date (nothing counts then). (stored jsonb or None for no entry, the date it reads)
+RELEASE_READS = [
+    ('"2026-11-03"', dt.date(2026, 11, 3)),
+    ('"2024-02-29"', dt.date(2024, 2, 29)),
+    ('"2026-12-31"', dt.date(2026, 12, 31)),
+    ('"2026-02-29"', None),
+    ('"2026-02-30"', None),
+    ('"2026-04-31"', None),
+    ('"2026-13-01"', None),
+    ('"2026-00-10"', None),
+    ('"0000-01-01"', None),
+    ('"2026-11-3"', None),
+    ('"11/03/2026"', None),
+    ('"2026-11-03T10:00"', None),
+    ('5', None),
+    ('null', None),
+    (None, None),
+]
+
+
+@pytest.mark.parametrize("stored, want", RELEASE_READS, ids=[str(r[0]) for r in RELEASE_READS])
+def test_release_day_is_read_as_a_real_date_or_nothing(bd_db, stored, want):
+    bd_db.execute("delete from settings where key = 'no_answer_tries_from'")
+    if stored is not None:
+        bd_db.execute("insert into settings (key, value) values ('no_answer_tries_from', %s::jsonb)", (stored,))
+    assert bd_db.execute("select bd_no_answer_release() as d").fetchone()["d"] == want

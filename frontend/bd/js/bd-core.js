@@ -279,7 +279,7 @@
    *  the last follow-up) + 120 days and its account's restore day (c.cadence_from, #1018) + 120 days.
    *  Null for BD, and for a maintenance contact with no clock whose account has no start week and was
    *  never restored. The server's copy is contacts_summary.maintenance_due_date (migrations 011, 029,
-   *  035). */
+   *  036). */
   function maintenanceDueDate(c, clock) {
     if (!c || c.category !== "maintenance") return null;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
@@ -755,14 +755,21 @@
   /** Every contact that may be suggested, scored, in list order: due maintenance first, then BD by
    *  score, equal scores in the random order of `weekStart` and `ownerId` (no weekStart: todayISO's
    *  week; no owner: ""). A maintenance contact that is not due is not suggested at all. A due one's
-   *  reasons start with why it is due; its score is the normal priority score. */
-  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId) {
+   *  reasons start with why it is due; its score is the normal priority score. `clockInputs` (#994) is
+   *  what each maintenance clock reads besides the interactions: { release_day: the settings'
+   *  no_answer_tries_from or null, round_emails: { contact id: [timestamps of the round's emails To
+   *  them] } }; deriveContact gets that contact's part. Without it there is no release day (the old
+   *  rule: every follow-up restarts the 120 days). */
+  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId, clockInputs) {
     var week = weekStart == null ? mondayOf(todayISO) : weekStart;
     var skip = {};
     (excludeIds || []).forEach(function (id) { skip[id] = true; });
+    var ci = clockInputs || {};
+    var emails = ci.round_emails || {};
     var out = [];
     (contacts || []).forEach(function (raw) {
-      var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence, week) : raw;
+      var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence, week,
+        { release_day: ci.release_day || null, round_emails: emails[raw.id] || [] }) : raw;
       var s = scoreContact(c, { has_open_task: !!skip[c.id] }, todayISO);
       if (s.excluded) return;
       var kind = taskKind(c);
@@ -796,10 +803,10 @@
    *  takeFollow "followup" of it. `carried` rows (#1012: last week's open rows, on top of the batch)
    *  take places in the week, so it picks only max(0, cap - carried), and `carriedMaintenance` of them
    *  use maintenance places (at most MAX_MAINTENANCE - carriedMaintenance more); both default to 0.
-   *  weekly.pick_weekly is the same.
+   *  weekly.pick_weekly is the same. `clockInputs` is rankContacts'.
    *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
   function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId,
-                      carried, carriedMaintenance) {
+                      carried, carriedMaintenance, clockInputs) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
     // Counts only: anything else (a caller from before #1012 passing an old trailing list of starred
@@ -808,7 +815,8 @@
     var nCarriedM = typeof carriedMaintenance === "number" ? carriedMaintenance : 0;
     var room = Math.max(Math.max(wantNew + wantFollow, 0) - nCarried, 0);
     var mRoom = Math.max(Math.min(MAX_MAINTENANCE - nCarriedM, room), 0);
-    var rest = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
+    var rest = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId,
+      clockInputs);
     var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, mRoom);
     var split = bdSplit(room - pinned.length, wantNew, wantFollow);
     wantNew = split[0];
@@ -832,9 +840,9 @@
   /** The next n BD picks of the same ranking (the same week's tie order; n defaults to 10). Give me
    *  another (#1016) takes one, the next company, each press (weekly.another on the server). It never
    *  adds a maintenance follow-up (#859): those come only through the week's build, at most
-   *  MAX_MAINTENANCE a week. */
-  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {
-    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId)
+   *  MAX_MAINTENANCE a week. `clockInputs` is rankContacts'. */
+  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId, clockInputs) {
+    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId, clockInputs)
       .filter(function (r) { return r.kind !== "maintenance"; })
       .slice(0, n == null ? 10 : n).map(toTask);
   }
