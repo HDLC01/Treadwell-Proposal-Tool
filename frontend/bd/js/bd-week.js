@@ -147,6 +147,25 @@
  * (reread, recWait), never while an action waits on the server (S.busy). A row whose call the recorder filed then
  * shows Email to write, and the pop-up opens by itself if it was never shown.
  *
+ * CALLS TO CHECK (#1099, spec #1095; GLOSSARY.md "Calls to check"). At the top, above Next up (#wk-checks, its own
+ * section outside #lists), every Recorded call of the week's person that still waits for its check, from any week,
+ * oldest first (WeekView calls_to_check). A line shows the contact (to their contact page), the company, the call's
+ * day and the first line of its Call summary (BDCheck.firstLine: or why there is none yet), with Accept (one click,
+ * no confirm, the contact page's Accept: POST /api/bd/interactions/{id}/accept) and Open, which shows the full check
+ * box in place (BDCheck.box, bd-check.js: Edit on the summary, the suggested step and the transcript, Redo summary,
+ * Accept). Only one is open at a time (S.checkOpen). A call leaves the list the moment it is accepted, then the week
+ * is read again (Accept can put a next step on the contact). It is not a row: it never counts in "N of 10 done", the
+ * dots or the pace, never takes a row off, and is hidden when empty. Whoever may check the call (check.can_check:
+ * the person who logged it, or a BD admin) gets the buttons; a BD manager sees the lines without them, under
+ * "Waiting for <name> to check." While Claude's summary is still to come (the first one or a Redo summary) the line
+ * has only Open, no one-click Accept (summaryPending): nobody has read the call yet, and accepting it would let
+ * Claude's step reach the contact unchecked once it lands; the box keeps its Accept, in case Claude never answers.
+ * A redraw (a read again: the tab shown again, the recorder's wait, an action) keeps the open box as it is while it
+ * is being edited and draws the other lines around it, and puts focus back on the same line's button. While a
+ * call's summary is still to come the week is read again every few seconds, then once a minute (watchChecks), so
+ * the summary shows without a reload; that wait stops when the list hides, another person's week is picked, or the
+ * tab is hidden.
+ *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
  * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
  * carried;
@@ -160,6 +179,8 @@
  * GET /api/bd/contacts/{id}/interactions, POST /api/bd/tasks/{id}/done | snooze | reopen,
  * DELETE /api/bd/contacts/{id}, GET /api/bd/contacts/accounts/{id}/people, DELETE /api/bd/contacts/accounts/{id},
  * POST /api/bd/recommendations/{id}/confirm, POST /api/bd/week/ten-more,
+ * POST /api/bd/interactions/{id}/accept (and through BDCheck: PATCH /api/bd/interactions/{id},
+ * POST /api/bd/interactions/{id}/redo-summary),
  * POST /api/bd/admin/weekly/run. The week is drawn from what GET /api/bd/week answers: the page keeps
  * no list of its own.
  */
@@ -204,6 +225,8 @@
     dueSaid: null,     // the "Due now" count the banner last drew for this list (null: not drawn yet)
     bannerLostFocus: false, // the banner went (or lost Show) while it held focus: renderAll re-homes it
     doneSaid: null,    // the "N of 10 done" words last put in #live for this list
+    checkOpen: null,   // Calls to check (#1099): the call id whose check box is open in place
+    checkBox: null,    // ... and its BDCheck box ({editing(), interaction()})
   };
 
   var main = document.getElementById("main");
@@ -219,6 +242,7 @@
   var trayEl = document.getElementById("wk-tray");
   var layoutEl = document.getElementById("wk-layout");
   var bannerEl = document.getElementById("wk-due-banner");
+  var checksEl = document.getElementById("wk-checks");
 
   var icon = BD.icon;
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -1394,6 +1418,14 @@
   function focusKey() {
     var a = document.activeElement;
     if (!a || !main.contains(a) || a === main) return null;
+    // A call to check (#1099): its line's button, or a button in its open box, by the call and the button.
+    var chk = a.closest("[data-check-call]");
+    if (chk) {
+      var named = a.getAttribute("data-act") ? '[data-act="' + a.getAttribute("data-act") + '"]'
+        : (a.getAttribute("data-chk") ? '[data-chk="' + a.getAttribute("data-chk") + '"]' +
+          (a.getAttribute("data-part") ? '[data-part="' + a.getAttribute("data-part") + '"]' : "") : null);
+      return named ? '[data-check-call="' + chk.getAttribute("data-check-call") + '"] ' + named : null;
+    }
     var host = a.closest("[data-task]"), act = a.getAttribute("data-act"), who = a.closest("[data-person]");
     // A person's primary star (#1015) goes by whose it is: marking can move its person to the row's
     // front, and under Next up out of "Also at" into the name line (or back).
@@ -1509,6 +1541,7 @@
     renderHead();
     renderSummary();
     renderBanner();
+    renderChecks();
     renderMain();
     renderTray();
     if (S.bannerLostFocus) {
@@ -1517,6 +1550,217 @@
       if (!a || a === document.body || !document.contains(a)) focusShown([]);
     }
     maybeNextWeek();
+  }
+
+  // ── Calls to check (#1099) ─────────────────────────────────────────────────────────────────
+  function checkCalls() { return (S.week && S.week.calls_to_check) || []; }
+
+  function checkCallOf(id) { return checkCalls().filter(function (i) { return i.id === id; })[0] || null; }
+
+  /** May this person Accept or edit the call? The server's word (check.can_check), never worked out here. */
+  function mayCheck(i) { return !!(i && i.check && i.check.can_check); }
+
+  /** Is Claude's summary (and so its step) still to come: the first one, a Redo summary, or a transcript not made
+   *  yet? Then the line has no one-click Accept: accepting a call nobody has read would let Claude's step reach the
+   *  contact unchecked once it lands (Q1, Q2). The box keeps its Accept, in case Claude never answers. */
+  function summaryPending(i) {
+    var c = (i && i.check) || {};
+    return !!(c.summary_coming || c.redoing || (i && !i.transcript && i.recording && !i.recording.transcribed_at));
+  }
+
+  /** The line's one-click Accept is on show (closed line, a summary to check, and the viewer may check it). */
+  function lineAccepts(i) { return mayCheck(i) && S.checkOpen !== i.id && !summaryPending(i); }
+
+  function hideChecks() {
+    stopCheckWatch();
+    S.checkOpen = null;
+    S.checkBox = null;
+    layoutEl.classList.remove("wk-has-checks");
+    if (!checksEl) return;
+    checksEl.hidden = true;
+    checksEl.innerHTML = "";
+  }
+
+  /** One call's line: the contact (to their contact page), the company, the day, the summary's first line; then
+   *  Accept and Open for whoever may check it. */
+  function checkLineHTML(i) {
+    var c = i.contact || {}, co = c.company || {};
+    var href = contactHref(c), open = S.checkOpen === i.id, bodyId = "wk-chk-b-" + i.id;
+    var day = window.BDCheck.dayWord(i.occurred_at, S.today);
+    var name = esc(c.name || "");
+    var acts = "";
+    if (mayCheck(i)) {
+      // While Claude's summary is still to come there is nothing to check yet: no one-click Accept (see summaryPending).
+      var accept = !lineAccepts(i) ? "" : '<button type="button" class="btn wk-chk-accept" data-act="chk-accept" aria-label="' +
+        esc((day === "Today" ? "Accept today's call with " : "Accept the call on " + day + " with ") + (c.name || "this contact")) + '">Accept</button>';
+      // aria-controls only while the box is drawn: a closed line has no box to name.
+      acts = '<div class="wk-chk-acts">' + accept +
+        '<button type="button" class="btn btn-secondary wk-chk-open" data-act="chk-open" aria-expanded="' + open + '"' +
+        (open ? ' aria-controls="' + bodyId + '"' : "") + ' aria-label="' + esc((open ? "Close the call with " : "Open the call with ") + (c.name || "this contact")) + '">' +
+        icon(open ? "chev-up" : "chev-down", 18) + (open ? "Close" : "Open") + "</button></div>";
+    }
+    return '<div class="wk-chk-row"><div class="wk-chk-main"><p class="wk-chk-who">' +
+      (href ? '<a href="' + esc(href) + '">' + name + "</a>" : name) +
+      (co.name ? '<span class="wk-chk-co">' + esc(co.name) + "</span>" : "") + "</p>" +
+      '<p class="wk-chk-line">' + (day ? '<span class="wk-chk-day">' + esc(day) + "</span>" : "") +
+      '<span class="wk-chk-sum" data-chk-line>' + esc(window.BDCheck.firstLine(i)) + "</span></p></div>" + acts + "</div>";
+  }
+
+  /** The section, drawn from the week's calls_to_check. The open box is kept as it is (the same element, so its
+   *  transcript stays open and focus stays inside) while it is being edited or waits on the server, or when its
+   *  call has not changed; the other lines are drawn again around it, so Accept on another line takes that line off
+   *  at once. Focus on a line's button goes back to the same button (or the same line's other one) after the
+   *  redraw. Hidden when there is nothing to check. */
+  function renderChecks() {
+    if (!checksEl) return;
+    var list = checkCalls();
+    if (!S.week || S.chooser || !list.length) { hideChecks(); return; }
+    if (S.checkOpen != null && !checkCallOf(S.checkOpen)) S.checkOpen = null;
+    var kept = null, keptBox = S.checkBox;
+    if (keptBox && S.checkOpen != null &&
+        (keptBox.editing() || JSON.stringify(keptBox.interaction()) === JSON.stringify(checkCallOf(S.checkOpen)))) {
+      kept = checksEl.querySelector("#wk-chk-b-" + S.checkOpen);
+    }
+    var hadFocus = !!(kept && kept.contains(document.activeElement)), focused = hadFocus ? document.activeElement : null;
+    var lineKey = !hadFocus && checksEl.contains(document.activeElement) ? focusKey() : null;
+    var lineOf = lineKey ? document.activeElement.closest("[data-check-call]") : null;
+    var owner = S.week.owner, meId = S.me && S.me.user && S.me.user.id;
+    var others = owner && owner.id !== meId ? '<p class="wk-chk-sub">Waiting for ' + esc(owner.name || "its salesperson") + " to check.</p>" : "";
+    checksEl.innerHTML = '<div class="section-head"><h2 class="section-title" id="wk-checks-h">Calls to check</h2>' +
+      '<span class="count count-warn">' + list.length + '<span class="sr-only"> to check</span></span></div>' + others +
+      '<div class="card card-flush"><ul class="list wk-chk-list">' + list.map(function (i) {
+        var open = S.checkOpen === i.id && mayCheck(i);
+        return '<li class="wk-chk-item' + (open ? " is-open" : "") + '" data-check-call="' + esc(i.id) + '">' + checkLineHTML(i) +
+          (open ? '<div class="wk-chk-body" id="wk-chk-b-' + esc(i.id) + '"></div>' : "") + "</li>";
+      }).join("") + "</ul></div>";
+    checksEl.hidden = false;
+    layoutEl.classList.add("wk-has-checks");
+    S.checkBox = null;
+    var openCall = checkCallOf(S.checkOpen);
+    var body = openCall ? checksEl.querySelector("#wk-chk-b-" + openCall.id) : null;
+    if (body && kept) {
+      body.parentNode.replaceChild(kept, body);
+      S.checkBox = keptBox;
+      if (focused && document.activeElement !== focused) { try { focused.focus({ preventScroll: true }); } catch (e) { focused.focus(); } }
+    } else if (body) {
+      S.checkBox = window.BDCheck.box(body, openCall, checkBoxOpts(openCall.id));
+    }
+    if (lineKey) {
+      var a = document.activeElement;
+      if (!a || a === document.body || !document.contains(a)) {
+        var sameLine = lineOf ? '[data-check-call="' + lineOf.getAttribute("data-check-call") + '"] ' : null;
+        focusLater(lineKey);
+        if (sameLine && !checksEl.contains(document.activeElement)) focusLater(sameLine + '[data-act="chk-open"]');
+      }
+    }
+    watchChecks();
+  }
+
+  function checkBoxOpts(id) {
+    return {
+      me: S.me && S.me.user, today: S.today,
+      onAccepted: function (ans) { checkAccepted(id, ans); },
+      onSaved: function (i) { checkSaved(i); },
+      onStale: function () { rereadChecks(); },
+    };
+  }
+
+  /** An edit or Redo summary in the open box went through: the call is the server's now. Its line follows in place;
+   *  the box keeps its focus. */
+  function checkSaved(i) {
+    var list = checkCalls();
+    for (var n = 0; n < list.length; n++) if (list[n].id === i.id) list[n] = i;
+    var li = checksEl && checksEl.querySelector('[data-check-call="' + i.id + '"] .wk-chk-row');
+    if (li) li.outerHTML = checkLineHTML(i);
+    watchChecks(true);
+  }
+
+  /** Open or close a call's check box in place (one at a time); focus stays on the same button. */
+  function openCheck(btn) {
+    var id = Number(btn.closest("[data-check-call]").getAttribute("data-check-call"));
+    if (S.checkBox && S.checkBox.editing() && S.checkOpen !== id) {
+      toast("Save or cancel the open edit first.", { kind: "info" });
+      return;
+    }
+    S.checkOpen = S.checkOpen === id ? null : id;
+    S.checkBox = null;
+    renderChecks();
+    focusLater('[data-check-call="' + id + '"] [data-act="chk-open"]');
+  }
+
+  /** Accept from a line: one click, no confirm, the same route and body as the contact page's (the step the call
+   *  holds, as this page has it). A 409 (the call changed meanwhile) reads the week again. */
+  function acceptCheck(btn) {
+    var id = Number(btn.closest("[data-check-call]").getAttribute("data-check-call"));
+    var i = checkCallOf(id);
+    if (!i || btn.disabled) return;
+    var held = i.check && i.check.held_step;
+    BD.setBusy(btn, true);
+    S.busy++;
+    BDApi.post(BDApi.path("interactions", id, "accept"), { held_step_id: held ? held.id : null }).then(function (ans) {
+      S.busy--;
+      checkAccepted(id, ans);
+    }, function (e) {
+      S.busy--;
+      BD.setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) rereadChecks();
+    });
+  }
+
+  /** The call is checked: it leaves the list at once and focus goes to the next line (else the one before, else
+   *  the week), then the week is read again (Accept can put a next step on the contact). */
+  function checkAccepted(id, ans) {
+    var list = checkCalls(), at = -1;
+    for (var n = 0; n < list.length; n++) if (list[n].id === id) at = n;
+    if (at >= 0) list.splice(at, 1);
+    if (S.checkOpen === id) { S.checkOpen = null; S.checkBox = null; }
+    renderChecks();
+    var next = list[at] || list[at - 1];
+    var cid = ans && ans.interaction && ans.interaction.contact_id;
+    if (next) focusLater('[data-check-call="' + next.id + '"] [data-act="' + (lineAccepts(next) ? "chk-accept" : "chk-open") + '"]');
+    else focusShown([]);
+    toast(window.BDCheck.acceptedWords(ans), { kind: "ok" });
+    refreshAll(cid != null ? [cid] : [], true);
+  }
+
+  /** The week again (a 409 from a call that changed, or Claude's new summary landing), with focus kept. */
+  function rereadChecks() {
+    var keep = focusKey();
+    return refreshAll([], true).then(function () { refocusKey(keep); });
+  }
+
+  // While a listed call's summary is still to come (the first one, or a Redo summary, #1098), read the week again
+  // every few seconds for about five minutes, then once a minute (Claude's retry waits). A new set of such calls
+  // starts the count again. The timer is for the week on show: it stops when the list hides, when another person's
+  // week is picked, and while the tab is hidden (showing it again reads the week, which arms it again). A read never
+  // redraws while an action waits on the server, nor while the page chooses whose week to show.
+  var CHECK_POLL_MS = 8000, CHECK_POLLS = 40;
+  var CHECK_SLOW_MS = 60000, CHECK_SLOW_POLLS = 45;
+  var checkWatch = { timer: null, left: CHECK_POLLS, slow: CHECK_SLOW_POLLS, ids: "", owner: null };
+
+  function stopCheckWatch() {
+    if (checkWatch.timer) { clearTimeout(checkWatch.timer); checkWatch.timer = null; }
+  }
+
+  function weekOwnerId() { return (S.week && S.week.owner && S.week.owner.id) || null; }
+
+  function watchChecks(fresh) {
+    var ids = checkCalls().filter(summaryPending).map(function (i) { return i.id; }).join(",");
+    if (fresh || ids !== checkWatch.ids || weekOwnerId() !== checkWatch.owner) {
+      checkWatch.left = CHECK_POLLS; checkWatch.slow = CHECK_SLOW_POLLS;
+    }
+    checkWatch.ids = ids;
+    checkWatch.owner = weekOwnerId();
+    if (checkWatch.timer || !ids || document.hidden || (checkWatch.left <= 0 && checkWatch.slow <= 0)) return;
+    var owner = checkWatch.owner;
+    checkWatch.timer = setTimeout(function () {
+      checkWatch.timer = null;
+      if (document.hidden || !S.week || S.chooser || weekOwnerId() !== owner) return;
+      if (checkWatch.left > 0) checkWatch.left -= 1; else checkWatch.slow -= 1;
+      if (S.busy) { watchChecks(); return; }        // an action is on its way: it reads the week itself; try later
+      rereadChecks().then(function () { watchChecks(); });
+    }, checkWatch.left > 0 ? CHECK_POLL_MS : CHECK_SLOW_MS);
   }
 
   // ── actions ──────────────────────────────────────────────────────────────────────────────
@@ -2156,6 +2400,8 @@
     var act = btn.getAttribute("data-act");
     var r = rowOf(btn);
 
+    if (act === "chk-accept") return acceptCheck(btn);       // Calls to check (#1099): checkCall's own rule
+    if (act === "chk-open") return openCheck(btn);
     if (act === "toggle") return toggleRow(btn);
     if (act === "show-due") return showDue();         // focus only: every viewer of a list has it
     if (act === "call") {                         // a real tel: link: no preventDefault
@@ -2327,6 +2573,7 @@
   // ── start ────────────────────────────────────────────────────────────────────────────────
 
   function showError(e) {
+    hideChecks();
     summaryEl.innerHTML = "";
     hideBanner();
     finishEl.innerHTML = "";
@@ -2383,6 +2630,7 @@
     summaryEl.innerHTML = "";
     summaryEl.hidden = true;          // no pace card until there is a week to show
     hideBanner();
+    hideChecks();
     finishEl.innerHTML = "";
     trayEl.hidden = true;
     layoutEl.classList.add("wk-solo");
@@ -2408,11 +2656,13 @@
       '<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></div></div>';
     finishEl.innerHTML = "";
     hideBanner();                     // the list being loaded draws its own
+    hideChecks();                     // ... and its own Calls to check
   }
 
   /** Show one salesperson's week (the picker and the "Whose week?" buttons both come here). */
   function pickOwner(v) {
     if (!v) return;
+    stopCheckWatch();                      // the last person's re-read must not drop this pick's answer
     S.owner = v;
     S.chooser = false;
     summaryEl.hidden = false;
@@ -2451,6 +2701,7 @@
     summaryEl.innerHTML = "";
     summaryEl.hidden = true;
     hideBanner();
+    hideChecks();
     listsEl.innerHTML = "";
     finishEl.innerHTML = "";
     trayEl.hidden = true;

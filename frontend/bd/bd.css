@@ -1378,6 +1378,37 @@
 .bd-app .call-decide-lg .call-rec-date { margin-top: 8px; font-size: 15px; }
 .bd-app .call-decide-lg .call-rec-why { margin-top: 8px; }
 .bd-app .call-decide-lg .call-rec-acts { margin-top: 16px; }
+/* Calls to check (#1099): the week's person's Recorded calls still waiting for their check, above Next up. One line
+   a call (the contact, the company, the day, the summary's first line, Accept and Open); Open shows the check box
+   (.cd-check, the contact page's) in place under the line. */
+/* At the top of the page, the full width, above Next up and the tray (which move down a row while it shows,
+   .wk-has-checks on .wk-layout); under 1100px it is simply first. */
+.bd-app .wk-main > #wk-checks { grid-column: 1 / -1; min-width: 0; margin: 0 0 14px; }
+@media (min-width: 1100px) {
+  .bd-app .wk-layout.wk-has-checks > .wk-main > #wk-checks { grid-row: 1; }
+  .bd-app .wk-layout.wk-has-checks > .wk-main > #lists > :first-child,
+  .bd-app .wk-layout.wk-has-checks > .wk-tray { grid-row: 2; }
+}
+.bd-app .wk-chk .section-head { margin-bottom: 8px; }
+.bd-app .wk-chk-sub { margin: -4px 0 8px; font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .wk-chk-item + .wk-chk-item { border-top: 1px solid var(--bd-line); }
+.bd-app .wk-chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; }
+.bd-app .wk-chk-main { flex: 1 1 260px; min-width: 0; }
+.bd-app .wk-chk-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.bd-app .wk-chk-who a { overflow-wrap: anywhere; }
+.bd-app .wk-chk-co { font-size: 13px; font-weight: 400; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-chk-line { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-chk-day { font-weight: 600; color: var(--bd-ink); }
+.bd-app .wk-chk-day::after { content: "\00b7"; margin: 0 6px; font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .wk-chk-acts { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.bd-app .wk-chk-acts .btn { padding: 0 14px; }
+.bd-app .wk-chk-body { padding: 0 16px 14px; }
+@media (max-width: 767px) {
+  .bd-app .wk-chk-row { padding: 12px; }
+  .bd-app .wk-chk-acts { width: 100%; }
+  .bd-app .wk-chk-acts .btn { flex: 1 1 0; }
+  .bd-app .wk-chk-body { padding: 0 12px 12px; }
+}
 /* == end: week == */
 
 /* == page: contacts == */
@@ -1977,8 +2008,12 @@
 .bd-app .cd-tl-first-toggle .btn-link { min-height: 32px; font-size: 13px; font-weight: 500; text-decoration: underline;
   text-underline-offset: 3px; }
 .bd-app .cd-tl-first { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--bd-line); }
+/* The same box opened in place under a line of This Week's Calls to check (#1099, bd-check.js): no gap above it,
+   and on a phone its transcript toggle is a full-size control too */
+.bd-app .cd-check-inline { margin-top: 0; }
 @media (max-width: 767px) {
   .bd-app .cd-check-edit, .bd-app .cd-tl-first-toggle .btn-link { min-height: var(--bd-hit); }
+  .bd-app .cd-check-inline .cd-tl-links .btn-link { min-height: var(--bd-hit); }
 }
 /* == end: contact == */
 

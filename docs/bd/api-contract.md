@@ -485,7 +485,8 @@ What the This Week page draws.
     "label": "2026 BD Pace: 31% — 2 companies behind pace"
   },
   "weekly_meetings": { "count": 1, "goal": 5 },
-  "touches_this_week": 2
+  "touches_this_week": 2,
+  "calls_to_check": []
 }
 ```
 
@@ -511,6 +512,16 @@ What the This Week page draws.
   taken off with Custom cadence (#1011: logging never closes it). It is `0` before the first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
+- `calls_to_check` (#1099, spec #1095; GLOSSARY.md "Calls to check") is every **Recorded call the week's owner
+  logged** (`interactions.user_id`) that still **waits for its check**, from **any week** and with no time limit,
+  oldest first (by `occurred_at`, then id), as **Interaction** objects with their `check` (the example leaves it
+  empty; when there is none it is `[]` and This Week hides the list). It is the same whatever `week_start` is asked
+  for. Each item's `check.can_check` says whether the caller may Accept or edit it (the rule for editing a logged
+  call: the person who logged it, or a BD admin; a BD manager looking at someone's week gets `false`). A call leaves
+  the list the moment it is accepted or deleted, and Redo summary on an accepted call puts it back (it waits
+  again). An **Archived account's** calls are left out while it is archived, still waiting, and come back on Restore
+  (spec #1095 open question 9, its recommended answer). It is **not a row**: nothing in it is counted in
+  `done_count`, `total`, `due_count` or `pace`, and it never opens or closes a row.
 - `pace` (#1013, spec #1009 P1 to P3 and P8) counts the **companies the owner marked Done**, from **that
   person's own start date** (#941, `users.pace_start`, "Pace counts from" on BD Admin) to today, against ten
   companies a week. Touches no longer count, logged or imported (Hanz, 2026-12-15: "we are not ahead"); the
@@ -1273,6 +1284,8 @@ this order: an `owner` that is no user is 404 `"That user does not exist."`, one
 salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistant is 403
 `"The weekly list is the salesperson's."`; a salesperson asking for someone else's week is 403
 `"You can see only your own week."`; a `week_start` that is not a Monday is 400 (`fields.week_start`).
+The answer's `calls_to_check` (#1099) lists the owner's Recorded calls still waiting for their check, any week:
+This Week's Calls to check, with Accept (`POST /api/bd/interactions/{id}/accept`) and the check box in place.
 
 #### `POST /api/bd/week/ten-more` (salesperson)
 
