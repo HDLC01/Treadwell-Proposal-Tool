@@ -3,9 +3,10 @@
 
 THE BD HOLD-OFF. After a BD account's round's email of any kind (a saved No-answer email, a header Draft email, or
 our own "I sent it" email that reached the count), the Friday batch and Give me another leave the account out until
-the email's Central day plus the emailed person's own cadence as it stood that day, else the BD follow-up cadence
-(settings.bd_cadence, quarterly: 91 days). A Real conversation with anyone there after the email ends it at once.
-It only stops new picks: a row left open still carries over (carried rows skip the priority exclusions, #1012).
+the email's Central day plus the emailed person's own cadence (their override as it stands now, if it ran through
+the email's day), else the BD follow-up cadence (settings.bd_cadence, quarterly: 91 days). A Real conversation with
+anyone there after the email ends it at once, and so does a restore (only emails from the restore day count). A
+Friday batch reads it as of the Monday its list starts. It only stops new picks: a row left open still carries over (carried rows skip the priority exclusions, #1012).
 The Done tab shows the later of the cadence date and the hold-off's end. A Maintenance account is never held off
 (its 120 days restart from the email, #994).
 
@@ -28,6 +29,7 @@ Criteria -> tests:
       test_without_the_email_the_same_friday_batch_picks_it,
       test_give_me_another_skips_it_until_the_bd_cadence_comes_round,
       test_the_persons_own_cadence_sets_the_end,
+      test_the_friday_batch_reads_the_hold_off_as_of_its_lists_monday,
       test_a_held_off_row_left_open_still_carries_over,
       test_a_maintenance_account_is_never_held_off,
       tests/test_bd_core_js.py test_hold_off_until, test_the_hold_off_exclusion,
@@ -44,7 +46,8 @@ Criteria -> tests:
       test_the_done_tab_shows_the_cadence_date_when_it_is_later
   5 archived: nothing due, 409; the count never reads contacts.archived_at; the restore day
       test_an_archived_account_owes_no_email_and_preview_and_save_answer_409,
-      test_the_count_never_reads_a_persons_old_archived_at, test_after_a_restore_only_tries_from_that_day_count
+      test_the_count_never_reads_a_persons_old_archived_at, test_after_a_restore_only_tries_from_that_day_count,
+      test_a_restore_after_the_saved_email_ends_the_hold_off
   6 one email per round across owners
       test_the_first_rounds_email_restarts_the_count_so_blair_gets_no_second_email
   7 glossary
@@ -57,7 +60,7 @@ import pathlib
 
 import pytest
 
-from bd import hold_off, priority, weekly
+from bd import appsettings, hold_off, priority, weekly
 from bd import no_answer as na
 from test_bd_core_js import HOLD_EXCLUSION_CASES, HOLD_OFF_CASES, HOLD_PEOPLE, TODAY
 from test_bd_gmail_api import claude, connect, google, ok, on, refused  # noqa: F401
@@ -145,6 +148,11 @@ def test_new_picks_in_python(today, want):
     assert sorted(p["contact_id"] for p in weekly.pick_next(ranked)) == want
 
 
+def test_the_rules_cadence_words_are_the_settings_words():
+    """priority keeps its own copy so it stays pure: it must never drift from appsettings'."""
+    assert priority.CADENCE_FREQ == appsettings.CADENCE_FREQ
+
+
 # ── 1. the Friday batch and Give me another ─────────────────────────────────────────────────────────
 @pytest.mark.parametrize("kind", ["no_answer", "header_draft", "own_email"])
 def test_the_friday_batch_skips_the_account_after_its_rounds_email(due, bd_as_user, bd_client, bd_db, bd_today, kind):
@@ -181,6 +189,22 @@ def test_the_persons_own_cadence_sets_the_end(due, bd_as_user, bd_client, bd_db,
     assert PRAIRIE not in presses(avery, bd_db)
     bd_today("2026-12-04")
     assert PRAIRIE in presses(avery, bd_db)
+
+
+@pytest.mark.parametrize("saved, picked", [("2026-11-02T16:00:00-06:00", True), ("2026-11-03T16:00:00-06:00", False)],
+                         ids=["ends_on_the_lists_monday", "ends_on_its_tuesday"])
+def test_the_friday_batch_reads_the_hold_off_as_of_its_lists_monday(due, bd_as_user, bd_client, bd_db, bd_today,
+                                                                     saved, picked):
+    """Dana is weekly. The email saved Mon Nov 2 ends the hold-off Mon Nov 9, so Fri Nov 6's batch for the week of
+    Nov 9 takes Prairie Ridge; saved Tue Nov 3 it ends Tue Nov 10, and that batch leaves it out."""
+    own_cadence(bd_db, DANA, "weekly")
+    avery = bd_as_user(AVERY)
+    emailed(avery, bd_client)
+    bd_db.execute("update bd.no_answer_emails set saved_at = %s where company_id = %s", (saved, PRAIRIE))
+    done(avery)
+    end = dt.date.fromisoformat(saved[:10]) + dt.timedelta(days=7)
+    assert hold_off.load(bd_db, [PRAIRIE]) == {PRAIRIE: end}
+    assert ((PRAIRIE, None) in friday(bd_as_user, bd_db, bd_today)) is picked
 
 
 def test_a_held_off_row_left_open_still_carries_over(due, bd_as_user, bd_client, bd_db, bd_today):
@@ -292,7 +316,32 @@ def test_an_archived_account_owes_no_email_and_preview_and_save_answer_409(due, 
     restore = "Restore %s first." % PRAIRIE_NAME
     refused(avery.post(PREVIEW, json={"contact_id": DANA}), 409, restore)
     refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, restore)
+
+
+def test_an_archived_account_is_never_held_off(due, bd_as_user, bd_client, bd_db):
+    """Emailed, then archived: it is on no list, so it is not held off either."""
+    avery = bd_as_user(AVERY)
+    emailed(avery, bd_client)
+    assert hold_off.load(bd_db, [PRAIRIE]) == {PRAIRIE: dt.date(2027, 2, 3)}
+    ok(avery.post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={"archived": True}))
     assert hold_off.load(bd_db, [PRAIRIE]) == {}
+
+
+@pytest.mark.parametrize("kind", ["no_answer", "own_email"])
+def test_a_restore_after_the_saved_email_ends_the_hold_off(due, bd_as_user, bd_client, bd_db, bd_today, kind):
+    """On restore the cadence starts fresh from the restore day (#1018): an email before it holds nothing off, of
+    either kind, and Give me another takes Prairie Ridge again."""
+    if kind == "own_email":
+        release(bd_db, "2026-11-03")
+    avery = bd_as_user(AVERY)
+    emailed(avery, bd_client, kind)
+    assert PRAIRIE in hold_off.load(bd_db, [PRAIRIE])
+    ok(avery.post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={"archived": True}))
+    bd_today("2026-11-05")
+    ok(avery.post("/api/bd/contacts/accounts/%d/archive" % PRAIRIE, json={"archived": False}))
+    assert hold_off.load(bd_db, [PRAIRIE]) == {}
+    bd_today("2026-11-09")
+    assert PRAIRIE in presses(avery, bd_db)
 
 
 def test_the_count_never_reads_a_persons_old_archived_at(due, bd_as_user, bd_db):

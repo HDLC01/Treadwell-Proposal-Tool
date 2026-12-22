@@ -270,8 +270,8 @@ def hold_off_until(email_at: Any, person: Any, last_real_at: Any, bd_cadence: An
     email ends, or None when there is none. `email_at` is the timestamp of the account's latest round's email of
     any kind, `person` the contact it went To (None when nobody is left), `last_real_at` the account's last Real
     conversation with anyone there, `bd_cadence` settings.bd_cadence. The end is the email's Central day plus the
-    person's own cadence as it stood that day (their override, while it ran: the last day counts), else the BD
-    follow-up cadence (quarterly when the word is unknown), as floor(365 / touches a year) days (weekly 7, monthly
+    person's own cadence (their override as it stands now, if it ran through the email's day: the last day counts;
+    nothing is snapshotted), else the BD follow-up cadence (quarterly when the word is unknown), as floor(365 / touches a year) days (weekly 7, monthly
     30, quarterly 91). A Real conversation after the email ends it at once (None). The account is held off while
     today is before the end; on the end day it is back."""
     if not _truthy(email_at):

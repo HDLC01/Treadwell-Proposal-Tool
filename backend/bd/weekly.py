@@ -182,17 +182,20 @@ are all maintenance and none due leads with one of them; its first reason is CHO
 marked return_row, so a forced re-run moves an open one to the new batch as it moves carried copies. Every
 return week of that week is then deleted: a company archived or merged away, or with nobody left on the
 owner's list, gets no row and its return week is dropped with a history line (return_week_dropped).
-THE BD HOLD-OFF (#995, spec #988; bd/hold_off.py). After a BD account's round's email of any kind, rank_owned lays
-the day its hold-off ends over every BD person there (the priority fact held_off_until, priority.HELD_OFF), so the
-Friday batch and Give me another leave the account out until that day: the email's day plus the emailed person's own
-cadence, else the BD follow-up cadence. A Real conversation after the email ends it at once. It only stops new picks:
-a carried row (#1012) and a return week's row (#1107, the salesperson's own choice) are not picks and still come.
-
 Until its return week, the company is HELD (provisional default of spec #1106's open question): the Friday
 batch and Give me another leave it out of the picks for that owner (rank_owned), unless a person saved a next
 step or promised call after the date, dated in an earlier week (return_weeks.early_from): from that week on
 it is scored normally again, and the return week still holds. Another owner's list is never touched.
 place_return puts the row on a return week whose Friday batch is already built, at once.
+
+THE BD HOLD-OFF (#995, spec #988; bd/hold_off.py). After a BD account's round's email of any kind, rank_owned lays
+the day its hold-off ends over every BD person there (the priority fact held_off_until, priority.HELD_OFF), so the
+Friday batch and Give me another leave the account out until that day: the email's day plus the emailed person's own
+cadence, else the BD follow-up cadence. A Real conversation after the email ends it at once, and an email before the
+account's restore day holds nothing off. It is read as of the first day the list is worked: a Friday batch as of the
+Monday its week starts (an account whose hold-off ends that Monday is picked), Give me another as of today. It only
+stops new picks: a carried row (#1012) and a return week's row (#1107, the salesperson's own choice) are not picks
+and still come.
 
 IDEMPOTENCY. One live Friday batch per owner and week: the unique index of
 migrations/003_one_friday_batch.sql, plus a per-owner advisory lock so two builders take turns.
@@ -646,7 +649,8 @@ def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status
     companies = company_facts.load(conn, company_ids)
     leads = load_leads(conn, company_ids)
     held = load_held(conn, owner, week_start)
-    held_off = hold_off.load(conn, company_ids)        # emailed BD accounts (#995): out of new picks for now
+    # Emailed BD accounts (#995), as of the first day this list is worked: a Friday batch's Monday, else `day`.
+    held_off = hold_off.load(conn, company_ids, max(day, bizdate.parse_date(week_start)))
     return [p for p in rank_companies(people, facts, companies, day, busy, week_start, owner, leads, held_off)
             if p["company_id"] not in held]
 

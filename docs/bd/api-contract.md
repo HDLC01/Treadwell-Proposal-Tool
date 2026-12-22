@@ -390,22 +390,10 @@ tasks under "Due now", outside the 10, never under "Extra companies".
 How a batch is filled (not AI; `BDCore.rankContacts` / `pickWeekly` / `pickNext`, ported to
 `backend/weekly.py`): every contact the salesperson owns and has not archived is scored; the ones
 the rules leave out (archived, already on this week's list, tried in the last 3 days, **held off after
-its round's email**, reason "held off after its round's email" (#995, below), and a
+its round's email**, reason "held off after its round's email" (#995, "The BD hold-off" below), and a
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
 dropped, in a Friday batch and in Give me another alike, so a maintenance contact is on a list only
-when due.
-
-**The BD hold-off (#995, spec #988; `backend/bd/hold_off.py`, `priority.hold_off_until`,
-`BDCore.holdOffUntil`).** After a BD account's round's email of any kind (a saved No-answer email, a header
-Draft email, or our own "I sent it" email that reached the count), every BD person there is left out of new
-picks until the email's Central day plus the emailed person's own cadence as it stood that day (their
-override while it ran, its last day included), else the BD follow-up cadence (`settings.bd_cadence`), counted
-as `next_due_date` counts it: weekly 7, monthly 30, quarterly 91 days. On that day the account is back. A Real
-conversation with anyone there after the email (a live talk, or an email or text they sent us) ends it at once.
-A Maintenance account is never held off (its 120 days restart from the email instead), and nothing is stored:
-the hold-off is worked out from the round's emails and the history each time a list is built. It only stops new
-picks: a row left open still carries over (a carried row is not picked), and a Return week's row still comes
-back. The Done tab shows the later of the cadence date and the hold-off's end (`due_again_from`). The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
+when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
 first (a contact never followed up before anyone followed up, whatever its account's `start_week`;
 then `maintenance_due_date` ascending, no date before any date; then contact id), then everyone else (business development) by score, highest first; **equal scores come in a
 random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
@@ -417,6 +405,21 @@ list is for and its salesperson, so the Friday batch (built the Friday before), 
 Give me another agree all week, people tied at one company stay together (lower id first), and a new
 week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,
 which filled every week from the top of an A-Z import.)
+
+**The BD hold-off (#995, spec #988; `backend/bd/hold_off.py`, `priority.hold_off_until`,
+`BDCore.holdOffUntil`).** After a BD account's round's email of any kind (a saved No-answer email, a header
+Draft email, or our own "I sent it" email that reached the count), every BD person there is left out of new
+picks until the email's Central day plus the emailed person's own cadence (their override as it stands now,
+if it ran through the email's day, its last day included: nothing is stored, so an override changed later
+changes the end), else the BD follow-up cadence (`settings.bd_cadence`), counted as `next_due_date` counts it:
+weekly 7, monthly 30, quarterly 91 days. On that day the account is back. A Friday batch reads it as of the
+Monday its list starts, so an account whose hold-off ends that Monday is picked; Give me another reads it as of
+today. A Real conversation with anyone there after the email (a live talk, or an email or text they sent us)
+ends it at once, and an email dated before the account's restore day (`cadence_from`) holds nothing off. A
+Maintenance account is never held off (its 120 days restart from the email instead), and nothing is stored:
+the hold-off is worked out from the round's emails and the history each time a list is built. It only stops new
+picks: a row left open still carries over (a carried row is not picked), and a Return week's row still comes
+back. The Done tab shows the later of the cadence date and the hold-off's end (`due_again_from`).
 
 **The Weekly 10 is ten companies (#828; `weekly.rank_companies`, the rules in
 `backend/bd/company_facts.py`).** Each BD person is scored with their **company's** tries and 3-day

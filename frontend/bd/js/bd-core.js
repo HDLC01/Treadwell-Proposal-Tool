@@ -45,7 +45,7 @@
  *              A promised or next-step date on or before the last live talk is already met.
  *   hold-off   after a BD account's round's email (#995), its people are left out of new picks (the
  *              Friday batch and Give me another) while today is before `held_off_until`: the email's
- *              Central day plus the emailed person's own cadence as it stood that day, else the BD
+ *              Central day plus the emailed person's own cadence (override now, if it ran that day), else the BD
  *              follow-up cadence (holdOffUntil). A Real conversation after the email ends it. A carried
  *              row is not a pick, so it still comes back.
  *   weekly     at most 10 rows (#859): up to MAX_MAINTENANCE (3) due maintenance contacts first,
@@ -461,8 +461,8 @@
    *  there is none. `emailAt` is the timestamp of the account's latest round's email of any kind (a saved
    *  No-answer email, a header Draft email, or our own "I sent it" email that reached the count); `person`
    *  is the contact it went To (null when nobody is left to read); `lastRealAt` the account's last Real
-   *  conversation with anyone there. The end is the email's Central day plus the person's own cadence as it
-   *  stood that day (their override while it ran), else the BD follow-up cadence `bdCadence`, in
+   *  conversation with anyone there. The end is the email's Central day plus the person's own cadence (their
+   *  override as it stands now, if it ran through the email's day), else the BD follow-up cadence `bdCadence`, in
    *  cadenceIntervalDays (weekly 7, monthly 30, quarterly 91). A Real conversation after the email ends it
    *  at once (null). The account is held off while today is before the end; on the end day it is back.
    *  The server's copy is priority.hold_off_until. */

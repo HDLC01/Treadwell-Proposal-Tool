@@ -702,7 +702,8 @@ GLOBAL_CHANGE_CASES = [("weekly", "weekly", 40, "Last live talk 4 weeks ago; nee
 # The BD hold-off after the round's email (#995, spec #988: BD auto email 7/7; GLOSSARY.md "Give me another",
 # "Done tab"). holdOffUntil(emailAt, person, lastRealAt, bdCadence): the Central day a BD account's hold-off ends,
 # or null. It is the Central day of the account's latest round's email (any kind) plus the emailed person's own
-# cadence as it stood that day (their override, while it ran), else the BD follow-up cadence (settings.bd_cadence;
+# cadence (their override as it stands now, if it ran through the email's day), else the BD follow-up cadence
+# (settings.bd_cadence;
 # quarterly when unknown), counted as cadenceIntervalDays counts it (weekly 7, monthly 30, quarterly 91 days). A
 # Real conversation with anyone at the company after the email (lastRealAt later than it) ends it: null. The
 # server's copy is priority.hold_off_until; test_bd_no_answer_hold_off.py runs these rows through both.
@@ -727,6 +728,10 @@ HOLD_OFF_CASES = [
     ("own_cadence_over_before_the_email",
      [HOLD_EMAIL, contact(21, cadence_override="monthly", cadence_override_until="2026-11-03"), None, "quarterly"],
      HOLD_END),
+    # Emailed Oct 20 while "every month until Oct 31" ran: a month from Oct 20, though the override is over today.
+    ("an_earlier_email_reads_the_override_that_ran_through_its_day",
+     ["2026-10-20T10:00:00-05:00", contact(21, cadence_override="monthly", cadence_override_until="2026-10-31"),
+      None, "quarterly"], "2026-11-19"),
     ("an_override_with_a_bad_word_is_the_default",
      [HOLD_EMAIL, contact(21, cadence_override="daily", cadence_override_until="2027-03-01"), None, "monthly"],
      "2026-12-04"),
@@ -738,6 +743,9 @@ HOLD_OFF_CASES = [
      [HOLD_EMAIL, contact(21), "2026-11-04T10:01:00-06:00", "quarterly"], None),
     ("a_real_conversation_before_it_does_not",
      [HOLD_EMAIL, contact(21), "2026-10-20T10:00:00-05:00", "quarterly"], HOLD_END),
+    # Only a Real conversation AFTER the email ends it; one stamped the same instant (16:00Z is 10 AM CST) does not.
+    ("a_real_conversation_at_the_same_instant_does_not",
+     [HOLD_EMAIL, contact(21), "2026-11-04T16:00:00Z", "quarterly"], HOLD_END),
     ("no_email_no_hold_off", [None, contact(21), None, "quarterly"], None),
 ]
 
