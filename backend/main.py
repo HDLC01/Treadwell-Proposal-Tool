@@ -10791,6 +10791,7 @@ class BellForemanIn(BaseModel):
     email: str = ""
     other_spellings: List[str] = []
     has_sign_in: bool = False
+    replaces: str = ""              # Change: the name the form started from (a spelling fixed)
 
 
 def _one_line(value: Any) -> str:
@@ -10812,7 +10813,9 @@ def api_bell_foremen(request: Request) -> Dict[str, Any]:
 @app.put("/api/bell/foremen")
 def api_bell_foreman_save(body: BellForemanIn, request: Request) -> Dict[str, Any]:
     """Add a Foreman, or change one: keyed on the name, matched ignoring case and spaces, so typing
-    the same name in another case changes that Foreman rather than adding a second."""
+    the same name in another case changes that Foreman rather than adding a second. `replaces` is
+    the name Change started from, so fixing a misspelt name changes that Foreman too. A name or a
+    spelling another Foreman already has is refused: each spelling belongs to one Foreman."""
     _require_admin(request)
     name = _one_line(body.name)
     if not name or len(name) > FOREMAN_NAME_MAX:
@@ -10832,9 +10835,22 @@ def api_bell_foreman_save(body: BellForemanIn, request: Request) -> Dict[str, An
         if one and pva_alerts.name_key(one) not in seen:
             seen.add(pva_alerts.name_key(one))
             spellings.append(one)
+    mine = {pva_alerts.name_key(name), pva_alerts.name_key(_one_line(body.replaces))} - {""}
     try:
-        same = [f["name"] for f in notification_store.foremen()
-                if pva_alerts.name_key(f["name"]) == pva_alerts.name_key(name)]
+        listed = notification_store.foremen()
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the Foreman. Try again."}
+    same = [f["name"] for f in listed if pva_alerts.name_key(f["name"]) in mine]
+    for other in (f for f in listed if f["name"] not in same):
+        theirs = {pva_alerts.name_key(s) for s in [other["name"]] + other["other_spellings"]}
+        for typed in [name] + spellings:
+            if pva_alerts.name_key(typed) in theirs:
+                raise HTTPException(400, "%s is already written for %s. Each spelling belongs to "
+                                         "one Foreman." % (typed, other["name"]))
+    try:
         saved = notification_store.save_foreman(
             {"name": name, "email": email, "other_spellings": spellings,
              "has_sign_in": bool(body.has_sign_in)}, replaces=same)

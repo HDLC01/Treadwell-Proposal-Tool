@@ -118,11 +118,11 @@ The person on the Company owner role list (Will): approvals, deposits, and a job
 _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 
 **Over budget and Behind alert**:
-The Urgent notification for a job on Project Analytics whose flags change after the 7:30 AM Daily refresh read Raken fresh: it goes Behind or Over budget, a second flag joins the first, or a flag that had cleared comes back. It goes once per change to the Company owner, the Estimating head and the job's Foreman, and the card shows How far off. A flag only clearing tells nobody; How far off growing is not a change; a job whose Budget was not read, or that is not linked, keeps the flags it had. "Refresh now" never sends one, and a weekend run's waits until Monday 7 AM (#978).
+The Urgent notification for a job on Project Analytics whose flags change after the 7:30 AM Daily refresh read Raken fresh: it goes Behind or Over budget, a second flag joins the first, or a flag that had cleared comes back. It goes once per change to the Company owner, the Estimating head and the job's Foreman, and the card shows How far off. A flag only clearing tells nobody; How far off growing is not a change; a job whose Budget was not read, or that is not linked, keeps the flags it had, and so does a job left off one morning's list (for up to 30 days). "Refresh now" never sends one, and a weekend run's waits until Monday 7 AM (#978).
 _Avoid_: Budget alert, overrun warning
 
 **Foreman directory**:
-The admin-only list on the Notification Sending page of each Foreman as written in the brackets of a calendar bar, with their email, any other spellings, and whether they have a Treadwell sign-in. A bar's Foreman matches ignoring case and spaces. A Foreman with no sign-in is emailed the Over budget and Behind alert at once and has no Bell card; a Foreman on the calendar who matches nothing is a Normal item for the admin, once per name (#978).
+The admin-only list on the Notification Sending page of each Foreman as written in the brackets of a calendar bar, with their email, any other spellings, and whether they have a Treadwell sign-in. A bar's Foreman matches ignoring case and spaces, and each spelling belongs to one Foreman. A Foreman with no sign-in is emailed the Over budget and Behind alert at once and has no Bell card; a Foreman on the calendar who matches nothing is a Normal item for the admin, once per name (#978).
 _Avoid_: Crew list, foreman roster (the roster is who the portal emails)
 
 **Office hours**:

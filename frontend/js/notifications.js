@@ -350,6 +350,7 @@
   // emails of people who are not staff. Every value goes in through esc().
   let FOREMEN = [];                 // [{name, email, other_spellings, has_sign_in}]
   let FOREMEN_ADMIN = false;
+  let FD_EDITING = "";              // Change: the name the form started from ("" = adding one)
 
   function foremenAdminFor(me) {
     const m = me || {};
@@ -408,8 +409,17 @@
         '<label class="fd-check"><input id="fd-signin" type="checkbox" />' +
           '<span>Has a Treadwell sign-in</span></label>' +
         '<button class="btn btn-p fd-btn" id="fd-save" type="submit">Save Foreman</button>' +
+        '<button class="btn fd-btn" id="fd-cancel" type="button" hidden>Cancel</button>' +
       '</form>' +
     '</div>';
+  }
+
+  /** Change mode: the form holds one Foreman, and saving replaces them, even under a name spelt
+   *  differently. "" puts the form back to adding one. */
+  function editingForeman(name) {
+    FD_EDITING = name || "";
+    $("fd-save").textContent = FD_EDITING ? "Save changes" : "Save Foreman";
+    $("fd-cancel").hidden = !FD_EDITING;
   }
 
   function fillForeman(f) {
@@ -417,6 +427,7 @@
     $("fd-email").value = f.email || "";
     $("fd-other").value = (f.other_spellings || []).join(", ");
     $("fd-signin").checked = !!f.has_sign_in;
+    editingForeman(f.name);
     $("fd-name").focus();
   }
 
@@ -436,14 +447,24 @@
       const f = FOREMEN.find((x) => x.name === row.dataset.name);
       if (!f) return;
       if (b.classList.contains("fd-edit")) fillForeman(f);
-      else removeForeman(f.name);
+      else if (window.confirm("Remove " + f.name + " from the Foreman directory? They stop " +
+                              "hearing about Over budget and Behind on their jobs.")) {
+        removeForeman(f.name);
+      }
+    });
+    $("fd-cancel").addEventListener("click", () => {
+      form.reset();
+      editingForeman("");
+      fdAlert("", "");
     });
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      saveForeman({ name: $("fd-name").value.replace(/\s+/g, " ").trim(),
+      const entry = { name: $("fd-name").value.replace(/\s+/g, " ").trim(),
         email: $("fd-email").value.trim().toLowerCase(),
         other_spellings: spellingsOf($("fd-other").value),
-        has_sign_in: $("fd-signin").checked });
+        has_sign_in: $("fd-signin").checked };
+      if (FD_EDITING) entry.replaces = FD_EDITING;
+      saveForeman(entry);
     });
   }
 
@@ -468,7 +489,9 @@
         body: JSON.stringify(entry) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) { fdAlert("err", (j && (j.detail || j.error)) || "Couldn't save the Foreman."); return; }
+      if (j.set_up === false) { fdAlert("err", "Not saved: the bell isn't set up on this server yet."); return; }
       $("fd-form").reset();
+      editingForeman("");
       await loadForemen();
       fdAlert("ok", "Saved.");
     } catch (e) {
@@ -481,6 +504,7 @@
       const r = await api("/api/bell/foremen?name=" + encodeURIComponent(name), { method: "DELETE" });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) { fdAlert("err", (j && (j.detail || j.error)) || "Couldn't remove the Foreman."); return; }
+      if (j.set_up === false) { fdAlert("err", "Not removed: the bell isn't set up on this server yet."); return; }
       await loadForemen();
       fdAlert("ok", "Removed.");
     } catch (e) {

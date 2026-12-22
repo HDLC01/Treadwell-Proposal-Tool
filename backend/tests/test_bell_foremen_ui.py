@@ -62,7 +62,7 @@ def test_only_admins_see_the_directory(ran):
 
 
 def test_save_and_remove_send_one_foreman_each(ran):
-    assert [(s["method"], s["url"], s["body"]) for s in ran["sent"]] == [
+    assert [(s["method"], s["url"], s["body"]) for s in ran["sent"][:3]] == [
         ("PUT", "/api/bell/foremen", {"name": "Juan Ortiz", "email": "juan@example.test",
                                       "other_spellings": ["Juan O."], "has_sign_in": False}),
         ("DELETE", "/api/bell/foremen?name=Ana%20%26%20Co", None),
@@ -75,6 +75,13 @@ def test_a_save_clears_the_form_and_reloads_and_a_refusal_says_why(ran):
     st = ran["state"]
     assert st["reset"] == 1 and st["loads"] == 2, "one save and one remove reloaded the list"
     kinds = [a[0] for a in st["alerts"]]
-    assert kinds == ["ok", "err", "ok", "err"]
+    assert kinds[:4] == ["ok", "err", "ok", "err"]
     assert st["alerts"][1][1].startswith("Enter the Foreman")
     assert st["alerts"][3][1] == "Enter a valid email address."
+
+
+def test_a_server_without_the_bell_tables_never_says_saved_or_removed(ran):
+    tail = ran["state"]["alerts"][4:]
+    assert [a[0] for a in tail] == ["err", "err"]
+    assert tail[0][1].startswith("Not saved:") and tail[1][1].startswith("Not removed:")
+    assert "isn't set up" in tail[0][1]

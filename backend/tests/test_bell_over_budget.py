@@ -57,7 +57,7 @@ def row(key="job:4101", name="Jayhawk Hangar", number="4101", foreman="Juan Orti
         statuses.append("behind")
     if over:
         statuses.append("over_budget")
-    if linked and not statuses and budget == "shown":
+    if linked and not statuses and budget != "not_read":
         statuses.append("on_plan")
     raken = ({"state": "linked", "budget": budget,
               "how_far_off": {"behind": behind, "over_budget": over}}
@@ -96,9 +96,7 @@ def world(_world, monkeypatch):
                         lambda full_read=False: _world.daily)
     monkeypatch.setattr(plan_vs_actual, "refresh", lambda: _world.daily)
     monkeypatch.setattr(plan_vs_actual, "fetch", lambda: _world.daily)
-    pva_alerts.reset_for_tests()
     yield _world
-    pva_alerts.reset_for_tests()
 
 
 def directory(world, name="Juan Ortiz", email=JUAN, has_sign_in=False, other_spellings=()):
@@ -241,6 +239,60 @@ def test_a_budget_not_read_is_not_a_cleared_over_budget(world):
     assert len(events(world)) == 1
 
 
+def test_a_job_with_no_budget_is_known_not_over_budget(world):
+    """A Budget read with no estimate found ("none") is not Over budget, unlike a Budget not read:
+    Over budget coming back once the estimate is found again is news."""
+    launched(world)
+    daily(world, central(15, 7, 30), [row(over=OVER)])
+    daily(world, central(16, 7, 30), [row(budget="none")])
+    daily(world, central(17, 7, 30), [row(over=OVER)])
+    assert len(events(world)) == 2
+
+
+def test_a_job_left_off_one_read_keeps_its_flags(world):
+    """A job missing from one morning's list (a Punch bar added, say) and back with the same flags
+    is not a change (decision 4)."""
+    other = row("job:4102", "Nearman Creek", "4102", "Ana Ruiz")
+    launched(world, [row(), other])
+    daily(world, central(15, 7, 30), [row(over=OVER), other])
+    daily(world, central(16, 7, 30), [other])
+    daily(world, central(17, 7, 30), [row(over=OVER), other])
+    assert len(events(world)) == 1
+
+
+def test_a_job_gone_more_than_a_month_is_forgotten(world):
+    other = row("job:4102", "Nearman Creek", "4102", "Ana Ruiz")
+    launched(world, [row(), other])
+    daily(world, central(15, 7, 30), [row(over=OVER), other])
+    daily(world, datetime(2027, 1, 20, 7, 30, tzinfo=CT), [other])        # a Wednesday
+    daily(world, datetime(2027, 1, 21, 7, 30, tzinfo=CT), [row(over=OVER), other])
+    assert len(events(world)) == 2
+
+
+def test_a_save_that_fails_after_the_alert_is_recorded_does_not_ring_twice(world, monkeypatch):
+    """The alert is recorded, then saving the jobs' flags fails: the next morning's same change is
+    the same alert, not a second one to Will, Kyle and the Foreman."""
+    directory(world)
+    launched(world)
+    real = notification_store.save_source
+    failed = []
+
+    def flaky(name, *a, **kw):
+        if name == pva_alerts.STATE and not failed:
+            failed.append(name)
+            raise RuntimeError("the database went away")
+        return real(name, *a, **kw)
+    monkeypatch.setattr(notification_store, "save_source", flaky)
+    daily(world, central(15, 7, 30), [row(over=OVER)])
+    assert failed and len(events(world)) == 1
+    daily(world, central(16, 7, 30), [row(over=OVER)])
+    assert len(events(world)) == 1, "the same change again, after a save that failed"
+    assert emailed(world) == [JUAN]
+    daily(world, central(17, 7, 30), [row()])
+    daily(world, central(18, 7, 30), [row(over=OVER)])
+    assert len(events(world)) == 2, "a real return, once the save worked, is still news"
+
+
 def test_a_job_not_linked_keeps_its_flags(world):
     launched(world)
     daily(world, central(15, 7, 30), [row(behind=BEHIND)])
@@ -294,6 +346,21 @@ def test_mondays_run_tells_a_weekend_change_the_7am_release_missed(world):
     daily(world, central(19, 7, 30), [row(over=OVER)])
     daily(world, central(21, 7, 30), [row(over=OVER)])
     assert len(events(world)) == 1
+    assert alerts_of(world, "will")[0]["time_label"] == "Dec 19", "told as Saturday's read"
+
+
+def test_a_first_run_on_a_saturday_is_still_the_quiet_launch(world):
+    """Launch (spec story 86) wins over the weekend: what is already flagged is recorded as seen,
+    not held and told on Monday."""
+    directory(world)
+    daily(world, central(19, 7, 30), [row(over=OVER)])               # the first run ever
+    world.now = central(21, 7, 0)
+    pva_refresh_worker._tick(world.now)
+    world.tick()
+    daily(world, central(21, 7, 30), [row(over=OVER)])
+    assert emailed(world) == []
+    assert [c["unseen"] for c in alerts_of(world, "will")] == [False]
+    assert world.bell("will", tick=False)["badge"] == 0
 
 
 # ── the Foreman directory ────────────────────────────────────────────────────
@@ -352,6 +419,45 @@ def test_a_foreman_name_that_matches_nothing_is_a_normal_item_for_the_admin_once
     assert [c for c in mine(world, "kyle") if c["kind"] == "foreman_unknown"] == []
     # Will and Kyle are still told; nobody is emailed for a Foreman nobody can find.
     assert len(alerts_of(world, "will")) == 1 and emailed(world) == []
+
+
+def test_a_foreman_name_already_raised_is_not_raised_again(world, monkeypatch):
+    import system_alerts
+    launched(world, [row(foreman="Mateo Vega")])
+    assert len(events(world, "foreman_unknown")) == 1
+    real, calls = system_alerts.note, []
+
+    def counted(*a, **kw):
+        calls.append(a[2])
+        return real(*a, **kw)
+    monkeypatch.setattr(system_alerts, "note", counted)
+    daily(world, central(15, 7, 30), [row(foreman="Mateo Vega"), row("job:4102", foreman="Ana Ruiz")])
+    assert calls == ["foreman_unknown:anaruiz"], "only the new name is looked at"
+
+
+def test_change_can_fix_a_misspelt_name(world):
+    """Change sends the name it started from, so fixing the spelling replaces that Foreman."""
+    directory(world, name="Jaun Ortiz")
+    out = world.act("admin", "PUT", "/api/bell/foremen",
+                    {"name": "Juan Ortiz", "email": JUAN, "replaces": "Jaun Ortiz"})
+    assert out["ok"]
+    listed = world.act("admin", "GET", "/api/bell/foremen")["foremen"]
+    assert [f["name"] for f in listed] == ["Juan Ortiz"]
+
+
+def test_a_spelling_another_foreman_already_has_is_refused(world):
+    directory(world, other_spellings=["J. Ortiz"])
+    for payload in ({"name": "Jose Ortiz", "email": "jose@example.test",
+                     "other_spellings": ["j.  ortiz"]},
+                    {"name": "J. Ortiz", "email": "jose@example.test"},
+                    {"name": "Jose Ortiz", "email": "jose@example.test",
+                     "other_spellings": ["JUAN ORTIZ"]}):
+        r = client.put("/api/bell/foremen", json=payload, headers={"Authorization": "Bearer admin"})
+        assert r.status_code == 400, payload
+        assert "Juan Ortiz" in r.json()["detail"]
+    assert directory(world, other_spellings=["J. Ortiz"])["ok"], "a Foreman keeps their own"
+    assert [f["name"] for f in world.act("admin", "GET", "/api/bell/foremen")["foremen"]] == [
+        "Juan Ortiz"]
 
 
 def test_a_foreman_with_a_sign_in_gets_the_card(world):
@@ -422,6 +528,8 @@ def test_staging_needs_the_fixture_list_and_rings_only_those_people(world, monke
     daily(world, central(16, 7, 30), [row(over=OVER)])
     assert len(alerts_of(world, "kyle")) == 1
     assert alerts_of(world, "will") == [] and emailed(world) == [], "the Foreman is not a fixture"
+    assert not any(r["person_email"] == JUAN for r in world.store.get("notifications", [])), \
+        "no row holding a Foreman's email who is not a fixture"
 
 
 def test_the_manual_trigger_is_admin_only_and_needs_a_fixture_only_server(world, monkeypatch):

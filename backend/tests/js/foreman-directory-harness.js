@@ -38,7 +38,7 @@ function rows(markup) {
 
 async function requests() {
   const sent = [];
-  const state = { reset: 0, loads: 0, alerts: [] };
+  const state = { reset: 0, loads: 0, alerts: [], editing: [] };
   const answer = { ok: true, foreman: {} };
   const deps = {
     api: async (url, opts) => {
@@ -49,6 +49,7 @@ async function requests() {
     TW: { authHeaders: () => ({}) },
     $: (id) => (id === "fd-form" ? { reset: () => { state.reset += 1; } } : null),
     loadForemen: async () => { state.loads += 1; },
+    editingForeman: (name) => { state.editing.push(name); },
     fdAlert: (kind, msg) => state.alerts.push([kind, msg]),
   };
   const save = L.lift(SRC, "saveForeman", deps);
@@ -60,6 +61,12 @@ async function requests() {
   answer.ok = false;
   answer.body = { detail: "Enter a valid email address." };
   await save({ name: "Juan Ortiz", email: "nope", other_spellings: [], has_sign_in: false });
+  // The bell's tables are missing on this server: nothing was written, so neither "Saved." nor
+  // "Removed." is said.
+  answer.ok = true;
+  answer.body = { ok: true, set_up: false, note: "The bell isn't set up on this server yet." };
+  await save({ name: "Juan Ortiz", email: "juan@example.test", other_spellings: [], has_sign_in: false });
+  await remove("Juan Ortiz");
   return { sent, state };
 }
 

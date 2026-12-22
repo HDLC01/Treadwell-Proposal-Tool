@@ -46,8 +46,9 @@ class FakeDirectory:
         url = urllib.parse.urlsplit(req.url)
         if req.method == "PUT":
             body = json.loads(req.post_data or "{}")
-            self.sent.append(("PUT", body))
-            self.foremen = [f for f in self.foremen if f["name"].lower() != body["name"].lower()]
+            self.sent.append(("PUT", dict(body)))
+            gone = {body["name"].lower(), body.pop("replaces", "").lower()}
+            self.foremen = [f for f in self.foremen if f["name"].lower() not in gone]
             self.foremen.append(body)
             return _json(route, {"ok": True, "foreman": body})
         if req.method == "DELETE":
@@ -143,9 +144,36 @@ def test_change_fills_the_form_and_remove_takes_the_foreman_off(opened):
     assert pg.input_value("#fd-name") == "Juan Ortiz"
     assert pg.input_value("#fd-other") == "Juan O."
     assert pg.evaluate("() => document.activeElement.id") == "fd-name"
+    assert pg.inner_text("#fd-save").strip() == "Save changes"
+    assert pg.locator("#fd-cancel").is_visible()
+    # Cancel leaves the Foreman as they were and the form back to adding one.
+    pg.click("#fd-cancel")
+    assert pg.input_value("#fd-name") == "" and not pg.locator("#fd-cancel").is_visible()
+    assert pg.inner_text("#fd-save").strip() == "Save Foreman"
+    # Remove asks first: saying no keeps the Foreman.
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    pg.click(".fd-remove")
+    assert asked and "Juan Ortiz" in asked[0]
+    assert fake.sent == [] and pg.locator("#fd-list .fd-row").count() == 1
+    pg.once("dialog", lambda d: d.accept())
     pg.click(".fd-remove")
     pg.wait_for_selector("#fd-list .fd-empty")
     assert fake.sent == [("DELETE", "Juan Ortiz")]
+
+
+def test_change_fixes_a_misspelt_name_in_place(opened):
+    p, fake = opened(foremen=[dict(JUAN, name="Jaun Ortiz")])
+    pg = p.page
+    pg.wait_for_selector("#fd-list .fd-row")
+    pg.click(".fd-edit")
+    pg.fill("#fd-name", "Juan Ortiz")
+    pg.click("#fd-save")
+    pg.wait_for_function("() => document.querySelector('#fd-list .fd-name')"
+                         " && document.querySelector('#fd-list .fd-name').textContent === 'Juan Ortiz'")
+    assert fake.sent[-1][1]["replaces"] == "Jaun Ortiz"
+    assert pg.locator("#fd-list .fd-row").count() == 1, "the misspelt one is gone, not kept"
+    assert pg.inner_text("#fd-save").strip() == "Save Foreman", "back to adding after the save"
 
 
 def test_a_member_never_sees_the_directory(opened):
@@ -170,6 +198,7 @@ def test_no_inline_style_and_44px_controls_on_a_phone(opened):
     pg.wait_for_selector("#fd-list .fd-row")
     assert pg.evaluate("() => window.__csp.filter(v => v.inCard)") == []
     assert pg.locator("#fd-card [style]").count() == 0
+    pg.click(".fd-edit")                       # Change mode: its Cancel button is shown too
     small = pg.evaluate("""() => [...document.querySelectorAll(
         '#fd-card button, #fd-card input[type=text], #fd-card input[type=email], #fd-card .fd-check')]
         .map(el => [el.id || el.className, el.getBoundingClientRect().height])

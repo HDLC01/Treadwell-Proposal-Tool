@@ -14,7 +14,14 @@ the flags last told for it (kept in notification_sources, row "pva_flags"). One 
 when a flag is ADDED: a job going Behind or Over budget, a second flag joining the first, or a flag
 that had cleared coming back. A flag only clearing tells nobody, but it is remembered, so its return
 is news. How far off growing is not a change. What is not known is not a cleared flag: a job whose
-Budget was not read keeps its Over budget as it was, and a job not linked keeps both.
+Budget was not read keeps its Over budget as it was, and a job not linked keeps both. A Budget read
+with no estimate found is known: not Over budget. A job left off one read keeps its flags, so coming
+back with the same flags is not news; one left off for more than KEEP_DAYS is forgotten.
+
+ONE ALERT, EVEN IF THE SAVE FAILS. An alert's source key is the job, its flags before and after, and
+the stamp of the last saved state. The alerts are recorded before the state is saved, so a save that
+fails (or a process that dies between the two) leaves the state where it was, and the next run makes
+the same key for the same change: the store's unique source key drops it.
 
 WHO. The Company owner, the Estimating head (the role lists) and the job's Foreman: the row's
 Foreman (the plan's Foreman, else the Foreman on the job's latest calendar bar, plan_vs_actual), found
@@ -74,15 +81,12 @@ BEHIND, OVER = "behind", "over_budget"
 FLAGS = (BEHIND, OVER)              # the status chips' order
 _WORDS = {BEHIND: ("Behind", "behind"), OVER: ("Over budget", "over")}
 
+KEEP_DAYS = 30                      # a job left off the list this long is forgotten
 _LOCK = threading.Lock()            # the Daily refresh thread and the manual trigger
 
 
 class Refused(Exception):
     """The manual trigger may not run on this server (the plain reason is its message)."""
-
-
-def reset_for_tests() -> None:
-    pass
 
 
 # ── the switches ─────────────────────────────────────────────────────────────
@@ -131,7 +135,9 @@ def jobs_of(body: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "job_number": str(r.get("job_number") or ""),
             "foreman": str(r.get("foreman") or "").strip(),
             "linked": linked,
-            "over_known": linked and raken.get("budget") == "shown"
+            # "shown" and "none" (read, no estimate found) are known; "not_read" and a budget
+            # still being read from Dropbox are not.
+            "over_known": linked and raken.get("budget") in ("shown", "none")
             and not (isinstance(r.get("budget"), Mapping) and r["budget"].get("looking")),
             "flags": [f for f in FLAGS if f in statuses],
             "how_far_off": {f: dict(off[f]) for f in FLAGS if isinstance(off.get(f), Mapping)},
@@ -208,7 +214,7 @@ def _link(job: Mapping[str, Any]) -> str:
 
 
 # ── the event ────────────────────────────────────────────────────────────────
-def _event(job: Mapping[str, Any], flags: List[str], at: datetime, now: datetime,
+def _event(job: Mapping[str, Any], prev: List[str], flags: List[str], at: datetime, stamp: str,
            foreman: Optional[Mapping[str, Any]], roles: Mapping[str, List[str]]) -> Dict[str, Any]:
     import bell                      # here: bell imports what imports this module
     email = str((foreman or {}).get("email") or "").strip().lower()
@@ -226,7 +232,9 @@ def _event(job: Mapping[str, Any], flags: List[str], at: datetime, now: datetime
         "type": RULE, "level": routing.level_of(RULE),
         "subject_kind": SUBJECT, "subject_key": job["key"],
         "actor_kind": "system", "occurred_at": at.isoformat(), "source": SOURCE,
-        "source_key": "pva:%s:%s:%s" % (job["key"], "+".join(flags), now.isoformat()),
+        # The change itself and the saved state it was made from: a replay before the state
+        # moves on is the same key, so the store drops it.
+        "source_key": "pva:%s:%s>%s:%s" % (job["key"], "+".join(prev), "+".join(flags), stamp),
         "data": {"title": title, "body": text, "icon": "warning", "link": _link(job),
                  "rule": RULE, "page": PAGE, "flags": list(flags),
                  "email_only": no_sign_in},
@@ -239,15 +247,21 @@ def _note_unknown(jobs: Iterable[Mapping[str, Any]], directory: List[Mapping[str
                   now: datetime) -> int:
     """A Normal item for the admin for each Foreman name that matches nothing, once per name."""
     import system_alerts
-    told, done = 0, set()
+    missing: Dict[str, Tuple[str, Mapping[str, Any]]] = {}
     for job in jobs:
         name = job.get("foreman") or ""
         key = name_key(name)
-        if not key or key in done or find_foreman(name, directory) is not None:
+        if not key or key in missing or find_foreman(name, directory) is not None:
             continue
-        done.add(key)
+        missing["foreman_unknown:" + key] = (name, job)
+    if not missing:
+        return 0
+    told, known = 0, store.known_keys(missing)        # raised already: not looked at again
+    for source_key, (name, job) in missing.items():
+        if source_key in known:
+            continue
         told += system_alerts.note(
-            UNKNOWN, "foreman_directory", "foreman_unknown:" + key,
+            UNKNOWN, "foreman_directory", source_key,
             "Foreman not in the Foreman directory",
             "%s is the Foreman on %s, but no Foreman in the directory has that name. Add them on "
             "Notification Sending so they get Over budget and Behind alerts." % (name, _job_label(job)),
@@ -260,7 +274,7 @@ def _load() -> Tuple[bool, Dict[str, Any]]:
     """(is this the first run ever, the saved state). Raises NotSetUp."""
     row = store.source(STATE)
     if row is None:
-        return True, {"jobs": {}, "held": None}
+        return True, {"jobs": {}, "held": None, "stamp": ""}
     try:
         saved = json.loads(row.get("read_cursor") or "{}")
     except ValueError:
@@ -269,12 +283,24 @@ def _load() -> Tuple[bool, Dict[str, Any]]:
         saved = {}
     jobs = saved.get("jobs") if isinstance(saved.get("jobs"), dict) else {}
     held = saved.get("held") if isinstance(saved.get("held"), dict) else None
-    return False, {"jobs": jobs, "held": held}
+    return False, {"jobs": jobs, "held": held, "stamp": str(saved.get("stamp") or "")}
 
 
 def _save(state: Mapping[str, Any], now: datetime) -> None:
     store.save_source(STATE, now=now, read_cursor=json.dumps(
-        {"jobs": state.get("jobs") or {}, "held": state.get("held")}, sort_keys=True))
+        {"jobs": state.get("jobs") or {}, "held": state.get("held"), "stamp": now.isoformat()},
+        sort_keys=True))
+
+
+def _kept(entry: Any, today) -> bool:
+    """A job left off this read: still remembered, if it was last listed within KEEP_DAYS."""
+    if not isinstance(entry, Mapping):
+        return False
+    try:
+        seen = datetime.strptime(str(entry.get("seen") or ""), "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    return (today - seen).days <= KEEP_DAYS
 
 
 def _compare(jobs: List[Mapping[str, Any]], state: Dict[str, Any], at: datetime, now: datetime, *,
@@ -282,24 +308,28 @@ def _compare(jobs: List[Mapping[str, Any]], state: Dict[str, Any], at: datetime,
     """Compare `jobs` (read at `at`) with each job's flags last told, record the alerts, and move
     `state["jobs"]` on. Raises NotSetUp."""
     before = state.get("jobs") or {}
+    stamp = str(state.get("stamp") or "")
     directory = store.foremen()
     import bell
     roles = bell._roles()
-    after: Dict[str, Any] = {}
+    today = project_facts.biz_now(at).date()
+    listed = {job["key"] for job in jobs}
+    after: Dict[str, Any] = {k: v for k, v in before.items()
+                             if k not in listed and _kept(v, today)}
     out: List[Dict[str, Any]] = []
     for job in jobs:
-        prev = set((before.get(job["key"]) or {}).get("flags") or ())
+        prev = set((before.get(job["key"]) or {}).get("flags") or ()) & set(FLAGS)
         if not job["linked"]:
-            cur = set(prev) & set(FLAGS)
+            cur = set(prev)
         else:
             cur = {BEHIND} if BEHIND in job["flags"] else set()
             if (OVER in job["flags"]) if job["over_known"] else (OVER in prev):
                 cur.add(OVER)
-        after[job["key"]] = {"flags": [f for f in FLAGS if f in cur]}
+        after[job["key"]] = {"flags": [f for f in FLAGS if f in cur], "seen": today.isoformat()}
         if cur - prev:
-            flags = [f for f in FLAGS if f in cur]
-            out.append(_event(job, flags, at, now,
-                              find_foreman(job.get("foreman") or "", directory), roles))
+            out.append(_event(job, [f for f in FLAGS if f in prev], [f for f in FLAGS if f in cur],
+                              at, stamp, find_foreman(job.get("foreman") or "", directory),
+                              roles))
     made = store.record(out, seen=seen, now=now) if out else 0
     state["jobs"] = after
     unknown = _note_unknown(jobs, directory, now)
