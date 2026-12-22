@@ -57,7 +57,9 @@ None of them takes the row off or counts in "N of 10 done"; any of them fills th
 
 THE EMAIL, once the count reaches the number: its `id` is the Unanswered try that reached the count (the
 needed-th since the count started), which names it (the shown mark and the save are keyed on it, and the page
-keeps unsaved words under "noanswer:" + id). It is To the person tried, and it belongs to THAT person's
+keeps unsaved words under "noanswer:" + id). Once its pop-up was shown the id holds for the round (_named): a
+Record a Call recording confirmed later (#993) is older than the try that reached the count, and joins the round
+without taking the email over, so the pop-up never opens twice for one round. It is To the person tried, and it belongs to THAT person's
 owner (answer 15): only they see `for_me`, preview it and save it; anyone else gets 403 NOT_YOURS. Its state:
   * "due"        nothing was saved for the company this Monday-to-Sunday week (Central);
   * "next_week"  the company already had its round's email this week: this one waits for Monday (one a week);
@@ -334,6 +336,7 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
     companies = _companies(conn, ids)
     saved = _last_saved(conn, ids)
     tries = _tries(conn, ids, since) if since is not None else {}
+    shown = _shown(conn, ids)
     out = {}
     for cid in ids:
         co = companies.get(cid)
@@ -350,24 +353,32 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
         this_week = own_week or (last is not None and last["week_start"] == week)
         email = None
         if n >= needed:
-            email = _email(after[needed - 1], cid, n, needed, "next_week" if this_week else "due", None, me_id)
+            email = _email(_named(after, needed, cid, shown), cid, n, needed, "next_week" if this_week else "due",
+                           None, me_id)
         elif own_week:
             email = _email(own, cid, n, needed, "saved", OWN_EMAIL, me_id)
         elif this_week:
             email = _email(last, cid, n, needed, "saved", last["kind"], me_id)
         out[cid] = {"tries": {"count": n, "needed": needed}, "email": email, "counted": [t["id"] for t in after]}
-    _fill_in(conn, ids, out)
+    _fill_in(conn, out, shown)
     return out
 
 
-def _fill_in(conn, ids: list, out: dict) -> None:
-    """Each email's `shown`, and each due one's `blocked` (#991), in two reads for every company at once.
+def _named(after: list, needed: int, company_id: int, shown: set) -> dict:
+    """The try that names the round's email: the first counted try whose pop-up was already shown, else the
+    needed-th (the one that reached the count). Only tries of this round are walked, so an earlier round's mark
+    never counts. A recording confirmed after a newer try's pop-up was shown (#993) is older and lands first:
+    without this it would take the email over, with a new id that was never shown."""
+    return next((t for t in after[needed - 1:] if (company_id, t["id"]) in shown), after[needed - 1])
+
+
+def _fill_in(conn, out: dict, shown: set) -> None:
+    """Each email's `shown`, and each due one's `blocked` (#991), in one read for every company at once.
     `blocked` is its owner's alone (for_me): it says why THEIR save would be refused (their Gmail connection
     among it), and nobody else gets a button for it, so everyone else reads null."""
     emails = [v["email"] for v in out.values() if v["email"] is not None]
     if not emails:
         return
-    shown = _shown(conn, ids)
     due = [e for e in emails if e["state"] == "due" and e["for_me"]]
     reach = _reach(conn, sorted({e["contact_id"] for e in due}))
     off = gd.setup_problem() is not None
@@ -555,7 +566,8 @@ def owner_row(conn, owner_id: int, company_id: int) -> dict | None:
 def contact_row(conn, contact_id: Any) -> dict | None:
     """The row the contact's company holds on the contact OWNER's This Week list this week (owner_row, an open
     one first), or None when it holds none or the contact has no owner. PATCH /api/bd/interactions/{id} answers it
-    as `task` (#993), so the page can redraw that row's badge after an edit; the edit never moves its status."""
+    as `task` (#993), for a page to redraw that row's badge after an edit (none reads it yet: the contact page
+    reloads); the edit never moves its status."""
     c = conn.execute("select owner_id, company_id from contacts where id = %s", (contact_id,)).fetchone()
     if c is None or c["owner_id"] is None or c["company_id"] is None:
         return None

@@ -1421,8 +1421,8 @@ keeps the direction (for an email or text the one sent, else the old one, else `
 kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction,
 "no_answer_email": NoAnswer | null, "task": { "task_id", "status", "company": { "id", "name" } } | null }` (#990: an
 outcome changed to No answer can make the email due). `task` (#993) is the row the contact's company holds on the
-**contact owner's** This Week list this week (an open one first), or `null` when it holds none: the page redraws that
-row's badge from it. An edit never opens, closes or reopens a row. Changing an entry into a Real conversation sets the
+**contact owner's** This Week list this week (an open one first), or `null` when it holds none, for a page to redraw
+that row's badge from it (no page reads it yet: the contact page reloads after an edit). An edit never opens, closes or reopens a row. Changing an entry into a Real conversation sets the
 Unanswered try count back to 0 and clears the email due, and the row stays open; changing a live talk to no answer
 after the row was marked Done makes the email due on the Done row (its `status` stays `done` until Undo). A change of
 `kind` or `outcome` on a Record a Call recording is the person's pick (`call_recordings.outcome_picked_at`): it

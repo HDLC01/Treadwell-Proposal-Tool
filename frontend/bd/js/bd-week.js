@@ -138,8 +138,9 @@
  *
  * READING THE WEEK AGAIN (#993, spec #988). The Call recorder files a call with nobody at this page, so the page
  * reads the week again each time the tab is shown again (back from the phone app) and, while a call it started
- * with the recorder on waits to be filed, every 15 seconds for up to 30 minutes (reread, recWait). A row whose
- * call the recorder filed then shows Email to write, and the pop-up opens by itself if it was never shown.
+ * with the recorder on waits to be filed, every 15 seconds, then once a minute after 5 minutes, for up to 30 minutes
+ * (reread, recWait), never while an action waits on the server (S.busy). A row whose call the recorder filed then
+ * shows Email to write, and the pop-up opens by itself if it was never shown.
  *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
  * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
@@ -186,6 +187,7 @@
     ai: false,         // settings.ai_enabled
     settings: null,    // GET /api/bd/settings (null until it answers; the empty week reads its run day and hour)
     loadToken: 0,
+    busy: 0,           // actions waiting on the server (run): a read again (reread) waits for them
     nextWeek: undefined,   // undefined: not asked; null: none; else next week's WeekView
     preview: false,    // "See next week's 10" open
     showNames: false,  // the not-reached names shown
@@ -226,7 +228,9 @@
   function run(btn, work) {
     if (btn && btn.classList.contains("is-busy")) return Promise.resolve();
     if (btn) { btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true"); }
+    S.busy++;
     var clear = function () {
+      S.busy--;
       if (btn) { btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); }
     };
     return work().then(function (r) { clear(); return r; }, function (e) { clear(); fail(e); });
@@ -430,13 +434,14 @@
 
   /** Quietly pull fresh numbers after a change (and the details of `ids` again), then repaint.
    *  Only the newest answer is used. */
-  function refreshAll(ids) {
+  function refreshAll(ids, quiet) {
     var token = ++S.loadToken;
     return Promise.all([
       BDApi.get(weekPath()).then(function (r) { return r.week; }),
       loadDetails(ids || [], true),
     ]).then(function (rs) {
       if (token !== S.loadToken) return;
+      if (quiet && S.busy) return "skipped";     // a read again (`quiet`) never redraws under a waiting action
       setWeek(rs[0]);
       S.nextWeek = undefined;
       renderAll();
@@ -2234,14 +2239,18 @@
   // ── Reading the week again (#993, spec #988) ─────────────────────────────────────────────────────────
   // With the recorder on, a Call opens no after-a-call box (Hanz, 2026-12-01): the Call recorder files the call with
   // nobody at this page. So This Week reads the week again each time the tab is shown again, and every
-  // REC_WAIT_POLL_MS while a call it started waits for the recorder (recWait), for at most REC_WAIT_MAX_MS. The wait
+  // REC_WAIT_POLL_MS while a call it started waits for the recorder (recWait), REC_WAIT_SLOW_POLL_MS once it has
+  // waited REC_WAIT_SLOW_AFTER_MS (a long call, or a filing that never comes), for at most REC_WAIT_MAX_MS. The wait
   // ends once that person's facts on the week change (the call was filed: a try, a live talk or a connection), or
-  // at the cap; a hidden tab stops its timer and coming back starts it again. Each read redraws the rows, so a
+  // at the cap; a hidden tab stops its timer and coming back starts it again. A read never redraws while an action
+  // still waits on the server (S.busy): the next tick tries again. Each read redraws the rows, so a
   // newly due No-answer email shows its Email to write badge, and its pop-up opens by itself if it was never shown
   // (naAutoOpen: once per email, never over a call box or another pop-up). Focus stays where it was.
   var REC_WAIT_POLL_MS = 15000;                  // how often the week is read while a call waits for the recorder
+  var REC_WAIT_SLOW_AFTER_MS = 5 * 60 * 1000;    // ... for its first 5 minutes, then
+  var REC_WAIT_SLOW_POLL_MS = 60000;             // once a minute
   var REC_WAIT_MAX_MS = 30 * 60 * 1000;          // a call's wait gives up after this; showing the tab still reads it
-  var recWait = null;                            // {contactId, until, seen}: the call this page started, waiting
+  var recWait = null;                            // {contactId, since, until, seen}: the call this page started, waiting
   var recTimer = null;
 
   /** What changes on the week when the recorder files a call to this person: their tries and live talks, and the
@@ -2256,7 +2265,8 @@
   }
 
   function waitForRecorder(contactId) {
-    recWait = { contactId: contactId, until: Date.now() + REC_WAIT_MAX_MS, seen: recFacts(contactId) };
+    var now = Date.now();
+    recWait = { contactId: contactId, since: now, until: now + REC_WAIT_MAX_MS, seen: recFacts(contactId) };
     armRecTimer();
   }
 
@@ -2264,35 +2274,30 @@
   function armRecTimer() {
     if (recTimer) { clearTimeout(recTimer); recTimer = null; }
     if (!recWait || document.visibilityState === "hidden") return;
-    if (Date.now() > recWait.until) { recWait = null; return; }
-    recTimer = setTimeout(function () { recTimer = null; reread().then(armRecTimer); }, REC_WAIT_POLL_MS);
+    var now = Date.now();
+    if (now > recWait.until) { recWait = null; return; }
+    var every = now - recWait.since < REC_WAIT_SLOW_AFTER_MS ? REC_WAIT_POLL_MS : REC_WAIT_SLOW_POLL_MS;
+    recTimer = setTimeout(function () { recTimer = null; reread().then(armRecTimer); }, every);
   }
 
   /** The week again, with focus kept on the same control, then the waiting call checked and a never-shown email
-   *  opened once. Never while the page is choosing whose week to show. */
+   *  opened once. Never while the page is choosing whose week to show, nor while an action waits on the server
+   *  (S.busy): a redraw would swap in its button without the busy state, and the action would then change a row
+   *  object no longer on show. The action reads the week itself once it is answered. */
   function reread() {
-    if (!S.week || S.chooser) return Promise.resolve();
+    if (!S.week || S.chooser || S.busy) return Promise.resolve();
     var keep = focusKey();
-    return refreshAll([]).then(function () {
+    return refreshAll([], true).then(function (skipped) {
+      if (skipped) return;
       if (recWait && recFacts(recWait.contactId) !== recWait.seen) recWait = null;     // the recorder filed it
-      refocus(keep);
+      refocusKey(keep);
       naAutoOpen();
     });
   }
 
-  /** A selector for the focused control on a row (its data-act, with its person or entry), or null. */
-  function focusKey() {
-    var a = document.activeElement;
-    if (!a || a === document.body || !main.contains(a) || !a.getAttribute("data-act")) return null;
-    var host = a.closest("[data-task]");
-    var who = a.closest("[data-person]");
-    return (host ? '[data-task="' + host.getAttribute("data-task") + '"] ' : "") +
-      (who && host && host.contains(who) && who !== host ? '[data-person="' + who.getAttribute("data-person") + '"] ' : "") +
-      '[data-act="' + a.getAttribute("data-act") + '"]';
-  }
-
-  /** Put focus back on the control `key` names when the redraw dropped it (focus fell to <body>). */
-  function refocus(key) {
+  /** Put focus back on the control `key` (renderMain's focusKey) names when the redraw dropped it (focus fell to
+   *  <body>). */
+  function refocusKey(key) {
     var a = document.activeElement;
     if (!key || (a && a !== document.body && document.contains(a))) return;
     var n = document.querySelector(key);

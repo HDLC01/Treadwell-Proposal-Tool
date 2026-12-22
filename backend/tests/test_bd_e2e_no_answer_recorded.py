@@ -10,6 +10,9 @@ Browserside). Google and Claude are never reached. What is proven:
     says "Email to write", stays open, and the never-shown pop-up opens by itself, once;
   * with the recorder on, a Call click opens no after-a-call box, and the page reads the week again on a short
     timer while the call waits: the badge comes with no tab switch, and the timer stops once the call is filed;
+    a hidden tab stops the timer, and the wait gives up after its 30 minutes;
+  * a read again never redraws the rows while an action (Done) still waits on the server, so its button keeps
+    its busy state and a second press sends nothing;
   * on the contact page, a Record a Call recording nobody has confirmed says "Not confirmed yet. How did it go?"
     to the person who recorded it (not to an assistant); No answer confirms it, the line goes, the No-answer email
     is due and its pop-up opens.
@@ -175,6 +178,81 @@ def test_with_the_recorder_on_the_week_is_read_again_on_a_timer_until_the_call_i
     pg.clock.run_for(60000)
     pg.wait_for_timeout(500)
     assert len(reads) == before, reads[before:]
+
+
+def start_waiting(pg, expect):
+    """Avery's Call click on Dana with the recorder on: no after-a-call box, the wait for the recorder starts."""
+    pg.wait_for_function("() => window.BD && BD.recorder.state() === 'on'", timeout=15000)
+    pg.locator("#wk-t-%d" % DANA_ROW).click()
+    pg.locator('[data-task="%d"] [data-person] [data-act="call"]' % DANA_ROW).first.click()
+    expect(pg.locator("#bd-toasts")).to_contain_text("Recording this call.")
+    expect(pg.locator("#call-sheet")).to_have_count(0)
+
+
+def set_hidden(pg, hidden):
+    """The tab hidden (the phone app in front) or shown again, as the browser reports it."""
+    pg.evaluate("h => { Object.defineProperty(document, 'visibilityState', {configurable: true,"
+                " get: () => h ? 'hidden' : 'visible'}); document.dispatchEvent(new Event('visibilitychange')); }",
+                hidden)
+
+
+def test_a_hidden_tab_stops_the_waits_timer_it_slows_after_5_minutes_and_gives_up_after_30(env, page_as, expect):
+    base, url, _b = env
+    recorder_on(base, url)
+    p, pg, side = page_as(AVERY, clock=True)
+    start_waiting(pg, expect)
+    reads = []
+    week_reads(pg, reads)
+    set_hidden(pg, True)                                      # the phone app in front: no reads at all
+    pg.clock.fast_forward(120000)                             # (fast_forward: each due timer fires once at most)
+    pg.wait_for_timeout(500)
+    assert reads == [], "a hidden tab reads nothing"
+    set_hidden(pg, False)                                     # back: one read, and the timer again
+    pg.wait_for_timeout(500)
+    assert len(reads) == 1, reads
+    pg.clock.run_for(15000)
+    pg.wait_for_timeout(500)
+    assert len(reads) == 2, reads
+    pg.clock.fast_forward(4 * 60 * 1000)                      # past 5 minutes of waiting: once a minute now
+    pg.wait_for_timeout(500)
+    assert len(reads) == 3, reads
+    pg.clock.run_for(15000)
+    pg.wait_for_timeout(500)
+    assert len(reads) == 3, "no longer every 15 seconds"
+    pg.clock.run_for(45000)
+    pg.wait_for_timeout(500)
+    assert len(reads) == 4, reads
+    pg.clock.fast_forward(31 * 60 * 1000)                     # nothing filed: the wait gives up at 30 minutes
+    pg.wait_for_timeout(500)
+    before = len(reads)
+    pg.clock.fast_forward(5 * 60 * 1000)
+    pg.wait_for_timeout(500)
+    assert len(reads) == before, reads[before:]
+
+
+def test_a_read_again_waits_while_done_waits_on_the_server(env, page_as, expect):
+    p, pg, side = page_as(AVERY)
+    held = []
+    pg.route("**/api/bd/tasks/%d/done" % DANA_ROW, lambda route: held.append(route))
+    btn = pg.locator('[data-task="%d"] .wk-co-head [data-act="done"]' % DANA_ROW)
+    btn.click()
+    for _ in range(50):
+        if held:
+            break
+        pg.wait_for_timeout(100)
+    assert len(held) == 1, "Done is waiting on the server"
+    expect(btn).to_have_class(re.compile(r"\bis-busy\b"))
+    reads = []
+    week_reads(pg, reads)
+    pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")   # back on the tab meanwhile
+    pg.wait_for_timeout(700)
+    assert reads == [], "no read again while Done waits: the row is not redrawn under it"
+    expect(btn).to_have_class(re.compile(r"\bis-busy\b"))
+    btn.click(force=True)                                     # a second press while busy sends nothing
+    pg.wait_for_timeout(300)
+    assert len(held) == 1
+    held[0].continue_()
+    expect(pg.locator('[data-task="%d"][data-status="done"]' % DANA_ROW)).to_have_count(1)
 
 
 # ── the contact page: pick the outcome of a recording nobody confirmed ───────────────────────────────

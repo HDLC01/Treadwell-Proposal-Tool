@@ -28,7 +28,8 @@ POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email o
 the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
 the entry just logged (the Unanswered try that reached the count). PATCH also answers `task` (#993): the row the
 contact's company holds on the contact owner's week this week ({task_id, status, company}, no_answer.contact_row),
-or null, so the page can redraw its badge. An edit never opens, closes or reopens that row. A PATCH that changes
+or null, for a page to redraw its badge (no page reads it yet: the contact page reloads after an edit). An edit
+never opens, closes or reopens that row. A PATCH that changes
 a Record a Call recording's outcome is a person's pick (recordings.mark_picked): it confirms the recording, so its
 no answer or voicemail now counts as an Unanswered try.
 

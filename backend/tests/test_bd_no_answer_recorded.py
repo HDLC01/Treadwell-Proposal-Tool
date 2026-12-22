@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import pytest
 
-from test_bd_gmail_api import ok
-from test_bd_no_answer_email import (AVERY, DANA, EMERY, PRAIRIE, PRAIRIE_NAME, PRAIRIE_ROW, due_email, log,  # noqa: F401
-                                     released, row, week)
+from test_bd_gmail_api import claude, google, ok, on  # noqa: F401
+from test_bd_no_answer_email import (AVERY, DANA, EMERY, PRAIRIE, PRAIRIE_NAME, PRAIRIE_ROW, PREVIEW,  # noqa: F401
+                                     due_email, log, released, row, week)
 from test_bd_no_answer_unsaved import done_line
 from test_bd_record_a_call_transcript import TALK, VOICEMAIL, record, recording_row, transcript_path  # noqa: F401
 from test_bd_recorder_api import UPLOAD, at, bearer, click_call, make_key, recorded
@@ -221,6 +221,27 @@ def test_a_recording_waiting_does_not_hide_a_hand_logged_miss(record, released, 
     miss = log(avery)["interaction"]["id"]
     assert tries(avery) == {"count": 1, "needed": 1}
     assert row(week(avery), PRAIRIE)["no_answer_email"] == due_email(miss, blocked=OFF)
+
+
+@pytest.mark.parametrize("how", ["pick", "transcript"])
+def test_a_recording_confirmed_after_a_newer_shown_try_keeps_the_same_email_shown(on, record, released, bd_as_user,
+                                                                                   how):
+    """Avery records a call nobody hears yet (R), then logs a miss by hand (M): the email is M's and its pop-up is
+    shown. Later R is confirmed as a miss (a pick from History, or a late transcript). R is older, so it joins the
+    round, but the round's email stays M's and stays shown: the pop-up never opens twice for one round, and the
+    words kept under "noanswer:" + M still belong to it."""
+    avery = bd_as_user(AVERY)
+    call = record()
+    miss = log(avery)["interaction"]["id"]
+    ok(avery.post(PREVIEW, json={"contact_id": DANA}))
+    assert row(week(avery), PRAIRIE)["no_answer_email"]["shown"] is True
+    if how == "pick":
+        got = ok(avery.patch(ENTRY % call["id"], json={"kind": "call", "outcome": "no_answer"}))["no_answer_email"]
+    else:
+        assert ok(avery.post(transcript_path(call["id"]), json={"segments": []}))["heard"] == "no_answer"
+        got = contact(avery)["no_answer_email"]
+    for e in (got, row(week(avery), PRAIRIE)["no_answer_email"], contact(avery)["no_answer_email"]):
+        assert (e["id"], e["tries"], e["state"], e["shown"]) == (miss, 2, "due", True)
 
 
 def test_every_other_kind_of_entry_counts_as_confirmed(recorder_call, released, bd_as_user):
