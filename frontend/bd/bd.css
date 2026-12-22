@@ -1683,6 +1683,9 @@
 .bd-app .cd-na { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 .bd-app .cd-na .pill { margin: 0; }
 .bd-app .cd-na-to { font-size: 13px; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+/* the owner's button beside it (#992): Write the email, Add an email, Connect Gmail, ... */
+.bd-app .cd-na-btn { min-width: 0; white-space: normal; text-align: center; }
+.bd-app .cd-na-why { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
 .bd-app .cd-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-app .cd-log { padding: 0 12px 0 14px; }
 .bd-app .cd-log .tw-ico:last-child { width: 16px; height: 16px; color: var(--bd-ink-2); }
@@ -1872,6 +1875,7 @@
   .bd-app .cd-head .avatar-xl { width: 48px; height: 48px; font-size: 16px; }
   .bd-app .cd-name { font-size: 21px; }
   .bd-app .cd-head-actions:empty { display: none; }
+  .bd-app .cd-na .cd-na-btn { flex: 1 1 100%; }
   .bd-app .cd-layout { margin-top: 14px; }
   .bd-app .cd-tl-links .btn-link, .bd-app .cd-tl-links a, .bd-app .cd-tl-act { min-height: var(--bd-hit); }
   .bd-app .cd-fold-sum { min-height: var(--bd-hit); margin: -12px 0; }

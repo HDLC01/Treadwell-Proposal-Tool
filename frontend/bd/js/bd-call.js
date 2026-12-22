@@ -24,7 +24,7 @@
  * picked.
  *
  *   BDCall.open({contact, task, mode, focusOutcome, startedAt, recommendation, missed, interaction,
- *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded, noAnswerPopup})
+ *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded, noAnswerPopup, noAnswer})
  *       recorded {interaction, kept} (Record a Call, #885): the call is already filed, and its
  *       transcript has said how it went. The sheet opens on the call tiles with that outcome pressed
  *       ("Picked from the recording."): Save (or the same tile, or closing) keeps it, another tile
@@ -43,11 +43,12 @@
  *       call: "Voicemail on Mon, Nov 2").
  *       onChange({type: "saved" | "confirmed" | "closed", result, noAnswer, iid}).
  *       noAnswer (#990) is the saved entry's company's No-answer email as the server last answered it
- *       (the POST's or PATCH's `no_answer_email`, or null) and iid the saved entry's id: This Week opens
- *       the email once the sheet has closed when it is due, for_me, and its id is iid.
- *       noAnswerPopup (This Week alone, which opens that pop-up): while the email is due for this
- *       entry, the sheet hides its own "Send a follow-up?" card (one question, not two). Elsewhere (the
- *       contact page opens no pop-up yet) the card stays.
+ *       (the POST's or PATCH's `no_answer_email`, or null) and iid the saved entry's id: This Week and
+ *       the contact page open the email once the sheet has closed when it is due, for_me, and its id is iid.
+ *       noAnswerPopup (This Week and the contact page, #992, which open that pop-up): while the email is
+ *       due for this entry, whoever's it is, the sheet hides its own "Send a follow-up?" card (one
+ *       question, not two). noAnswer: with `recorded`, the company's No-answer email as the page last
+ *       read it (the call is already filed, so no POST answers it).
  *   BDCall.close(); BDCall.isOpen();
  *   BDCall.decide(el, {contact, recommendation, missed, interaction, aiEnabled, canSend, onChange,
  *                      size})
@@ -313,7 +314,8 @@
       // Its words come from the transcript (call_summary.py picks up only a call with no summary): the
       // box offers no note to type, which would stop them. A recording with no speech keeps the note.
       this.autoSummary = !!(ri.transcript && String(ri.transcript).trim());
-      this.fuOn = isMissed(this.outcome) && this.canSend;
+      this.noAnswer = this.o.noAnswer || null;
+      this.fuOn = isMissed(this.outcome) && this.canSend && !noAnswerDue(this);
     }
     if (this.mode === "decide" || this.fuOnly) {
       var rec = this.o.recommendation || null;

@@ -202,13 +202,6 @@ def test_a_call_they_made_to_us_is_not_a_try(released, bd_as_user):
     assert row(w, 14)["tries"] == {"count": 0, "needed": 1} and row(w, 14)["no_answer_email"] is None
 
 
-def test_an_email_or_text_we_sent_is_not_a_try_yet(released, bd_as_user):
-    """#992 adds emails and texts logged as "I sent it"; this ticket counts calls and voicemails only."""
-    avery = bd_as_user(AVERY)
-    assert log(avery, kind="email", outcome=None, direction="out")["no_answer_email"] is None
-    assert log(avery, kind="sms", outcome=None, direction="out")["no_answer_email"] is None
-
-
 @pytest.mark.parametrize("kind, outcome, direction", [
     ("call", "answered", None), ("call", "meeting_set", None), ("meeting", None, None), ("hosted", None, None),
     ("email", None, "in"), ("sms", None, "in"),
