@@ -613,6 +613,12 @@ PORTAL_GETS = {
     "/api/admin/followup-tasks": "service",
     "/api/admin/followup-task/{task_id}": "service",
     "/api/admin/followup-task/{task_id}/draft": "service",
+    # Read 2026-12-23 from the portal's notifications change (#38, c7f2487): both start with
+    # `if not _admin_ok(request): return 401` and only SELECT. staff-events reads the staff outbox
+    # after a cursor (its prune is a separate POST); proposal-status is the bell's slim per-proposal
+    # read. No writes, no mail.
+    "/api/admin/staff-events": "service",
+    "/api/admin/proposal-status": "service",
     # Read 2026-10-29 from the portal's instant-tabs change (822ad2c): returns the fixed Speculation
     # Rules JSON (prefetch the other proposal tabs, never prerender); no session, no writes, no mail.
     "/speculation-rules.json": "static (prefetch rules)",
