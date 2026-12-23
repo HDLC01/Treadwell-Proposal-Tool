@@ -23,9 +23,13 @@ Newest `done_at` first (sort=name: by name), ties by company id.
   * The come-back fields (comes_back, from contacts_summary, the cadence view):
       maintenance  back_week: the Monday of its maintenance people's earliest maintenance_due_date (a person with
                    none is due now), never before the week after the row's week, never before its Start week.
-      BD           due_again_from: the earliest next_due_date of its BD people (a person never reached has none).
+      BD           due_again_from: the earliest next_due_date of its BD people (a person never reached has none),
+                   or, while the account is held off after its round's email (#995, bd/hold_off.py), the later of
+                   that and the day the hold-off ends, so the line never says "Due" while the Friday batch and
+                   Give me another still leave it out.
       waiting      "Due, waiting for a spot on the 10": the back week has come (it is this week or earlier), or
-                   the due date has passed (before today), or nobody there has a due date.
+                   the due date has passed (before today), or nobody there has a due date (and it is not held
+                   off).
       return_week  the return week on the line's list (#1108, Custom cadence): when one is set it is when the
                    company comes back, the line reads "Back on This Week the week of <date>" and is not
                    waiting. Every list's return weeks ride `return_weeks`, as on the other tabs.
@@ -40,7 +44,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any
 
-from . import bizdate, company_facts, no_answer, return_weeks, serialize
+from . import bizdate, company_facts, hold_off, no_answer, return_weeks, serialize
 from .auth import has_role, is_admin
 from .contacts_service import account_owner_refs, account_owners
 
@@ -73,9 +77,10 @@ _LINES = (
     " where line.any_done and not (line.due and line.any_open) and co.merged_into is null and co.archived_at is null")
 
 
-def comes_back(tab: str, due_dates: list, row_week: Any, start_week: Any, today: Any) -> dict:
+def comes_back(tab: str, due_dates: list, row_week: Any, start_week: Any, today: Any, held_until: Any = None) -> dict:
     """When a Done line's company comes back (the rule above). `due_dates`: each of its people's
-    maintenance_due_date (tab "maintenance") or next_due_date (tab "bd"), None where there is none."""
+    maintenance_due_date (tab "maintenance") or next_due_date (tab "bd"), None where there is none. `held_until`:
+    the day a BD account's hold-off after its round's email ends, while it still holds (hold_off.load)."""
     today = bizdate.parse_date(today)
     if tab == "maintenance":
         floor = bizdate.add_days(bizdate.parse_date(row_week), 7)
@@ -87,6 +92,9 @@ def comes_back(tab: str, due_dates: list, row_week: Any, start_week: Any, today:
         return {"back_week": week, "due_again_from": None, "waiting": week <= bizdate.week_start(today)}
     dates = [bizdate.parse_date(d) for d in due_dates if d]
     due = min(dates) if dates else None
+    if held_until is not None:
+        held = bizdate.parse_date(held_until)
+        due = held if due is None else max(due, held)
     return {"back_week": None, "due_again_from": due, "waiting": due is None or due < today}
 
 
@@ -120,6 +128,7 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
     # The company's No-answer email (#991): it stays due after Done, so the line says "Email to write".
     emails = no_answer.load(conn, ids, me.get("id"))
     back_on = return_weeks.for_companies(conn, ids)        # the return weeks there (#1108)
+    held_off = hold_off.load(conn, ids)                     # emailed BD accounts still held off (#995)
     today = bizdate.today_central()
     items = []
     for r in rows:
@@ -129,7 +138,8 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
             tab = other                    # moved after its Done: its people are on the other tab now
         owner, others, ps = people[tab][r["id"]]
         field = "maintenance_due_date" if tab == "maintenance" else "next_due_date"
-        back = comes_back(tab, [p[field] for p in ps], r["week_start"], r["start_week"], today)
+        back = comes_back(tab, [p[field] for p in ps], r["week_start"], r["start_week"], today,
+                          held_off.get(r["id"]) if tab == "bd" else None)
         items.append(serialize.done_account(r, tab, owner, others, ps, owner_of[r["id"]], back,
                                             may_undo(me, r, today), emails.get(r["id"], {}).get("email"),
                                             back_on.get(r["id"])))

@@ -31,6 +31,11 @@ EVERY MINUTE, one tick:
     BasisBoard) on a connection closed before anything is recorded. A read that fails waits
     BD_RETRY (15 minutes) before the next try.
 
+SYSTEM ALERTS (#977, system_alerts): the portal down for 30 minutes is one Urgent System alert for
+the admin (decision 10), and an Info line when it answers again; every tick also checks the portal
+follow-up worker's heartbeat (from the same status read) and the backup's success stamp (decision
+11). The alerts are emailed at the end of the tick, at once, through the tool's own path.
+
 THE FEED NEVER CALLS A SOURCE. It reads the store, plus the plain lines this module gives it
 (source_lines): "Can't reach the portal since 2:14 PM; items may be missing" once the portal has
 failed for 15 minutes (decision 10 on #967), "The bell stopped updating at 9:05 AM" when this thread
@@ -107,6 +112,7 @@ import bell_timers
 import leads_worker
 import notification_store as store
 import project_facts
+import system_alerts
 
 log = logging.getLogger("proposal_tool.notification_worker")
 
@@ -114,6 +120,7 @@ TICK_S = 60                                   # the portal's news about every mi
 BOOT_DELAY_S = 25                             # let startup finish before the first tick
 SCAN_EVERY = timedelta(minutes=5)             # the Project scan, and at each Central day boundary
 DOWN_LINE_AFTER = timedelta(minutes=15)       # decision 10: the source-down line after 15 minutes
+DOWN_ALERT_AFTER = timedelta(minutes=30)      # decision 10: the admin's System alert after 30
 STALLED_AFTER = timedelta(minutes=15)         # no tick for this long: the bell says it stopped
 BD_RETRY = timedelta(minutes=15)              # a BD morning list that could not be read waits this long
 PORTAL = "portal"                             # the portal, as a source in notification_sources
@@ -135,6 +142,7 @@ _HEALTH: Dict[str, Dict[str, Any]] = {}       # source -> {"first_failure_at": d
 
 def reset_for_tests() -> None:
     bell_timers.reset_for_tests()
+    system_alerts.reset_for_tests()
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
@@ -353,7 +361,9 @@ def _health(source: str) -> Dict[str, Any]:
 
 def note_health(source: str, answered: Optional[bool], now: datetime) -> None:
     """Keep a source's health: since when it has failed, cleared when it answers again. Written to
-    the store only when that changes, never on every tick. `answered` None: not asked this tick."""
+    the store only when that changes, never on every tick. `answered` None: not asked this tick.
+    Down for DOWN_ALERT_AFTER is the admin's System alert, its line naming this same start;
+    answering again ends it (#977)."""
     if answered is None:
         return
     first = _health(source).get("first_failure_at")
@@ -367,6 +377,10 @@ def note_health(source: str, answered: Optional[bool], now: datetime) -> None:
         first = project_facts.to_central(now.isoformat())
     with _LOCK:
         _HEALTH[source] = {"first_failure_at": first}
+    if answered:
+        system_alerts.ok(source, now)
+    else:
+        system_alerts.trouble(source, now, after=DOWN_ALERT_AFTER, since=first)
 
 
 def _clock_words(when: datetime, now: datetime) -> str:
@@ -466,6 +480,10 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
         outbox_ok = False
     if configured:
         note_health(PORTAL, rost_ok and rows_ok and outbox_ok is not False, now)
+    if rows_ok:
+        # The portal's follow-up worker, from the heartbeat on the status read just made (#977).
+        system_alerts.check_followup_worker(bell.followup_worker_state(), now)
+    system_alerts.check_backup(now)
     scanned = False
     # rows_ok is a real answer with its rows in it: an answer without them is a failed read
     # (bell._read_sent_rows, main._pipeline_read's `strict`), never "nothing is sent".

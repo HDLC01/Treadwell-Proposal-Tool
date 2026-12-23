@@ -160,6 +160,33 @@
   .br-row:first-child { border-top:none; }
   .br-name { font-weight:700; font-size:13px; margin-bottom:6px; }
   .br-addrow { margin-top:8px; }
+  /* the Foreman directory (#978): one row per Foreman, then the form that adds or changes one */
+  .fd-intro { margin:0 0 10px; }
+  .fd-row { display:flex; gap:12px; align-items:center; justify-content:space-between;
+    padding:10px 0; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .fd-row:first-child { border-top:none; }
+  .fd-main { min-width:0; flex:1 1 260px; }
+  .fd-name { font-weight:700; font-size:13px; overflow-wrap:anywhere; }
+  .fd-meta { color:var(--ink-v); font-size:12px; overflow-wrap:anywhere; }
+  .fd-acts { display:flex; gap:8px; }
+  .fd-btn { background:var(--surf-high); color:var(--ink); }
+  .fd-btn.btn-p { background:var(--red-dark); color:#fff; }
+  .fd-btn:focus-visible, .fd-form input:focus-visible { outline:2px solid var(--red); outline-offset:1px; }
+  .fd-form { display:flex; flex-wrap:wrap; gap:10px 12px; align-items:flex-end; margin-top:12px;
+    padding-top:12px; border-top:1px solid var(--line); }
+  .fd-field { display:flex; flex-direction:column; gap:4px; flex:1 1 200px; font-size:12px;
+    color:var(--ink-v); font-weight:700; }
+  .fd-field.fd-wide { flex-basis:100%; }
+  .fd-field input { min-height:40px; padding:8px 12px; border:1px solid var(--line); border-radius:6px;
+    font:inherit; font-weight:400; color:var(--ink); }
+  .fd-check { display:inline-flex; align-items:center; gap:8px; min-height:40px; font-size:13px; }
+  .fd-check input { width:18px; height:18px; }
+  #fd-card [hidden] { display:none; }
+  @media (max-width:640px) {
+    .fd-btn, .fd-field input, .fd-check { min-height:44px; }
+    .fd-check input { width:24px; height:24px; }
+    .fd-acts, .fd-acts .fd-btn, #fd-save { flex:1 1 auto; }
+  }
 </style>
 </head>
 <body>

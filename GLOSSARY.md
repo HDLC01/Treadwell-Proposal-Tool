@@ -102,7 +102,7 @@ The Bell's two views. Mine, where it opens, is your own Notification cards: the 
 _Avoid_: Everyone, all (on its own), team feed
 
 **Role list**:
-One of the people lists the Bell routes by, kept on the Notification Sending page by an admin: Billing, Company owner, Estimating head, BD and System alerts. An approval goes to the Project's estimator, Billing and the Company owner; a Basisboard move to the Estimating head. A role list never sends an email (#970).
+One of the people lists the Bell routes by, kept on the Notification Sending page by an admin: Billing, Company owner, Estimating head, BD and System alerts. An approval goes to the Project's estimator, Billing and the Company owner; a Basisboard move to the Estimating head. A role list never sends an email of its own (#970); what it gets is emailed only as any Urgent email or System alert is (#976, #977).
 _Avoid_: Group, team, roster (the roster is who the portal emails)
 
 **Estimating head**:
@@ -117,6 +117,14 @@ _Avoid_: Accounting, finance
 The person on the Company owner role list (Will): approvals, deposits, and a job Won by hand, Handed off or put On hold.
 _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 
+**Over budget and Behind alert**:
+The Urgent notification for a job on Project Analytics whose flags change after the 7:30 AM Daily refresh read Raken fresh: it goes Behind or Over budget, a second flag joins the first, or a flag that had cleared comes back. It goes once per change to the Company owner, the Estimating head and the job's Foreman, and the card shows How far off. A flag only clearing tells nobody; How far off growing is not a change; a job whose Budget was not read, or that is not linked, keeps the flags it had, and so does a job left off one morning's list (for up to 30 days). "Refresh now" never sends one, and a weekend run's waits until Monday 7 AM (#978).
+_Avoid_: Budget alert, overrun warning
+
+**Foreman directory**:
+The admin-only list on the Notification Sending page of each Foreman as written in the brackets of a calendar bar, with their email, any other spellings, and whether they have a Treadwell sign-in. A bar's Foreman matches ignoring case and spaces, and each spelling belongs to one Foreman. A Foreman with no sign-in is emailed the Over budget and Behind alert at once and has no Bell card; a Foreman on the calendar who matches nothing is a Normal item for the admin, once per name (#978).
+_Avoid_: Crew list, foreman roster (the roster is who the portal emails)
+
 **Office hours**:
 Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973). An Unanswered question is counted in office hours: one asked at 7 PM Friday starts counting at 7 AM Monday (#975).
 _Avoid_: Workday (a weekday inside a job's Duration), business hours
@@ -126,11 +134,15 @@ Monday to Friday 8 PM to 7 AM Central, and all of Saturday and Sunday. Some staf
 _Avoid_: Office hours (the opposite clock, used for counting), night mode, do not disturb
 
 **Urgent email**:
-The email sent for an Urgent notification still unread 15 minutes after the Bell got it, once per person, through the portal's staff alert endpoint and naming its notify step. Nobody the portal already emailed about the same moment gets it, and Quiet hours hold it until 7 AM, when it goes only if the card is still unread. A person on a role list with no Treadwell account at all gets it at once and has no card; a paused or removed account gets nothing (#976).
+The email sent for an Urgent notification still unread 15 minutes after the Bell got it, once per person, through the portal's staff alert endpoint and naming its notify step. Nobody the portal already emailed about the same moment gets it, and Quiet hours hold it until 7 AM, when it goes only if the card is still unread. A person on a role list with no Treadwell account at all gets it at once and has no card; a paused or removed account gets nothing (#976). ACH refused and a signed contract not built or saved are never held by Quiet hours, and a System alert goes at once by its own path (#977).
 _Avoid_: Alert email, reminder (that is the Follow-up cadence)
 
+**System alert**:
+An Urgent notification for the System alerts list only, about the tools themselves rather than a Project: the Claude sign-in expired, the Raken or Google calendar sign-in expired, BasisBoard cut us off, BasisBoard or the portal down 30 minutes, the portal's follow-up worker stopped, or a scheduled backup (12 PM and 4 PM on weekdays) that left no success stamp 2 hours after its start. It is emailed at once, day or night, straight from the tool through its own Resend key, so it still goes when the portal is down. One per outage; when the source works again the card is closed and an Info line says so. The admin's other items ride the same list: Normal for the morning Raken refresh failing and a new account's first sign-in, Info for a role or access change, a change to a Notification role list included (#977).
+_Avoid_: Error, incident, outage email
+
 **Staff-event outbox**:
-The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted, and the follow-up worker's "Follow-ups done" and each "Decide the other scopes" reminder, and a Revision that cleared an approval after the deposit details were sent or the deposit was received (#975). The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
+The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted, and the follow-up worker's "Follow-ups done" and each "Decide the other scopes" reminder, and a Revision that cleared an approval after the deposit details were sent or the deposit was received (#975). Since #977 it also holds what failed: a Proposal email that failed, bounced or was marked spam, a staff reply's email, a deposit invoice, a signed contract not built or saved, ACH refused, a Customer's email the portal could not file, a team email that missed people, and follow-up emails that keep failing. A row about no one Proposal has an empty Proposal id and lands on a System card. The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
 _Avoid_: Event log (the tool's own Projects history), feed
 
 ### Access and privacy
@@ -411,7 +423,7 @@ A salesperson's own mark that a row on This Week is finished for the week, from 
 _Avoid_: Closed, cleared, completed, "Done, nothing to log" (the menu's old wording, from when a logged call also closed a row)
 
 **Done tab**:
-The Contacts page tab that lists the companies marked Done, newest first, each with "Done <date> by <name>" and when it comes back: "Back on This Week the week of <date>" when the salesperson set a Return week for it on that list, else a Maintenance account shows the week it comes back, and a BD account shows "Due again from <date>", or "Due, waiting for a spot on the 10" once that date has passed and the list had no room. A company leaves the tab when it lands on a This Week list again, or when it is archived. Undo works there only in the week it was marked Done. Its dates come from the cadence or the Return week and cannot be edited there (Hanz, 2026-12-15); a Return week is changed on the contact page or the BD accounts tab. A line whose No-answer email is still unsaved also says "Email to write" (#991).
+The Contacts page tab that lists the companies marked Done, newest first, each with "Done <date> by <name>" and when it comes back: "Back on This Week the week of <date>" when the salesperson set a Return week for it on that list, else a Maintenance account shows the week it comes back, and a BD account shows "Due again from <date>", or "Due, waiting for a spot on the 10" once that date has passed and the list had no room. For a BD account held off after its round's email, the date is the later of its cadence date and the day the hold-off ends, so it never says "Due" while the Weekly 10 and Give me another still skip it (#995). A company leaves the tab when it lands on a This Week list again, or when it is archived. Undo works there only in the week it was marked Done. Its dates come from the cadence or the Return week and cannot be edited there (Hanz, 2026-12-15); a Return week is changed on the contact page or the BD accounts tab. A line whose No-answer email is still unsaved also says "Email to write" (#991).
 _Avoid_: Done list, history, finished, completed accounts
 
 **Friday batch**:
@@ -435,7 +447,7 @@ A person at a BD account or a Maintenance account who has been marked as one to 
 _Avoid_: Starred contact (its old name, when an account had one), main contact, key contact (that is the importance level), lead (that is an incoming request for a bid)
 
 **Give me another**:
-The This Week button that adds one more company to this week's list, after the Weekly 10, each time it is pressed: the next by score in the same order as the Weekly 10 (ties in that week's random order). It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, an Archived account, or a Maintenance follow-up (those wait for a later Weekly 10).
+The This Week button that adds one more company to this week's list, after the Weekly 10, each time it is pressed: the next by score in the same order as the Weekly 10 (ties in that week's random order). It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, a BD account held off after its round's email, an Archived account, or a Maintenance follow-up (those wait for a later Weekly 10). A BD account is held off after its round's email until the emailed person's own follow-up cadence comes round (their own cadence as it is set now, if it ran on the email's day), or the BD follow-up cadence (every 3 months by default) when they have none. A Real conversation ends that at once, and an email from before the account was restored holds nothing off (#995). The Weekly 10 skips it the same way, checked as of the Monday that list starts, so an account whose hold-off ends that Monday is picked. Holding off only stops new picks: a row left open still carries over, and Done is how the salesperson drops it.
 _Avoid_: Give Me 10 More (its old name, when it added up to ten at once), extra 10, ten more, refill
 
 **Maintenance follow-up**:

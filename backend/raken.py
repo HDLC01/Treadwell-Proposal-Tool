@@ -433,6 +433,21 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
         _keep_access(body)
     _forget_summary()
     log.info("raken: connected")
+    _system_alert(False)
+
+
+def _system_alert(refused: bool) -> None:
+    """The admin's System alert for the Raken sign-in (#977): raised when Raken refuses it, ended
+    when it is renewed or connected again. Called with _RENEW_LOCK released (access_token,
+    finish_sign_in): the bell's store write never holds up a renewal. Never raises."""
+    try:
+        import system_alerts
+        if refused:
+            system_alerts.trouble("raken")
+        else:
+            system_alerts.ok("raken")
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
+        log.warning("raken: the system alert was not kept (%s)", type(exc).__name__)
 
 
 def _renew() -> str:
@@ -466,11 +481,17 @@ def access_token() -> str:
     caller that waited on the lock reuses the token the first one got, never renewing again with
     the refresh token the first one already spent."""
     _require_configured()
-    with _RENEW_LOCK:
-        token = _ACCESS.get("token")
-        if token and monotonic() < _ACCESS["until"]:
-            return token
-        return _renew()
+    try:
+        with _RENEW_LOCK:
+            token = _ACCESS.get("token")
+            if token and monotonic() < _ACCESS["until"]:
+                return token
+            token = _renew()
+    except SignInExpired:
+        _system_alert(True)         # the admin's System alert (#977), with the lock released
+        raise
+    _system_alert(False)
+    return token
 
 
 # ─── the day's call count (#928) ──────────────────────────────────────────────

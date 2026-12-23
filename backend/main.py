@@ -29,7 +29,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -104,6 +104,7 @@ import pva_budget
 import pva_claude
 import pva_settings
 import pva_refresh_worker
+import pva_alerts
 import proposal_fonts
 import raken
 import raken_actuals
@@ -5209,6 +5210,16 @@ def _cli_env() -> Dict[str, str]:
     }
 
 
+def _claude_ran(returncode: int, out: str, err: str) -> None:
+    """The Claude sign-in's System alert for the admin (#977, system_alerts.claude_ran): a refused
+    sign-in raises it, a run that worked ends it. Never raises."""
+    try:
+        import system_alerts
+        system_alerts.claude_ran(returncode, out, err)
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the request
+        log.warning("system alert claude not noted (%s)", type(exc).__name__)
+
+
 def _autofill_via_cli(user_input: str,
                       system_prompt: str = _AUTOFILL_SYSTEM_PROMPT, *,
                       model: Optional[str] = None, timeout: int = 60,
@@ -5303,6 +5314,9 @@ def _autofill_via_cli(user_input: str,
         log.info("Claude CLI returncode=%s, stdout %s chars, stderr %s chars",
                  proc.returncode, len(out), len(err))
 
+    # A refused sign-in stops every Claude feature until a new token is set: one System alert for
+    # the admin per outage (#977); a run that worked ends it.
+    _claude_ran(proc.returncode, out, err)
     if proc.returncode != 0:
         raise RuntimeError(
             f"claude CLI exited with code {proc.returncode}. "
@@ -10763,6 +10777,126 @@ def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
     return {"ok": True, "role": body.role, "emails": saved}
 
 
+# ── the Foreman directory (#978, decision 3 on #967) ─────────────────────────
+# Who a job's Foreman is when Project Analytics flags it Over budget or Behind: the name as written on
+# the calendar bar, the Foreman's email, other spellings, and whether they have a Treadwell sign-in
+# (an email-only Foreman is emailed at once and has no bell row). Admin-only, to read as well as to
+# change: it holds the email of people who are not staff.
+FOREMAN_NAME_MAX = 80
+FOREMAN_SPELLINGS_MAX = 10
+
+
+class BellForemanIn(BaseModel):
+    name: str = ""
+    email: str = ""
+    other_spellings: List[str] = []
+    has_sign_in: bool = False
+    replaces: str = ""              # Change: the name the form started from (a spelling fixed)
+
+
+def _one_line(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+@app.get("/api/bell/foremen")
+def api_bell_foremen(request: Request) -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        return {"ok": True, "set_up": True, "foremen": notification_store.foremen()}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foremen read failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't load the Foreman directory."}
+
+
+@app.put("/api/bell/foremen")
+def api_bell_foreman_save(body: BellForemanIn, request: Request) -> Dict[str, Any]:
+    """Add a Foreman, or change one: keyed on the name, matched ignoring case and spaces, so typing
+    the same name in another case changes that Foreman rather than adding a second. `replaces` is
+    the name Change started from, so fixing a misspelt name changes that Foreman too. A name or a
+    spelling another Foreman already has is refused: each spelling belongs to one Foreman."""
+    _require_admin(request)
+    name = _one_line(body.name)
+    if not name or len(name) > FOREMAN_NAME_MAX:
+        raise HTTPException(400, "Enter the Foreman's name as it is written on the calendar.")
+    email = (body.email or "").strip().lower()
+    if email and (len(email) > 254 or not _PORTAL_EMAIL_RE.match(email)):
+        raise HTTPException(400, "Enter a valid email address.")
+    if len(body.other_spellings or []) > FOREMAN_SPELLINGS_MAX:
+        raise HTTPException(400, "A Foreman has at most %d other spellings." % FOREMAN_SPELLINGS_MAX)
+    spellings: List[str] = []
+    seen = {pva_alerts.name_key(name)}
+    for raw in body.other_spellings or []:
+        one = _one_line(raw)
+        if len(one) > FOREMAN_NAME_MAX:
+            raise HTTPException(400, "Each other spelling is at most %d characters."
+                                % FOREMAN_NAME_MAX)
+        if one and pva_alerts.name_key(one) not in seen:
+            seen.add(pva_alerts.name_key(one))
+            spellings.append(one)
+    mine = {pva_alerts.name_key(name), pva_alerts.name_key(_one_line(body.replaces))} - {""}
+    try:
+        listed = notification_store.foremen()
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the Foreman. Try again."}
+    same = [f["name"] for f in listed if pva_alerts.name_key(f["name"]) in mine]
+    for other in (f for f in listed if f["name"] not in same):
+        theirs = {pva_alerts.name_key(s) for s in [other["name"]] + other["other_spellings"]}
+        for typed in [name] + spellings:
+            if pva_alerts.name_key(typed) in theirs:
+                raise HTTPException(400, "%s is already written for %s. Each spelling belongs to "
+                                         "one Foreman." % (typed, other["name"]))
+    try:
+        saved = notification_store.save_foreman(
+            {"name": name, "email": email, "other_spellings": spellings,
+             "has_sign_in": bool(body.has_sign_in)}, replaces=same)
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the Foreman. Try again."}
+    drafts.log_event(None, _user_email(request), "bell_foreman_saved", {"count": 1})
+    return {"ok": True, "foreman": saved}
+
+
+@app.delete("/api/bell/foremen")
+def api_bell_foreman_delete(request: Request, name: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        found = notification_store.delete_foreman(_one_line(name))
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell foreman delete failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't remove the Foreman. Try again."}
+    if found:
+        drafts.log_event(None, _user_email(request), "bell_foreman_removed", {"count": 1})
+    return {"ok": True, "found": found}
+
+
+@app.post("/api/bell/pva-alerts/run")
+def api_bell_pva_alerts_run(request: Request) -> Dict[str, Any]:
+    """The manual trigger made for testing Over budget and Behind on staging (#978), where the 7:30
+    AM Daily refresh is off: the alert's comparison on the read Project Analytics already keeps (no
+    Raken call), now. Admin only, and only on a server limited to fixture users (BELL_WORKER_ONLY)
+    with BELL_PVA_ALERTS_ENABLED on: prod refuses it."""
+    _require_admin(request)
+    try:
+        done = pva_alerts.run_for_test(plan_vs_actual.fetch())
+    except pva_alerts.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell pva alerts trigger failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't run the Over budget and Behind check."}
+    return {"ok": True, **done}
+
+
 @app.post("/api/bell/seen")
 def api_bell_seen(body: BellSeenIn, request: Request) -> Dict[str, Any]:
     """Seen, up to the newest row the panel showed; or, with `card`, that one card (closing its
@@ -11107,6 +11241,37 @@ def api_to_dropbox(payload: ToDropboxIn, request: Request) -> Dict[str, Any]:
 
 
 # ─── Identity + admin (Supabase profiles / roles) ─────────────────────
+# A new staff account's first sign-in (#977, story 71, decision 16): a Normal item for the System alerts
+# list. "New" is a profile made within the last day, so the accounts that already exist are never
+# announced on the day this ships; the bell records it once per account (its key is the account),
+# and this process asks once per account.
+_FIRST_SIGN_IN_WITHIN = timedelta(days=1)
+_SIGN_INS_NOTED: set = set()
+
+
+def _note_first_sign_in(user_id: str, prof: Optional[Dict[str, Any]]) -> None:
+    if not user_id or user_id in _SIGN_INS_NOTED or not prof:
+        return
+    _SIGN_INS_NOTED.add(user_id)
+    try:
+        # A row ensure_profile has just inserted carries no created_at at all: new. A stored row
+        # is new when it was made within the last day; one with no time is not judged new.
+        if "created_at" in prof:
+            made = prof.get("created_at")
+            when = datetime.fromisoformat(str(made).replace("Z", "+00:00")) if made else None
+            if when is None or when.tzinfo is None or \
+                    project_facts.now_utc() - when > _FIRST_SIGN_IN_WITHIN:
+                return
+        import system_alerts
+        mail = str(prof.get("email") or "")
+        system_alerts.note("first_sign_in", "accounts", "first_sign_in:" + str(user_id),
+                           "New account signed in",
+                           "%s signed in for the first time (%s)." % (
+                               bell.person_name(mail), mail or "no email"))
+    except Exception as exc:  # noqa: BLE001 - the sign-in is not worth the item
+        log.warning("first sign-in not noted (%s)", type(exc).__name__)
+
+
 @app.get("/api/me")
 def api_me(request: Request) -> Dict[str, Any]:
     """Current signed-in user (drives the login indicator + Admin link).
@@ -11120,6 +11285,7 @@ def api_me(request: Request) -> Dict[str, Any]:
         name = meta.get("full_name") or meta.get("name")
         if claims.get("sub"):
             prof = profiles.ensure_profile(claims["sub"], email or claims.get("email"), name)
+            _note_first_sign_in(claims["sub"], prof)
         else:
             prof = profiles.get_by_email(email)
     except Exception as exc:  # noqa: BLE001

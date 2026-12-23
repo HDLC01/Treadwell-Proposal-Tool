@@ -98,10 +98,30 @@ services:
       # And never without the fixture list: switched on with BELL_WORKER_ONLY empty, it emails
       # nobody (not a ${...} value on purpose, so .env cannot lift it).
       - BELL_URGENT_EMAIL_NEEDS_ONLY=on
+      # The tool's own System alert email (#977): sent from the tool through Resend, at once, day
+      # or night, to the System alerts list (Claude, Raken or Google sign-in, BasisBoard cut-off or
+      # down, portal down, the portal's follow-up worker stopped, backup failed). OFF on staging unless
+      # switched on by hand. It also needs SYSTEM_ALERT_RESEND_KEY and SYSTEM_ALERT_FROM, and it
+      # keeps to the fixture list above: with BELL_WORKER_ONLY empty it emails nobody.
+      - BELL_SYSTEM_EMAIL_ENABLED=${BELL_SYSTEM_EMAIL_ENABLED:-off}
+      # Where that email's link points: staging's own Admin page, never prod's.
+      - TOOL_PUBLIC_URL=https://staging.proposals.wetreadwell.com
       # The bell's BD morning list (#979): each salesperson's This Week calls due, OFF on staging
       # whatever .env says (not a ${...} value on purpose): staging's BD data holds RJ's real
       # contacts. Prod's compose file leaves it unset (on).
       - BELL_BD_MORNING_ENABLED=off
+      # Over budget and Behind on the bell (#978): after the 7:30 AM Daily refresh, an Urgent alert to
+      # the Company owner, the Estimating head and the job's Foreman (an email-only Foreman is emailed
+      # at once). OFF on staging unless switched on by hand; the Daily refresh is off here anyway, so
+      # check it with POST /api/bell/pva-alerts/run (admin), which answers only with BELL_WORKER_ONLY
+      # set. To check it: BELL_PVA_ALERTS_ENABLED=on and BELL_WORKER_ONLY=<the fixture users, and a
+      # fixture Foreman's email> in /opt/treadwell-staging/.env, up -d, "Refresh now" on Project
+      # Analytics, then the trigger. The trigger only records the bell rows: for the email-only
+      # Foreman's email to go as well, also BELL_WORKER_ENABLED=on and BELL_URGENT_EMAIL_ENABLED=on
+      # (still kept to BELL_WORKER_ONLY). Turn all four off again after.
+      - BELL_PVA_ALERTS_ENABLED=${BELL_PVA_ALERTS_ENABLED:-off}
+      # And never without the fixture list (not a ${...} value on purpose, so .env cannot lift it).
+      - BELL_PVA_ALERTS_NEEDS_ONLY=on
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:

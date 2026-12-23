@@ -699,6 +699,81 @@ GLOBAL_CHANGE_CASES = [("weekly", "weekly", 40, "Last live talk 4 weeks ago; nee
                        ("quarterly", "quarterly", 11, "Last live talk 4 weeks ago; needs 4 a year")]
 
 
+# The BD hold-off after the round's email (#995, spec #988: BD auto email 7/7; GLOSSARY.md "Give me another",
+# "Done tab"). holdOffUntil(emailAt, person, lastRealAt, bdCadence): the Central day a BD account's hold-off ends,
+# or null. It is the Central day of the account's latest round's email (any kind) plus the emailed person's own
+# cadence (their override as it stands now, if it ran through the email's day), else the BD follow-up cadence
+# (settings.bd_cadence;
+# quarterly when unknown), counted as cadenceIntervalDays counts it (weekly 7, monthly 30, quarterly 91 days). A
+# Real conversation with anyone at the company after the email (lastRealAt later than it) ends it: null. The
+# server's copy is priority.hold_off_until; test_bd_no_answer_hold_off.py runs these rows through both.
+# (case id, args, want)
+HOLD_EMAIL = "2026-11-04T10:00:00-06:00"
+HOLD_END = "2027-02-03"                     # Nov 4 + 91 days (quarterly)
+OWN_MONTHLY = {"cadence_override": "monthly", "cadence_override_until": "2027-03-01"}
+HOLD_OFF_CASES = [
+    ("bd_default_quarterly", [HOLD_EMAIL, contact(21), None, "quarterly"], HOLD_END),
+    ("bd_default_monthly", [HOLD_EMAIL, contact(21), None, "monthly"], "2026-12-04"),
+    ("bd_default_weekly", [HOLD_EMAIL, contact(21), None, "weekly"], "2026-11-11"),
+    ("an_unknown_setting_is_quarterly", [HOLD_EMAIL, contact(21), None, "fortnightly"], HOLD_END),
+    ("no_setting_is_quarterly", [HOLD_EMAIL, contact(21), None, None], HOLD_END),
+    # Joe at Acme has "every month until March": Acme comes back in a month (spec #988).
+    ("own_cadence_monthly", [HOLD_EMAIL, contact(21, **OWN_MONTHLY), None, "quarterly"], "2026-12-04"),
+    ("own_weekly_beats_a_monthly_default",
+     [HOLD_EMAIL, contact(21, cadence_override="weekly", cadence_override_until="2027-01-01"), None, "monthly"],
+     "2026-11-11"),
+    ("own_cadence_on_its_last_day",
+     [HOLD_EMAIL, contact(21, cadence_override="monthly", cadence_override_until="2026-11-04"), None, "quarterly"],
+     "2026-12-04"),
+    ("own_cadence_over_before_the_email",
+     [HOLD_EMAIL, contact(21, cadence_override="monthly", cadence_override_until="2026-11-03"), None, "quarterly"],
+     HOLD_END),
+    # Emailed Oct 20 while "every month until Oct 31" ran: a month from Oct 20, though the override is over today.
+    ("an_earlier_email_reads_the_override_that_ran_through_its_day",
+     ["2026-10-20T10:00:00-05:00", contact(21, cadence_override="monthly", cadence_override_until="2026-10-31"),
+      None, "quarterly"], "2026-11-19"),
+    ("an_override_with_a_bad_word_is_the_default",
+     [HOLD_EMAIL, contact(21, cadence_override="daily", cadence_override_until="2027-03-01"), None, "monthly"],
+     "2026-12-04"),
+    ("nobody_to_read_is_the_default", [HOLD_EMAIL, None, None, "quarterly"], HOLD_END),
+    # 04:30Z on Nov 5 is 10:30 PM on Nov 4 in Kansas City.
+    ("a_late_email_counts_from_its_central_day", ["2026-11-05T04:30:00Z", contact(21), None, "weekly"], "2026-11-11"),
+    ("a_real_conversation_after_it_ends_it", [HOLD_EMAIL, contact(21), "2026-11-10T09:00:00-06:00", "quarterly"], None),
+    ("a_real_conversation_a_minute_later_ends_it",
+     [HOLD_EMAIL, contact(21), "2026-11-04T10:01:00-06:00", "quarterly"], None),
+    ("a_real_conversation_before_it_does_not",
+     [HOLD_EMAIL, contact(21), "2026-10-20T10:00:00-05:00", "quarterly"], HOLD_END),
+    # Only a Real conversation AFTER the email ends it; one stamped the same instant (16:00Z is 10 AM CST) does not.
+    ("a_real_conversation_at_the_same_instant_does_not",
+     [HOLD_EMAIL, contact(21), "2026-11-04T16:00:00Z", "quarterly"], HOLD_END),
+    ("no_email_no_hold_off", [None, contact(21), None, "quarterly"], None),
+]
+
+# The hold-off is a priority exclusion (spec #988 "apart from the new hold-off exclusion"): `held_off_until`, on
+# the contact or laid over it as a fact, leaves the person out of new picks while today is before it. It comes
+# after archived, already on the list and tried in the last 3 days, and before "maintenance, not due yet" (the
+# server lays it only on a BD account's people). The person is still scored. (case id, contact, facts, excluded,
+# why)
+HELD_OFF = "held off after its round's email"
+HOLD_EXCLUSION_CASES = [
+    ("held_off_until_tomorrow", contact(1), {"held_off_until": "2026-11-05"}, True, HELD_OFF),
+    ("held_off_ends_today", contact(1), {"held_off_until": TODAY}, False, None),
+    ("held_off_ended_last_week", contact(1), {"held_off_until": "2026-10-28"}, False, None),
+    ("held_off_on_the_contact", contact(1, held_off_until=HOLD_END), {}, True, HELD_OFF),
+    ("a_null_hold_off_is_none", contact(1), {"held_off_until": None}, False, None),
+    ("archived_wins_the_reason", contact(1, archived_at="2026-10-01T10:00:00-05:00"), {"held_off_until": HOLD_END},
+     True, "archived"),
+    ("on_the_list_wins_the_reason", contact(1), {"has_open_task": True, "held_off_until": HOLD_END}, True,
+     "already in this week's list"),
+    ("tried_recently_wins_the_reason", contact(1, last_attempt_at=RECENT), {"held_off_until": HOLD_END}, True,
+     "tried in the last 3 days"),
+]
+
+# New picks leave a held-off company out (the Friday batch and Give me another, spec #988 story 52). 1 and 3 have
+# the best scores (key accounts); 1 is held off until Feb 3, 3's hold-off ended today. On Feb 3 itself 1 is back.
+HOLD_PEOPLE = [dict(c, held_off_until=h) for c, h in zip(news(range(1, 7)), [HOLD_END, None, TODAY, None, None, None])]
+
+
 def build_cases():
     cases = []
     for cid, args, _ in PACE_CASES:
@@ -791,6 +866,14 @@ def build_cases():
         pick_mix(5, 4, 4), None, [], TODAY, 3]})
     cases.append({"id": "pickm:next_from_interactions", "fn": "pickNext", "args": [
         MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY, 10]})
+    for cid, args, _ in HOLD_OFF_CASES:
+        cases.append({"id": "holdoff:" + cid, "fn": "holdOffUntil", "args": args})
+    for cid, c, facts, *_ in HOLD_EXCLUSION_CASES:
+        cases.append({"id": "holdexcl:" + cid, "fn": "scoreContact", "args": [c, facts, TODAY]})
+    cases.append({"id": "hold:pick", "fn": "pickWeekly", "args": [HOLD_PEOPLE, None, [], TODAY]})
+    cases.append({"id": "hold:next", "fn": "pickNext", "args": [HOLD_PEOPLE, None, [], TODAY, 10]})
+    cases.append({"id": "hold:pick_on_the_end_day", "fn": "pickWeekly", "args": [HOLD_PEOPLE, None, [], HOLD_END]})
+    cases.append({"id": "hold:next_on_the_end_day", "fn": "pickNext", "args": [HOLD_PEOPLE, None, [], HOLD_END, 10]})
     return cases + tie_cases()
 
 
@@ -824,7 +907,7 @@ def test_file_creates_only_window_bdcore(harness):
 @pytest.mark.parametrize("name", ["pace", "weeklyProgress", "freqOf", "touchesNeeded", "cadenceStatus", "fallbackNextAction",
                                   "scoreContact", "pickWeekly", "pickNext", "deriveContact", "nextDueDate",
                                   "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey",
-                                  "bdSplit", "rowStatus", "paceGoal", "paceState", "paceBeforeCrm"])
+                                  "bdSplit", "rowStatus", "paceGoal", "paceState", "paceBeforeCrm", "holdOffUntil"])
 def test_public_rules_are_exported(harness, name):
     assert name in harness["exports"]
     assert name in harness["lifted"]
@@ -1251,3 +1334,24 @@ def test_ties_at_one_company_stay_together_lower_id_first(harness):
     companies = [500 + (a + 1) // 2 for a, _ in pairs]
     assert companies == sorted(range(501, 521), key=lambda co: (result(harness, "tiekey:company:%d" % co), co))
     assert companies != sorted(companies)
+
+
+# ── the BD hold-off after the round's email (#995) ───────────────────────────────────────────────
+@pytest.mark.parametrize("cid, args, want", HOLD_OFF_CASES, ids=[c[0] for c in HOLD_OFF_CASES])
+def test_hold_off_until(harness, cid, args, want):
+    assert result(harness, "holdoff:" + cid) == want
+
+
+@pytest.mark.parametrize("cid, c, facts, excluded, why", HOLD_EXCLUSION_CASES, ids=[c[0] for c in HOLD_EXCLUSION_CASES])
+def test_the_hold_off_exclusion(harness, cid, c, facts, excluded, why):
+    got = result(harness, "holdexcl:" + cid)
+    assert (got["excluded"], got["exclude_reason"]) == (excluded, why)
+    assert (got["score"], got["reasons"]) == (40, ["Never contacted"]), "a held-off person is still scored"
+
+
+def test_new_picks_leave_a_held_off_company_out_until_its_end_day(harness):
+    for name in ("hold:pick", "hold:next"):
+        ids = ids_of(result(harness, name))
+        assert sorted(ids) == [2, 3, 4, 5, 6], name
+    for name in ("hold:pick_on_the_end_day", "hold:next_on_the_end_day"):
+        assert sorted(ids_of(result(harness, name))) == [1, 2, 3, 4, 5, 6], name
