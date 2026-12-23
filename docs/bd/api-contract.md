@@ -389,7 +389,8 @@ tasks under "Due now", outside the 10, never under "Extra companies".
 
 How a batch is filled (not AI; `BDCore.rankContacts` / `pickWeekly` / `pickNext`, ported to
 `backend/weekly.py`): every contact the salesperson owns and has not archived is scored; the ones
-the rules leave out (archived, already on this week's list, tried in the last 3 days, and a
+the rules leave out (archived, already on this week's list, tried in the last 3 days, **held off after
+its round's email**, reason "held off after its round's email" (#995, "The BD hold-off" below), and a
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
 dropped, in a Friday batch and in Give me another alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
@@ -404,6 +405,21 @@ list is for and its salesperson, so the Friday batch (built the Friday before), 
 Give me another agree all week, people tied at one company stay together (lower id first), and a new
 week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,
 which filled every week from the top of an A-Z import.)
+
+**The BD hold-off (#995, spec #988; `backend/bd/hold_off.py`, `priority.hold_off_until`,
+`BDCore.holdOffUntil`).** After a BD account's round's email of any kind (a saved No-answer email, a header
+Draft email, or our own "I sent it" email that reached the count), every BD person there is left out of new
+picks until the email's Central day plus the emailed person's own cadence (their override as it stands now,
+if it ran through the email's day, its last day included: nothing is stored, so an override changed later
+changes the end), else the BD follow-up cadence (`settings.bd_cadence`), counted as `next_due_date` counts it:
+weekly 7, monthly 30, quarterly 91 days. On that day the account is back. A Friday batch reads it as of the
+Monday its list starts, so an account whose hold-off ends that Monday is picked; Give me another reads it as of
+today. A Real conversation with anyone there after the email (a live talk, or an email or text they sent us)
+ends it at once, and an email dated before the account's restore day (`cadence_from`) holds nothing off. A
+Maintenance account is never held off (its 120 days restart from the email instead), and nothing is stored:
+the hold-off is worked out from the round's emails and the history each time a list is built. It only stops new
+picks: a row left open still carries over (a carried row is not picked), and a Return week's row still comes
+back. The Done tab shows the later of the cadence date and the hold-off's end (`due_again_from`).
 
 **The Weekly 10 is ten companies (#828; `weekly.rank_companies`, the rules in
 `backend/bd/company_facts.py`).** Each BD person is scored with their **company's** tries and 3-day
@@ -768,7 +784,8 @@ out on every read from the logged entries. Only the shown mark and the save are 
   claiming the week the same way); and an email logged as "I sent it" that is itself the try that reaches
   `needed` (`own_email`: no pop-up, nothing due; worked out from the entries, never stored, so changing or
   deleting that entry makes the email due again). Each starts the count again, fills the company's week and
-  leaves the row open. After a saved `no_answer` or `header_draft`, the first email logged as "I sent it" To
+  leaves the row open. At a BD account it also starts the BD hold-off (#995, under "How a batch is filled"):
+  no new pick of the account until the emailed person's cadence comes round, or a Real conversation. After a saved `no_answer` or `header_draft`, the first email logged as "I sent it" To
   the person it went To, before any other try, is that email being sent: not a try. A later one is, and so
   is that first one once a Real conversation dated after the save, or a restore after its day, began a new round.
 - `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
@@ -1295,8 +1312,8 @@ This Week's Calls to check, with Accept (`POST /api/bd/interactions/{id}/accept`
 week from before #1016 that holds several uses the latest). Ten calls on one day add the ten companies,
 in the order, that one call added before #1016. It leaves out any company with someone on this week's
 lists in any state or still open on a later week's list, and any company where anyone was tried in the
-last 3 days. Once next week's Friday batch is built, any company on next week's list in any state is left
-out too, and the new row goes straight to the top of that batch as a carried row (#1012). It never
+last 3 days, and any BD account held off after its round's email (#995, the hold-off above). Once next
+week's Friday batch is built, any company on next week's list in any state is left out too, and the new row goes straight to the top of that batch as a carried row (#1012). It never
 changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView, "task_id": int }`: the week it was
 built in, and the id of the task this call added (the page names that company, even when another call,
 say from the same person's phone, added a row it has not drawn yet). A
@@ -1827,7 +1844,7 @@ listed. Nothing on it can be edited (D4). Thirteen more fields:
 | `done_at` | timestamp | the latest Done on the row |
 | `done_by`, `done_by_name` | UserRef or null, string or null | who pressed Done; `null` when nobody was recorded (a row a logged call closed before #1011), and the page reads "Done <date>" |
 | `back_week` | date or null | maintenance: "Back the week of <Monday>", the Monday of its maintenance people's earliest `maintenance_due_date` (someone with none is due now), never before the week after `week_start`, never before its Start week. `null` on a BD line |
-| `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
+| `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none); while the account is held off after its round's email (#995), the later of that and the day the hold-off ends. `null` on a maintenance line, and when nobody there has one and it is not held off |
 | `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date; never while `return_week` is set |
 | `return_week` | date or null | the return week on the line's list (`week_owner`, #1108): when one is set it is when the company comes back, and the line reads "Back on This Week the week of <Monday>" in place of `back_week` / `due_again_from`. `null` when that list has none |
 | `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |

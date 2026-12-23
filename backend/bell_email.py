@@ -31,13 +31,22 @@ one email per person and answers who it reached:
     bell's own record of it, so the worker off for a day never sends yesterday's news when it
     catches up, while a Friday-night question still goes on Monday at 7 AM.
 
+SYSTEM ALERTS (#977, decision 22): the rows of a "system" rule (notification_routing) are due at
+once, day or night, and are sent through the tool's own email path (system_email), one email per
+person, whether or not the portal answers: "Can't reach the portal" must not wait on the portal.
+They follow the same once-only, retry and 12-hour rules. A "night" rule (ACH refused, a signed
+contract not built) goes through the portal like any other, but at once in Quiet hours and never
+held by them, and a failed send is tried again 15 minutes later, not at 7 AM.
+
 Launch day stays quiet: the rows recorded as the first run's baseline are given as seen and never
 carry a due time.
 
 THE SWITCHES: BELL_URGENT_EMAIL_ENABLED on | off (default ON; staging's compose keeps it OFF unless
-the box's .env switches it on). BELL_URGENT_EMAIL_NEEDS_ONLY on | off (default OFF; staging's
-compose sets it ON): when on, nothing is sent unless BELL_WORKER_ONLY names the people this server
-may email, so switching the email on there without the fixture list emails nobody. The worker off
+the box's .env switches it on): the emails through the portal. BELL_SYSTEM_EMAIL_ENABLED
+(system_email; default ON, staging OFF): the System alerts through the tool's own path.
+BELL_URGENT_EMAIL_NEEDS_ONLY on | off (default OFF; staging's compose sets it ON): when on, nothing
+is sent (either path) unless BELL_WORKER_ONLY names the people this server may email, so switching
+the email on there without the fixture list emails nobody. The worker off
 (BELL_WORKER_ENABLED) sends nothing either, and BELL_WORKER_ONLY limits the email to those people
 too: anyone else's row is dropped, never sent.
 
@@ -54,6 +63,7 @@ import bell
 import notification_routing as routing
 import notification_store as store
 import project_facts
+import system_email
 
 log = logging.getLogger("treadwell.bell_email")
 
@@ -89,6 +99,11 @@ def _step(ev: Mapping[str, Any]) -> str:
     return (rule.step if rule and rule.step else None) or ALERT_STEP
 
 
+def _way(ev: Mapping[str, Any]) -> str:
+    data = ev.get("data") or {}
+    return routing.email_way(str(data.get("rule") or ev.get("type") or ""))
+
+
 def _first_due(row: Mapping[str, Any], email_only: bool) -> Optional[datetime]:
     """When this row's email was first due, before any retry: the stale clock runs from here. From
     the moment itself when the bell recorded it late (a catch-up), else from the bell's record."""
@@ -98,9 +113,10 @@ def _first_due(row: Mapping[str, Any], email_only: bool) -> Optional[datetime]:
         made = happened
     if made is None:
         return _when(row.get("email_due_at"))
+    way = _way(row.get("event") or {})
     if email_only:
-        return project_facts.after_quiet_hours(made)
-    return store.email_due(store.URGENT, made)
+        return made if way in ("system", "night") else project_facts.after_quiet_hours(made)
+    return store.email_due(store.URGENT, made, way)
 
 
 def _payload(ev: Mapping[str, Any], to: List[str], no_sign_in: List[str]) -> Dict[str, Any]:
@@ -127,18 +143,19 @@ def send_due(now: datetime) -> Dict[str, int]:
     """Email every Urgent row whose time has come (see the module docstring). Answers counts.
     Raises NotSetUp; any other failure leaves the rows for the next tick."""
     out = {"emailed": 0, "put_off": 0, "dropped": 0}
-    if not enabled():
+    via_portal, via_tool = enabled(), system_email.enabled()
+    if not (via_portal or via_tool):
         return out
     only = bell.only_people()
     if only is None and needs_only():
         return out
     portal = bell._HOOKS.get("portal")
-    if portal is None or not bell._portal_configured():
-        return out
+    via_portal = via_portal and portal is not None and bell._portal_configured()
     rows = store.due_emails(now)
     if not rows:
         return out
     by_event: Dict[int, List[Dict[str, Any]]] = {}
+    system: List[Dict[str, Any]] = []
     drop: List[Any] = []
     drop_close: List[Any] = []
 
@@ -155,11 +172,25 @@ def send_due(now: datetime) -> Dict[str, int]:
                 first is not None and now > first + STALE_AFTER):
             _drop([r])
             continue
-        by_event.setdefault(int(r["event_id"]), []).append(r)
+        if _way(ev) == "system":
+            if via_tool:
+                system.append(r)
+        elif via_portal:
+            by_event.setdefault(int(r["event_id"]), []).append(r)
+    for r in system:
+        data = r["event"].get("data") or {}
+        if system_email.send(r["person_email"], str(data.get("title") or "System alert"),
+                             str(data.get("body") or ""), str(data.get("link") or "")):
+            store.mark_emailed([r["id"]], now, close=[r["id"]] if r["outside"] else [])
+            out["emailed"] += 1
+        else:
+            store.put_off_email([r["id"]], now + RETRY)     # never held by quiet hours
+            out["put_off"] += 1
     again = project_facts.after_quiet_hours(now + RETRY)
     for rows_of_event in by_event.values():
         for group in _groups(rows_of_event):
             ev = group[0]["event"]
+            later = now + RETRY if _way(ev) == "night" else again
             to = sorted({r["person_email"] for r in group})
             no_sign_in = sorted({r["person_email"] for r in group if r["outside"]})
             try:
@@ -173,7 +204,7 @@ def send_due(now: datetime) -> Dict[str, int]:
                 log.warning("bell: the Urgent email was not sent (%s)", type(exc).__name__)
                 answer = None
             if not answer or answer.get("switched_off") or not answer.get("ok", True):
-                store.put_off_email([r["id"] for r in group], again)
+                store.put_off_email([r["id"] for r in group], later)
                 out["put_off"] += len(group)
                 continue
             reached = {str(e).strip().lower() for e in answer.get("emailed") or []}
@@ -187,7 +218,7 @@ def send_due(now: datetime) -> Dict[str, int]:
                                    close=[r["id"] for r in sent if r["outside"]])
                 out["emailed"] += len(sent)
             if rest:
-                store.put_off_email(rest, again)
+                store.put_off_email(rest, later)
                 out["put_off"] += len(rest)
     if drop:
         store.drop_email(drop, now, close=drop_close)

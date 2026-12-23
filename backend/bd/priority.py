@@ -6,6 +6,9 @@ score, reasons and exclusion, word for word.
     score(contact, facts, today) -> {"score", "reasons", "excluded", "exclude_reason"}
     reason_text(reasons) -> str          the chip: the top two reasons as sentences
     cadence_start(contact) -> str        BDCore.cadenceStart: the day the cadence clock runs from
+    hold_off_until(email_at, person, last_real_at, bd_cadence) -> str | None
+                                         BDCore.holdOffUntil: the day a BD account's hold-off after its
+                                         round's email ends (#995)
     ago_text(days), short_date(iso)      the two phrase helpers the reasons use (BDCore.agoText,
                                          BDCore.shortDate)
 
@@ -29,6 +32,9 @@ exactly as scoreContact does (a fact with the same name as a field replaces it):
                             Today it is the contacts.last_quote_date column (the Phase 6 bridge
                             writes it), so weekly.py sends no such fact; a later source of quote
                             activity would send it here instead of changing the rules.
+    held_off_until   "YYYY-MM-DD" (optional)  the end of the person's BD account's hold-off after its
+                            round's email (#995, hold_off_until; bd/hold_off.py loads it). The
+                            weekly builds lay it over a BD account's people only.
 
 THE FACTORS (BD's Phase 3 rules; the order below is the order points are added, which
 breaks ties between reasons of equal points):
@@ -55,6 +61,8 @@ EXCLUSION (checked in this order; an excluded contact still gets its score):
     archived_at set                         "archived"
     has_open_task                           "already in this week's list"
     last attempt fewer than 3 days ago      "tried in the last 3 days"
+    held_off_until after today              "held off after its round's email" (#995: the account was
+                                            emailed; a carried row is no pick, so it still comes back)
     maintenance and not maintenance_due     "maintenance, not due yet"   (a maintenance contact is on
                                             a list ONLY when its follow-up is due; the field is the
                                             contacts_summary one, laid over by facts like any other)
@@ -74,12 +82,17 @@ from . import bizdate
 # Two exclusion reasons, named because bd-core.js mirrors these exact words.
 TRIED_RECENTLY = "tried in the last 3 days"
 NOT_DUE_YET = "maintenance, not due yet"
+HELD_OFF = "held off after its round's email"       # BDCore's HELD_OFF (#995)
 
 ATTEMPT_COOLDOWN_DAYS = 3
 MAINTENANCE_TOUCH_DAYS = 120
 MAINTENANCE_TOUCHES = 3
 DEFAULT_FREQUENCY_BD = 4
 CADENCE_CAP = 40
+# Live touches a year for each BD cadence word: appsettings.CADENCE_FREQ, bd-core.js CADENCE_FREQ (kept here
+# so this module stays pure), and the cadence a missing or unknown word stands for.
+CADENCE_FREQ = {"weekly": 52, "monthly": 12, "quarterly": 4}
+DEFAULT_BD_CADENCE = "quarterly"
 
 MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 WEEKDAYS_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]       # date.weekday() order
@@ -240,6 +253,43 @@ def cadence_start(c: Any) -> str:
     return fresh if fresh and fresh > live else live
 
 
+def _cadence_word(v: Any) -> bool:
+    return isinstance(v, str) and v in CADENCE_FREQ
+
+
+def _instant(v: Any) -> Any:
+    """An aware datetime of a timestamp (text or datetime), or None when it cannot be read."""
+    try:
+        return bizdate.parse_ts(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def hold_off_until(email_at: Any, person: Any, last_real_at: Any, bd_cadence: Any) -> str | None:
+    """BDCore.holdOffUntil (#995, spec #988): the Central "YYYY-MM-DD" a BD account's hold-off after its round's
+    email ends, or None when there is none. `email_at` is the timestamp of the account's latest round's email of
+    any kind, `person` the contact it went To (None when nobody is left), `last_real_at` the account's last Real
+    conversation with anyone there, `bd_cadence` settings.bd_cadence. The end is the email's Central day plus the
+    person's own cadence (their override as it stands now, if it ran through the email's day: the last day counts;
+    nothing is snapshotted), else the BD follow-up cadence (quarterly when the word is unknown), as floor(365 / touches a year) days (weekly 7, monthly
+    30, quarterly 91). A Real conversation after the email ends it at once (None). The account is held off while
+    today is before the end; on the end day it is back."""
+    if not _truthy(email_at):
+        return None
+    when = _instant(email_at)
+    real = _instant(last_real_at) if _truthy(last_real_at) else None
+    if when is not None and real is not None and real > when:
+        return None
+    day = biz_date_of(email_at)
+    p = person or {}
+    until = str(_text(p.get("cadence_override_until")) or "")[:10]
+    if _cadence_word(p.get("cadence_override")) and until and until >= day:
+        word = p["cadence_override"]
+    else:
+        word = bd_cadence if _cadence_word(bd_cadence) else DEFAULT_BD_CADENCE
+    return (_dt.date.fromisoformat(day) + _dt.timedelta(days=365 // CADENCE_FREQ[word])).isoformat()
+
+
 # ── the score ────────────────────────────────────────────────────────────────────────────────
 def score(contact: Any, facts: Any = None, today: Any = None) -> dict:
     """BDCore.scoreContact. `facts` is laid over `contact` (see the module docstring)."""
@@ -320,6 +370,8 @@ def score(contact: Any, facts: Any = None, today: Any = None) -> dict:
         gap = days_between(c.get("last_attempt_at"), today_iso)
         if gap is not None and gap < ATTEMPT_COOLDOWN_DAYS:
             excluded, why = True, TRIED_RECENTLY
+    if not excluded and _truthy(c.get("held_off_until")) and today_iso < biz_date_of(c.get("held_off_until")):
+        excluded, why = True, HELD_OFF
     if not excluded and c.get("category") == "maintenance" and not _truthy(c.get("maintenance_due")):
         excluded, why = True, NOT_DUE_YET
     return {"score": _plain(total), "reasons": reasons, "excluded": excluded, "exclude_reason": why}

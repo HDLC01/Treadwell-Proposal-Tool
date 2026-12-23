@@ -57,6 +57,8 @@
       special_permissions_changed:"changed special permissions",
       // The bell's role lists on the Notification Sending page (#970).
       bell_role_changed:"changed a bell role list",
+      bell_foreman_saved:"saved a Foreman in the Foreman directory",
+      bell_foreman_removed:"removed a Foreman from the Foreman directory",
       banned:"banned", unbanned:"unbanned", deleted_user:"deleted",
       // A look at a customer's full bank numbers (#981), allowed or refused. Kept apart so the feed
       // never reads a refusal as a look. The allowed row is written BEFORE the portal answers, so it

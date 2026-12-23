@@ -13,6 +13,8 @@ the spec's routing tables:
   new_estimator    the person a Project has just been assigned to
   person           the one person a BD item is about (#979): the salesperson whose list, contact or
                    suggestion it is, or whoever owns the Gmail connection that ended
+  foreman          the job's Foreman on Project Analytics (#978), by the Foreman directory: the
+                   plan's Foreman, else the Foreman on the job's latest calendar bar
   billing, company_owner, estimating_head, bd, system_alerts
                    the role lists, kept on the Notification Sending page
 
@@ -22,7 +24,16 @@ THREE RULES ON TOP OF THE TABLE (decisions 7 and 19 on #967):
     event's level, and so are the people added to that one Project.
   * A per-project mute removes that person's Normal and Info rows. It never removes an Urgent one.
   * Nobody gets a row for something they did themselves. The person who caused a staff action is
-    left out (their own failures will be the exception, when there are failures to route).
+    left out, except for a failure of their own action (#977): a rule marked `own` keeps them,
+    and its SENDER is that person (a delivery that failed goes to whoever pressed Send).
+
+HOW ITS URGENT EMAIL GOES (#977, `email` on the rule; bell_email and notification_store read it):
+
+  ""       the Urgent email: 15 minutes unread, held by Quiet hours, sent by the portal.
+  "night"  the same, but never held by Quiet hours, and due at once inside them (decision 9 on
+           #967: ACH refused and a signed contract not built go at once at night).
+  "system" a System alert: emailed at once, day or night, through the tool's own minimal email
+           path (system_email), so it reaches the admin even with the portal down (decision 22).
 """
 from __future__ import annotations
 
@@ -45,6 +56,8 @@ ROLE_LABELS: Dict[str, str] = {
 }
 
 ESTIMATOR, CREATOR, NEW_ESTIMATOR, PERSON = "estimator", "creator", "new_estimator", "person"
+FOREMAN = "foreman"         # the job's Foreman (#978), from the Foreman directory
+SENDER = "sender"           # the staff member whose own action failed (an `own` rule's actor)
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,8 @@ class Rule:
     to: Tuple[str, ...]
     step: Optional[str] = None       # the Notification Sending step it belongs to
     words: str = ""                  # the card's line, for the events this tool records itself
+    own: bool = False                # a failure of the actor's own action: they keep their row
+    email: str = ""                  # how its Urgent email goes: "", "night" or "system"
 
 
 # rule name -> Rule. The rule names a Customer step after what the Customer did.
@@ -114,7 +129,31 @@ RULES: Dict[str, Rule] = {
     "gmail_ended": Rule(NORMAL, (PERSON,)),           # PERSON: whoever owns the connection
     "bd_friday_built": Rule(INFO, (PERSON,)),
     "bd_next_step_pending": Rule(INFO, (PERSON,)),    # a call summary's suggestion waits
+    # ── failures (#977): from the portal's outbox, and the tool's own ──
+    "delivery_failed": Rule(URGENT, (SENDER, ESTIMATOR), own=True),   # failed, bounced, spam
+    "reply_email_failed": Rule(URGENT, (SENDER,), own=True),          # a staff reply's email
+    "deposit_invoice_failed": Rule(URGENT, (BILLING, ESTIMATOR)),     # on approval
+    "contract_failed": Rule(URGENT, (SYSTEM_ALERTS, ESTIMATOR), email="night"),
+    "ach_refused": Rule(URGENT, (SYSTEM_ALERTS, BILLING), email="night"),
+    "inbound_lost": Rule(NORMAL, (SYSTEM_ALERTS,)),                   # a Customer's email lost
+    "team_email_failed": Rule(NORMAL, (SYSTEM_ALERTS,)),              # a staff email failed
+    "followup_email_failing": Rule(NORMAL, (SYSTEM_ALERTS,)),         # failing again and again
+    # ── System alerts (#977, decision 6 and 22): the admin only, Urgent, emailed at once ──
+    "system_alert": Rule(URGENT, (SYSTEM_ALERTS,), email="system"),
+    "system_recovered": Rule(INFO, (SYSTEM_ALERTS,)),                 # a source recovered
+    "raken_refresh_failed": Rule(NORMAL, (SYSTEM_ALERTS,)),           # the 7:30 AM refresh
+    "first_sign_in": Rule(NORMAL, (SYSTEM_ALERTS,)),                  # a new staff account
+    "access_changed": Rule(INFO, (SYSTEM_ALERTS,)),                   # a role or access change
+    # ── Project Analytics (#978, decisions 3 to 5): after the 7:30 AM Daily refresh ──
+    "over_budget_behind": Rule(URGENT, (COMPANY_OWNER, ESTIMATING_HEAD, FOREMAN)),  # flags changed
+    "foreman_unknown": Rule(NORMAL, (SYSTEM_ALERTS,)),     # a bar's Foreman not in the directory
 }
+
+
+def email_way(rule: str) -> str:
+    """How a rule's Urgent email goes: "", "night" or "system" (see the module docstring)."""
+    found = RULES.get(rule)
+    return found.email if found else ""
 
 
 def level_of(rule: str) -> str:
@@ -130,6 +169,7 @@ class Facts:
     creator: str = ""
     new_estimator: str = ""
     person: str = ""                                  # a BD item's one person (#979)
+    foreman: str = ""                                 # a job's Foreman's email (#978)
     actor: str = ""                                   # the staff member who caused it, if any
     roles: Mapping[str, Sequence[str]] = field(default_factory=dict)
     step_opt_ins: Mapping[str, Sequence[str]] = field(default_factory=dict)  # step -> people
@@ -152,7 +192,9 @@ def route(rule: str, facts: Facts) -> List[Tuple[str, str]]:
     if found is None:
         return []
     named = {ESTIMATOR: [facts.estimator], CREATOR: [facts.creator],
-             NEW_ESTIMATOR: [facts.new_estimator], PERSON: [facts.person]}
+             NEW_ESTIMATOR: [facts.new_estimator], PERSON: [facts.person],
+             FOREMAN: [facts.foreman],
+             SENDER: [facts.actor] if found.own else []}
     who: List[str] = []
     for to in found.to:
         who.extend(_people(named.get(to, facts.roles.get(to, ()))))
@@ -167,8 +209,8 @@ def route(rule: str, facts: Facts) -> List[Tuple[str, str]]:
         if person in seen:
             continue
         seen.add(person)
-        if actor and person == actor:
-            continue                      # your own action is not news to you
+        if actor and person == actor and not found.own:
+            continue                      # your own action is not news to you (your failure is)
         if person in muted and _RANK[found.level] < _RANK[URGENT]:
             continue                      # a mute silences Normal and Info, never Urgent
         out.append((person, found.level))

@@ -622,6 +622,12 @@ PORTAL_GETS = {
     # Read 2026-10-29 from the portal's instant-tabs change (822ad2c): returns the fixed Speculation
     # Rules JSON (prefetch the other proposal tabs, never prerender); no session, no writes, no mail.
     "/speculation-rules.json": "static (prefetch rules)",
+    # Read 2026-12-23 from the portal's notifications change (#974, portal main c7f24879): the bell's
+    # slim status read and the staff-event outbox read. Each one's first statement is
+    # `if not _admin_ok(request): return 401`; both only read, no writes, no mail (the outbox prune
+    # is a POST behind the same token).
+    "/api/admin/proposal-status": "service",
+    "/api/admin/staff-events": "service",
 }
 
 
