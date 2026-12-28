@@ -6,11 +6,14 @@ Urgent, Normal).
 WHEN AN ALERT CAN FIRE. Only after a SCHEDULED 7:30 AM Daily refresh (pva_refresh_worker.run_once
 calls after_daily_run) that read Raken fresh: its Raken block connected, not stale, read today
 (Central), and the calendar read without an error or a stale copy. A run that kept Raken numbers
-from an earlier read fires nothing, and leaves every job's flags as they were, so the next fresh read
+from an earlier day's read (or numbers that stop before yesterday) fires nothing, and leaves every
+job's flags as they were, so the next fresh read
 still tells the change. "Refresh now" never fires anything: it never calls in here. But one pressed
 before 7:30 counts as that day's check (Hanz, 2026-12-28): inside raken_actuals' cooldown the 7:30
 run takes its read instead of reading Raken again, the read is today's and fresh, and the run
-compares it, once.
+compares it, once. Pressed earlier, the 7:30 run reads Raken again and compares that read; if that
+read fails, the press's read (today's, through yesterday) is the one compared, so the day is still
+checked once (fresh_read).
 
 ONE ALERT PER CHANGE (decision 4). Each listed job's flags (Behind, Over budget) are compared with
 the flags last told for it (kept in notification_sources, row "pva_flags"). One Urgent event goes out
@@ -119,14 +122,31 @@ def _blocked() -> bool:
 
 # ── what the Daily refresh read ──────────────────────────────────────────────
 def fresh_read(body: Mapping[str, Any], now: datetime) -> bool:
-    """Did this run read Raken fresh, today, and the calendar without an error or a stale copy?"""
+    """Did this run read Raken fresh, today, and the calendar without an error or a stale copy?
+
+    A Raken block marked stale only because the 7:30 read failed still counts when the read it
+    kept was taken today and runs through yesterday: that is a "Refresh now" pressed before 7:30
+    (nothing else reads Raken earlier the same day), and it counts as that day's check (Hanz,
+    2026-12-28). Numbers that stop before yesterday, or with no "through" at all, do not."""
     raken = body.get("raken") if isinstance(body.get("raken"), Mapping) else {}
-    if raken.get("state") != "connected" or raken.get("stale"):
+    if raken.get("state") != "connected":
         return False
+    today = project_facts.biz_today(now)
     as_of = project_facts.to_central(raken.get("as_of"))
-    if as_of is None or as_of.date() != project_facts.biz_today(now):
+    if as_of is None or as_of.date() != today:
+        return False
+    if raken.get("stale") and not _through_yesterday(raken.get("through"), today):
         return False
     return bool(body.get("connected")) and not body.get("stale") and not body.get("error")
+
+
+def _through_yesterday(through: Any, today) -> bool:
+    """The kept read's numbers reach yesterday, the last day a read made today can hold."""
+    try:
+        last = datetime.strptime(str(through or ""), "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    return (today - last).days <= 1
 
 
 def jobs_of(body: Mapping[str, Any]) -> List[Dict[str, Any]]:

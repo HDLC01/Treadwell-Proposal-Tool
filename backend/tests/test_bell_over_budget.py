@@ -74,11 +74,12 @@ BEHIND = {"days_missed": 2, "days_booked": 22, "percent": 9.09, "hours": 48.0, "
           "days_no_crew": 0}
 
 
-def body(rows, when, *, stale=False, state="connected", calendar_ok=True):
-    """What the Daily refresh answers: plan_vs_actual's response, as much of it as the alert reads."""
+def body(rows, when, *, stale=False, state="connected", calendar_ok=True, through=None):
+    """What the Daily refresh answers: plan_vs_actual's response, as much of it as the alert reads.
+    `when` is when Raken was read (the block's "as of"); `through`, the last day its numbers hold."""
     return {"ok": True, "connected": calendar_ok, "stale": False, "error": None,
             "today": project_facts.biz_today(when).isoformat(),
-            "raken": {"state": state, "stale": stale, "message": None,
+            "raken": {"state": state, "stale": stale, "message": None, "through": through,
                       "as_of": project_facts.biz_now(when).replace(microsecond=0).isoformat()},
             "projects": rows}
 
@@ -203,6 +204,7 @@ def test_a_flag_clearing_is_quiet_and_a_cleared_flag_back_again_rings(world):
 def test_a_run_that_kept_raken_numbers_from_an_earlier_read_fires_nothing(world):
     launched(world)
     daily(world, central(15, 7, 30), [row(over=OVER)], stale=True)
+    daily(world, central(15, 7, 30), [row(over=OVER)], stale=True, through="2026-12-12")
     daily(world, central(15, 7, 30), [row(over=OVER)], state="unreachable", stale=True)
     assert events(world) == []
     # Nor is the job's state moved: the next fresh read still tells it.
@@ -420,6 +422,21 @@ def test_a_refresh_now_before_730_counts_as_that_days_check(world):
     pva_refresh_worker._tick(world.now)
     world.tick()
     assert len(events(world)) == 1 and emailed(world) == [JUAN], "not checked twice"
+
+def test_a_good_refresh_now_before_730_counts_when_the_730_read_fails(world):
+    """Hanz, 2026-12-28: pressed at 6 AM, outside the cooldown, the 7:30 run reads Raken again. When
+    that read fails, the block says stale, but the read it kept is this morning's press, through
+    yesterday: that press is the day's check, so the alerts use it, once."""
+    directory(world)
+    launched(world)
+    world.now = central(15, 7, 30)
+    world.daily = body([row(over=OVER)], central(15, 6, 0), stale=True, through="2026-12-14")
+    pva_refresh_worker.run_once(world.now)
+    world.tick()
+    assert len(events(world)) == 1 and emailed(world) == [JUAN]
+    daily(world, central(16, 7, 30), [row(over=OVER)], through="2026-12-15")
+    assert len(events(world)) == 1 and emailed(world) == [JUAN], "the day was checked once"
+
 
 # ── the weekend (decision 5) ─────────────────────────────────────────────────
 def test_weekend_alerts_wait_until_monday_7am(world):
