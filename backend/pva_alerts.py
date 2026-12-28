@@ -6,17 +6,29 @@ Urgent, Normal).
 WHEN AN ALERT CAN FIRE. Only after a SCHEDULED 7:30 AM Daily refresh (pva_refresh_worker.run_once
 calls after_daily_run) that read Raken fresh: its Raken block connected, not stale, read today
 (Central), and the calendar read without an error or a stale copy. A run that kept Raken numbers
-from an earlier read fires nothing, and leaves every job's flags as they were, so the next fresh read
-still tells the change. "Refresh now" never fires anything: it never calls in here.
+from an earlier day's read (or numbers that stop before yesterday) fires nothing, and leaves every
+job's flags as they were, so the next fresh read
+still tells the change. "Refresh now" never fires anything: it never calls in here. But one pressed
+before 7:30 counts as that day's check (Hanz, 2026-12-28): inside raken_actuals' cooldown the 7:30
+run takes its read instead of reading Raken again, the read is today's and fresh, and the run
+compares it, once. Pressed earlier, the 7:30 run reads Raken again and compares that read; if that
+read fails, the press's read (today's, through yesterday) is the one compared, so the day is still
+checked once (fresh_read).
 
 ONE ALERT PER CHANGE (decision 4). Each listed job's flags (Behind, Over budget) are compared with
 the flags last told for it (kept in notification_sources, row "pva_flags"). One Urgent event goes out
 when a flag is ADDED: a job going Behind or Over budget, a second flag joining the first, or a flag
-that had cleared coming back. A flag only clearing tells nobody, but it is remembered, so its return
-is news. How far off growing is not a change. What is not known is not a cleared flag: a job whose
-Budget was not read keeps its Over budget as it was, and a job not linked keeps both. A Budget read
-with no estimate found is known: not Over budget. A job left off one read keeps its flags, so coming
-back with the same flags is not news; one left off for more than KEEP_DAYS is forgotten.
+that had cleared coming back. How far off growing is not a change.
+
+BACK ON TRACK (Hanz, 2026-12-28). A job that had a flag and now has neither is one Info event
+("Back on track"), to the same people, through the same path, held on a weekend like the alert. One
+flag clearing while the other stays tells nobody. Either way the clearing is remembered, so a return
+is news, and staying on track the next morning tells nothing.
+
+What is not known is not a cleared flag: a job whose Budget was not read keeps its Over budget as
+it was, and a job not linked keeps both. A Budget read with no estimate found is known: not Over
+budget. A job left off one read keeps its flags, so coming back with the same flags is not news; one
+left off for more than KEEP_DAYS is forgotten.
 
 ONE ALERT, EVEN IF THE SAVE FAILS. An alert's source key is the job, its flags before and after, and
 the stamp of the last saved state. The alerts are recorded before the state is saved, so a save that
@@ -73,6 +85,7 @@ log = logging.getLogger("proposal_tool.pva_alerts")
 SOURCE = "pva_alerts"
 STATE = "pva_flags"                 # the notification_sources row: each job's flags last told
 RULE = "over_budget_behind"
+BACK = "back_on_track"              # Info: every flag the job had has cleared
 UNKNOWN = "foreman_unknown"
 SUBJECT = "pva_job"                 # a Project Analytics job, keyed on its row key
 PAGE = "/project-calendar.html"
@@ -109,14 +122,31 @@ def _blocked() -> bool:
 
 # ── what the Daily refresh read ──────────────────────────────────────────────
 def fresh_read(body: Mapping[str, Any], now: datetime) -> bool:
-    """Did this run read Raken fresh, today, and the calendar without an error or a stale copy?"""
+    """Did this run read Raken fresh, today, and the calendar without an error or a stale copy?
+
+    A Raken block marked stale only because the 7:30 read failed still counts when the read it
+    kept was taken today and runs through yesterday: that is a "Refresh now" pressed before 7:30
+    (nothing else reads Raken earlier the same day), and it counts as that day's check (Hanz,
+    2026-12-28). Numbers that stop before yesterday, or with no "through" at all, do not."""
     raken = body.get("raken") if isinstance(body.get("raken"), Mapping) else {}
-    if raken.get("state") != "connected" or raken.get("stale"):
+    if raken.get("state") != "connected":
         return False
+    today = project_facts.biz_today(now)
     as_of = project_facts.to_central(raken.get("as_of"))
-    if as_of is None or as_of.date() != project_facts.biz_today(now):
+    if as_of is None or as_of.date() != today:
+        return False
+    if raken.get("stale") and not _through_yesterday(raken.get("through"), today):
         return False
     return bool(body.get("connected")) and not body.get("stale") and not body.get("error")
+
+
+def _through_yesterday(through: Any, today) -> bool:
+    """The kept read's numbers reach yesterday, the last day a read made today can hold."""
+    try:
+        last = datetime.strptime(str(through or ""), "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    return (today - last).days <= 1
 
 
 def jobs_of(body: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -197,9 +227,13 @@ def _job_label(job: Mapping[str, Any]) -> str:
     return " ".join(x for x in (job.get("job_number"), job.get("name")) if x) or "A job"
 
 
-def _words(job: Mapping[str, Any], flags: List[str]) -> Tuple[str, str]:
-    title = "%s: %s" % (" and ".join(_WORDS[f][0] for f in flags), _job_label(job))
-    lines = []
+def _words(job: Mapping[str, Any], flags: List[str], prev: List[str]) -> Tuple[str, str]:
+    if not flags:                    # back on track: name what it is no longer
+        title = "Back on track: %s" % _job_label(job)
+        lines = ["No longer %s." % " and ".join(_WORDS[f][0] for f in prev)]
+    else:
+        title = "%s: %s" % (" and ".join(_WORDS[f][0] for f in flags), _job_label(job))
+        lines = []
     for f in flags:
         how = off_text(f, (job.get("how_far_off") or {}).get(f))
         lines.append("%s: %s." % (_WORDS[f][0], how) if how else "%s." % _WORDS[f][0])
@@ -216,10 +250,12 @@ def _link(job: Mapping[str, Any]) -> str:
 # ── the event ────────────────────────────────────────────────────────────────
 def _event(job: Mapping[str, Any], prev: List[str], flags: List[str], at: datetime, stamp: str,
            foreman: Optional[Mapping[str, Any]], roles: Mapping[str, List[str]]) -> Dict[str, Any]:
+    """The alert (a flag added), or back on track (`flags` empty: every flag in `prev` cleared)."""
     import bell                      # here: bell imports what imports this module
+    rule = RULE if flags else BACK
     email = str((foreman or {}).get("email") or "").strip().lower()
     email_only = email if email and not (foreman or {}).get("has_sign_in") else ""
-    routed = routing.route(RULE, routing.Facts(roles=roles, foreman=email))
+    routed = routing.route(rule, routing.Facts(roles=roles, foreman=email))
     signed_in = [p for p in routed if p[0] != email_only]
     staff = bell.staff_or_none()
     to = bell.only_staff(signed_in, staff)
@@ -227,16 +263,16 @@ def _event(job: Mapping[str, Any], prev: List[str], flags: List[str], at: dateti
     only = _only()
     if email_only and (only is None or email_only in only) and email_only not in no_sign_in:
         no_sign_in.append(email_only)
-    title, text = _words(job, flags)
+    title, text = _words(job, flags, prev)
     return {
-        "type": RULE, "level": routing.level_of(RULE),
+        "type": rule, "level": routing.level_of(rule),
         "subject_kind": SUBJECT, "subject_key": job["key"],
         "actor_kind": "system", "occurred_at": at.isoformat(), "source": SOURCE,
         # The change itself and the saved state it was made from: a replay before the state
         # moves on is the same key, so the store drops it.
         "source_key": "pva:%s:%s>%s:%s" % (job["key"], "+".join(prev), "+".join(flags), stamp),
-        "data": {"title": title, "body": text, "icon": "warning", "link": _link(job),
-                 "rule": RULE, "page": PAGE, "flags": list(flags),
+        "data": {"title": title, "body": text, "icon": "warning" if flags else "check",
+                 "link": _link(job), "rule": rule, "page": PAGE, "flags": list(flags),
                  "email_only": no_sign_in},
         "is_test": False,
         "to": to,
@@ -326,7 +362,7 @@ def _compare(jobs: List[Mapping[str, Any]], state: Dict[str, Any], at: datetime,
             if (OVER in job["flags"]) if job["over_known"] else (OVER in prev):
                 cur.add(OVER)
         after[job["key"]] = {"flags": [f for f in FLAGS if f in cur], "seen": today.isoformat()}
-        if cur - prev:
+        if cur - prev or (prev and not cur):
             out.append(_event(job, [f for f in FLAGS if f in prev], [f for f in FLAGS if f in cur],
                               at, stamp, find_foreman(job.get("foreman") or "", directory),
                               roles))

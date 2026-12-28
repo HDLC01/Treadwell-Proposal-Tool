@@ -41,9 +41,12 @@ thread. The stamp file is not a cross-process lock; with a second worker process
 
 OVER BUDGET AND BEHIND (#978). After each daily run, and only the daily run, pva_alerts compares each
 listed job's flags with the flags last told and puts one Urgent alert on the bell when a flag is
-added (backend/pva_alerts.py, its own switches). A run that did not read Raken fresh fires nothing.
+added, and one Info "Back on track" item when every flag a job had has cleared
+(backend/pva_alerts.py, its own switches). A run that did not read Raken fresh fires nothing.
 Weekend runs are held, and every tick from Monday 7 AM Central tells the newest one
-(pva_alerts.release_held). "Refresh now" never fires an alert.
+(pva_alerts.release_held). "Refresh now" never fires an alert itself, but a "Refresh now" pressed
+before 7:30 counts as that day's check (Hanz, 2026-12-28): pressed inside the cooldown, the run
+takes its read (plan_vs_actual.refresh_for_daily_run) and the alerts use it.
 
 Circular imports: this module never imports main; main starts it from a startup hook.
 """
