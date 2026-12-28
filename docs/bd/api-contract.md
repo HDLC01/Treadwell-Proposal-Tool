@@ -1391,16 +1391,13 @@ is a maintenance row of all of them, one whose people are maintenance and none d
 Its first reason is `You chose this week`. Its tasks are marked return rows (`tasks.return_row`), so a
 forced re-run moves an open one to the new batch as it moves carried copies. Every return week of that
 week is then deleted; a company archived or merged away, or with nobody left on the owner's list, gets no
-row and a history line (`return_week_dropped`, by nobody). **Until the return week** (the provisional
-default of spec #1106's open question) the Friday batch and Give me another leave the company out of that
-owner's picks, whatever its score or an older next step; a next step or promised call a person saves after
-the date (the contact edit `PATCH /api/bd/contacts/{id}`, a confirmed suggestion, which the call sheet
-and the tray both send, or a Recorded call's held step taken on Accept, `POST /api/bd/interactions/{id}/accept`)
-dated in an earlier week lets the company be scored normally from that step's week, and the return week
-still holds. A suggestion still waiting does not, nor does a date that person already had when the date was
-chosen (`return_weeks.old_steps`): the pages send old dates again on saves that do not change them (a step's
-wording edited, the Undo of "Clear next step", the call sheet putting back the kept step). Another salesperson's list is
-never touched.
+row and a history line (`return_week_dropped`, by nobody). **Until the return week** the Friday batch and
+Give me another leave the company out of that owner's picks, whatever its score or anyone's next step. The
+company's return week wins (Hanz, 2026-12-28, spec #1106's open question): a next step or promised call a
+person saves after the date (the contact edit `PATCH /api/bd/contacts/{id}`, a confirmed suggestion, or a
+Recorded call's held step taken on Accept) is saved as usual but does not bring the company back early.
+`return_weeks.early_from` and `old_steps` are left from the earlier rule and are no longer read. Another
+salesperson's list is never touched.
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
 
