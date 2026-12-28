@@ -10,17 +10,17 @@
     undo(conn, company_id, owner_id, row_week, actor, contact_id) -> date | None   Undo of a Custom cadence
     delete(conn, company_id, owner_id=None) -> None             no history line (the caller has one)
     drop(conn, rw, why) -> None                                 cannot have its row: deleted, with a history line
-    note_step(conn, contact_id, day) -> None                    a person saved a next step / promised call
 
 Custom cadence on a This Week row takes the company's row off this week's list and names the week it comes
 back: its RETURN WEEK, one per company and list owner (bd.return_weeks, migration 033). A This Week row is one
 salesperson's week at one company, so the date belongs to the company on that salesperson's list; the person
 it was pressed on only carries its history lines. bd/weekly.py's Friday batch puts the company on that week's
 list for sure and then deletes the return week (RETURN WEEKS there); until then the company is held off the
-picks for that owner, unless a person saves a next step or promised call dated in an earlier week (note_step:
-early_from). A date the company's people on that list already had when the return week was chosen (old_steps)
-is not a step set after it: the pages send old dates again on saves that do not change them. Nothing here
-emails or sends anything.
+picks for that owner. The company's return week wins (Hanz, 2026-12-28): a next step or promised call someone
+at the company is due for sooner, even one a person saves after the return week was chosen, does not bring the
+company back early. The early_from and old_steps columns (migration 033) are from the earlier rule, when such a
+step let the company back from its week; set_week and undo still keep them, and nothing reads them now.
+Nothing here emails or sends anything.
 
 THE CHOICES (parse), Central dates, weeks Monday to Sunday like the rest of This Week:
     "1_week" / "2_weeks"      the Mondays one and two weeks after the row's week
@@ -227,23 +227,3 @@ def drop(conn: Any, rw: Any, why: str) -> None:
               {"company_id": rw["company_id"], "owner_id": rw["owner_id"],
                "week_start": bizdate.iso_date(rw["week_start"]), "why": why},
               detail="Return week of %s dropped: %s" % (bizdate.day_words(rw["week_start"]), why))
-
-
-def note_step(conn: Any, contact_id: Any, day: Any) -> None:
-    """A PERSON saved a next step or promised call dated `day` on `contact_id` (the contact edit, the call
-    sheet's confirm, the tray's confirm; never a step still waiting to be confirmed). When the company has a
-    return week on that person's owner's list in a later week, the company is scored normally again from
-    `day`'s week (early_from, the earliest such week); the return week still holds. A date this person already
-    had when the return week was chosen (old_steps) changes nothing: it is an old step sent again (the step's
-    wording edited, the Undo of "Clear next step", the call sheet putting back the kept step). Provisional
-    default of spec #1106's open question."""
-    if day is None:
-        return
-    day = bizdate.parse_date(day)
-    week = bizdate.week_start(day)
-    conn.execute(
-        "update return_weeks rw set early_from = least(coalesce(rw.early_from, %(wk)s), %(wk)s)"
-        " from contacts c where c.id = %(cid)s and rw.company_id = c.company_id and rw.owner_id = c.owner_id"
-        " and rw.week_start > %(wk)s"
-        " and not (coalesce(rw.old_steps -> c.id::text, '[]'::jsonb) @> to_jsonb(%(day)s::text))",
-        {"wk": week, "cid": contact_id, "day": bizdate.iso_date(day)})
