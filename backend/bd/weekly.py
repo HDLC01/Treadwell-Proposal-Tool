@@ -182,10 +182,10 @@ are all maintenance and none due leads with one of them; its first reason is CHO
 marked return_row, so a forced re-run moves an open one to the new batch as it moves carried copies. Every
 return week of that week is then deleted: a company archived or merged away, or with nobody left on the
 owner's list, gets no row and its return week is dropped with a history line (return_week_dropped).
-Until its return week, the company is HELD (provisional default of spec #1106's open question): the Friday
-batch and Give me another leave it out of the picks for that owner (rank_owned), unless a person saved a next
-step or promised call after the date, dated in an earlier week (return_weeks.early_from): from that week on
-it is scored normally again, and the return week still holds. Another owner's list is never touched.
+Until its return week, the company is HELD: the Friday batch and Give me another leave it out of the picks
+for that owner (rank_owned). The company's return week wins (Hanz, 2026-12-28, spec #1106's open question): a
+next step or promised call someone there is due for sooner, even one saved after the date was chosen, does not
+bring it back early (return_weeks.early_from is no longer read). Another owner's list is never touched.
 place_return puts the row on a return week whose Friday batch is already built, at once.
 
 THE BD HOLD-OFF (#995, spec #988; bd/hold_off.py). After a BD account's round's email of any kind, rank_owned lays
@@ -657,11 +657,12 @@ def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status
 
 def load_held(conn: Any, owner: Any, week_start: Any) -> set:
     """The companies the owner's list for the week starting `week_start` leaves out of its picks (#1107,
-    RETURN WEEKS above): a return week after that week, and no early_from on or before it."""
+    RETURN WEEKS above): a return week after that week. The return week wins, so an early_from left from the
+    earlier rule counts for nothing."""
     ws = bizdate.parse_date(week_start)
     return {r["company_id"] for r in conn.execute(
-        "select company_id from return_weeks where owner_id = %s and week_start > %s"
-        " and (early_from is null or early_from > %s)", (_owner_id(owner), ws, ws)).fetchall()}
+        "select company_id from return_weeks where owner_id = %s and week_start > %s",
+        (_owner_id(owner), ws)).fetchall()}
 
 
 CHOSE_REASON = "You chose this week"
