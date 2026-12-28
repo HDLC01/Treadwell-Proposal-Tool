@@ -221,10 +221,12 @@ def _open_task(conn, contact_id):
     return out
 
 
-def _pending_recommendation(conn, contact_id):
+def _pending_recommendation(conn, contact_id, contact_row=None):
+    """The contact's latest waiting suggestion as the page shows it (interactions_service.shown_suggestion): its
+    day never before today, and none at all when it says what `contact_row`'s next step already says."""
     row = conn.execute(serialize.RECOMMENDATION_SELECT + " where r.contact_id = %s and r.status = 'pending'"
                        " order by r.created_at desc, r.id limit 1", (contact_id,)).fetchone()
-    return serialize.recommendation(row) if row else None
+    return interactions_service.shown_suggestion(row, contact_row)
 
 
 def _missed_call(conn, summary_row):
@@ -270,7 +272,7 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
                 "return_week": serialize.return_week(return_weeks.view(conn, row["company_id"], row["owner_id"])),
                 "may_set_return_week": bool(may_set),
                 "open_task": _open_task(conn, cid),
-                "pending_recommendation": _pending_recommendation(conn, cid),
+                "pending_recommendation": _pending_recommendation(conn, cid, row),
                 "missed_call": _missed_call(conn, row),
                 "find_email": find_email.state(conn, cid) if find_email.enabled() else None,
                 "tries": na.get("tries"), "no_answer_email": na.get("email")}

@@ -1401,8 +1401,9 @@
           : (c.redoing ? "Claude is writing a new summary." : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call."))) +
           "</p>");
     var step = part === "step" && held ? '<div class="cd-check-stepedit" data-check-step-editor></div>'
+      // The day Accept gives it: a day already past becomes today (call_summary.accept), so none is shown here.
       : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
-        (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
+        (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(acceptDay(held.due_date, S.today), S.today)) + "</span>" : "") + "</p>"
       : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>");
     var tx = !i.transcript ? "" : partHeadHtml(i, "transcript", !part) +
       (part === "transcript" ? partEditorHtml(i, "transcript")
@@ -1419,6 +1420,9 @@
         '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
         '">Accept</button>' + (c.can_redo ? redoButtonHtml(i, "btn btn-tertiary cd-check-redo") : "") + "</div>") + "</div>";
   }
+
+  /** A held step's day as Accept saves it: its own day, or today once that day has passed. */
+  function acceptDay(day, today) { return today && day < today ? today : day; }
 
   /** Redo summary (#1098): a button that names the call for a screen reader (its name starts with the words shown). */
   function redoButtonHtml(i, cls) {

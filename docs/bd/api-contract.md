@@ -850,6 +850,13 @@ Recommendation on the contact to `dismissed` with `decided_by: null` (only the n
 waits, and none is left under a step it just set). A person decides a pending one with `POST
 /api/bd/recommendations/{id}/confirm` or `/dismiss` (below).
 
+A `pending` Recommendation is answered as a page shows it (`interactions_service.shown_suggestion`): its
+`due_date` is its own day, or **today** (Central) once that day has passed, so no page offers a day already
+gone (the stored row keeps its day; `reason` is unchanged); and where the contact's `next_step` has the same
+words on the same day (its own or the shown one), it is not answered at all (`null`): confirming it would
+change nothing. This holds for `pending_recommendation` on `GET /api/bd/contacts/{id}` and `recommendation`
+on `POST /api/bd/contacts/{id}/interactions`.
+
 ### FollowupDraft
 
 The missed-call follow-up. Drafted, shown, edited, then sent by a person.
@@ -3406,8 +3413,9 @@ Recommendation (the examples show the fields that change). A suggestion that is 
 Accept as is (`{}`) or with changes. Sets the contact's `next_step` / `next_step_date`; if the customer
 asked for a date, send `"promised": true` to also set `promised_date`. Without it, a promise that went
 with the step being replaced (the same day) or is already past is cleared; any other promise stays.
-`status` is `confirmed` when taken as it is, `changed` when the action or the date was edited. Every
-other suggestion still pending on the contact is set to `dismissed` with `decided_by: null`, so none is
+Taken as it is, the day saved is the one the page was shown: the suggestion's own day, or today (Central)
+once that day has passed. `status` is `confirmed` when taken as it is, `changed` when the action or the
+date was edited. Every other suggestion still pending on the contact is set to `dismissed` with `decided_by: null`, so none is
 left to show under the step just chosen. 400 with `fields` for an empty or too long `action` (at most
 500 characters), a `due_date` that is not `YYYY-MM-DD`, or a `promised` that is not a boolean.
 

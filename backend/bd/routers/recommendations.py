@@ -10,7 +10,9 @@ two ways a person decides it (BD's api.js confirmRecommendation / dismissRecomme
   * confirm: the suggestion (with the person's edits) becomes the contact's next_step and
     next_step_date; `promised` also sets promised_date to that day. Without it, a promise that went
     with the step being replaced (the same day) or is already past is cleared, and any other stays.
-    Status `confirmed` when taken as it is, `changed` when the action or the day was edited. Every
+    Taken as it is, the day is the one the page showed: the suggestion's own day, or today (Central) once that
+    day has passed (interactions_service.suggested_day). Status `confirmed` when taken as it is, `changed`
+    when the action or the day was edited. Every
     other suggestion still waiting on the contact is set aside (dismissed, by nobody): the person
     just chose the step, so none is left to show under it or to overwrite it later.
   * dismiss: set aside; the contact's step stays as it was.
@@ -23,7 +25,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path
 
-from .. import bizdate, db, errors, return_weeks, serialize, web
+from .. import bizdate, db, errors, interactions_service, return_weeks, serialize, web
 from ..auth import require_role
 from ..paging import json_object, path_id
 
@@ -85,8 +87,10 @@ def confirm(rec_id: str = Path(alias="id"), body: Any = Body(None), me: dict = D
     with db.connect() as conn:
         rec = _pending(conn, rid)
         action = edits.get("action", rec["action"])
-        day = edits.get("due_date", rec["due_date"])
-        status = "confirmed" if (action, day) == (rec["action"], rec["due_date"]) else "changed"
+        # The day the page showed: a suggestion left waiting past its own day is offered on today.
+        shown = interactions_service.suggested_day(rec["due_date"], today)
+        day = edits.get("due_date", shown)
+        status = "confirmed" if (action, day) == (rec["action"], shown) else "changed"
         contact = conn.execute("select id, next_step_date, promised_date from contacts where id = %s for update",
                                (rec["contact_id"],)).fetchone()
         promised = contact["promised_date"]
