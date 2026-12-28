@@ -315,7 +315,7 @@
   /** A project box's head (#1092), in the words the card's proposal line used: the project (and its scope),
    *  Direct or GC, the Bid, the sent date and Won / Lost / Waiting. `hid` is its heading's id. */
   function boxHeadHtml(x, hid) {
-    if (!x) return '<div class="rv-proj-head"><h2 class="rv-proj-name" id="' + hid + '">No proposal on record</h2></div>';
+    if (!x) return '<div class="rv-proj-head"><h2 class="rv-proj-name is-none" id="' + hid + '">No proposal on record</h2></div>';
     var name = trim(x.project_name) || "Untitled project";
     var scope = trim(x.scope_name);
     var outcome = OUTCOME_PILL[x.outcome] ? x.outcome : "Waiting";
