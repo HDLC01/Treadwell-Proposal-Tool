@@ -10,8 +10,8 @@ THE RULES (bd/routers/week.py task_snooze / task_reopen, bd/return_weeks.py, bd/
   * The Friday batch of the return week adds the company's row right after the carried rows, whatever its
     score, rest or due date; the picks fill only what is left of the ten; a maintenance one uses one of the
     three places; every guaranteed row comes even past ten. A forced re-run keeps it. Then it is cleared.
-  * Until then the company is held off the picks and Give me another for that owner, unless a person saves a
-    next step or promised call dated in an earlier week (provisional default of the spec's open question).
+  * Until then the company is held off the picks and Give me another for that owner, even when a person saves a
+    next step or promised call dated in an earlier week: the company's return week wins (Hanz, 2026-12-28).
 
 THE FIXTURE SEED (bd/ops/fixture_seed.py), today Wed Nov 4 2026: Avery's (1) Friday batch 201 for the week of
 Nov 2: 301 Hal (Kaw Valley 17, maintenance, open), 302 Dana (Prairie Ridge 10, follow-up, open), 303 Priya
@@ -490,39 +490,53 @@ def test_a_built_return_week_with_nobody_left_drops_it_with_a_history_line(bd_se
     assert "nobody there is on the list now" in dropped[0][3]
 
 
-# ── the hold before the return week (provisional default) ─────────────────────────────────────
-def test_held_until_the_return_week_and_a_persons_next_step_lets_it_back_early(bd_seeded, bd_as_user, bd_db,
-                                                                                bd_today):
+# ── the hold before the return week: the company's return week wins (Hanz, 2026-12-28) ─────────
+def test_held_until_the_return_week_even_after_a_persons_next_step(bd_seeded, bd_as_user, bd_db, bd_today):
+    """Hanz, 2026-12-28: the company's return week wins. Dana gets a next step after the date was chosen,
+    dated Wed Nov 18; Prairie Ridge still stays off Avery's list until the week of Feb 1. The step itself
+    is saved as usual. Cleared, the same build picks it on that step, so the hold is what kept it off."""
     avery = bd_as_user(AVERY)
     _cadence(avery, 302, "3_months")                             # back the week of Feb 1
-    # A step set after the date, dated Wed Nov 18: from the week of Nov 16 Prairie Ridge is scored again.
     r = avery.patch("/api/bd/contacts/21", json={"next_step": "Call about the bid", "next_step_date": "2026-11-18"})
     assert r.status_code == 200, r.text
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-16")]
+    assert r.json()["contact"]["next_step_date"] == "2026-11-18", "the step is saved as usual"
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)]
     bd_today("2026-11-06")
     weekly.build_batch(bd_db, AVERY, "2026-11-06")
-    assert PRAIRIE not in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-09")], "still held the week before"
+    assert PRAIRIE not in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-09")], "held the week before"
     bd_today("2026-11-13")
     weekly.build_batch(bd_db, AVERY, "2026-11-13")
-    rows = _batch_rows(bd_db, AVERY, "2026-11-16")
-    assert PRAIRIE in [r[0] for r in rows] and not next(r for r in rows if r[0] == PRAIRIE)[2], \
-        "an ordinary pick, scored on its due next step"
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-16")], "the return week still holds"
+    assert PRAIRIE not in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-16")], \
+        "a step set after the return week does not bring the company back early"
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)], "the return week still holds"
+    # Control: with the return week cleared, the same build picks Prairie Ridge on Dana's due step.
+    bd_db.execute("delete from bd.return_weeks")
+    weekly.build_batch(bd_db, AVERY, "2026-11-13", force=True)
+    assert PRAIRIE in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-16")]
 
 
-def test_a_confirmed_suggestion_lets_it_back_early_and_a_waiting_one_does_not(bd_seeded, bd_as_user, bd_db):
+def test_an_early_week_left_from_before_lets_nothing_back(bd_seeded, bd_as_user, bd_db, bd_today):
+    """A return week saved while a next step could still let the company back early may carry an early week
+    (early_from). The return week wins now, so that early week no longer counts."""
+    assert _cadence(bd_as_user(AVERY), 302, "3_months").status_code == 200    # back the week of Feb 1
+    bd_db.execute("update bd.contacts set next_step = 'Call about the bid', next_step_date = '2026-11-18'"
+                  " where id = 21")
+    bd_db.execute("update bd.return_weeks set early_from = '2026-11-16'")    # as the earlier rule left it
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-16")]
+    bd_today("2026-11-13")
+    weekly.build_batch(bd_db, AVERY, "2026-11-13")
+    assert PRAIRIE not in [r[0] for r in _batch_rows(bd_db, AVERY, "2026-11-16")]
+
+
+def test_a_confirmed_suggestion_or_a_promise_lets_nothing_back(bd_seeded, bd_as_user, bd_db):
     avery = bd_as_user(AVERY)
     _cadence(avery, 302, "3_months")
-    # Suggestion 401 (Nov 6) still waits: nothing changes.
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)]
-    # A later step a person saves, the call sheet's and the tray's confirm (one route).
+    # The call sheet's and the tray's confirm (one route), then a promise and a later step on the contact.
     r = avery.post("/api/bd/recommendations/401/confirm", json={"due_date": "2026-12-09"})
     assert r.status_code == 200, r.text
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-12-07")]
-    # An earlier one moves it earlier; a later one never moves it later.
     assert avery.patch("/api/bd/contacts/21", json={"promised_date": "2026-11-25"}).status_code == 200
     assert avery.patch("/api/bd/contacts/21", json={"next_step_date": "2027-01-06"}).status_code == 200
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-23")]
+    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)]
 
 
 def test_a_step_dated_in_or_after_the_return_week_changes_nothing(bd_seeded, bd_as_user, bd_db):
@@ -536,40 +550,17 @@ def test_a_step_dated_in_or_after_the_return_week_changes_nothing(bd_seeded, bd_
     assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2026-11-16", None)]
 
 
-def test_an_old_step_sent_again_never_lets_it_back_early(bd_seeded, bd_as_user, bd_db):
-    """Dana's next step (Fri Nov 6) and promise (Thu Nov 5) were there before the date was chosen. The pages
-    send them again on saves that do not change them: the step's wording edited, the Undo of "Clear next
-    step", the call sheet putting back the kept step. None of those is a step a person set after the date."""
-    avery = bd_as_user(AVERY)
-    _cadence(avery, 302, "3_months")
-    saves = [
-        {"next_step": "Send the epoxy sample board today", "next_step_date": "2026-11-06",
-         "promised_date": "2026-11-05"},                                        # the wording only
-        {"next_step": None, "next_step_date": None, "promised_date": None},     # Clear next step
-        {"next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06",
-         "promised_date": "2026-11-05"},                                        # and its Undo
-    ]
-    for body in saves:
-        r = avery.patch("/api/bd/contacts/21", json=body)
-        assert r.status_code == 200, r.text
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", None)]
-    # A new date is a step set after the date: it lets the company back from its week.
-    assert avery.patch("/api/bd/contacts/21", json={"next_step_date": "2026-11-11"}).status_code == 200
-    assert _return_weeks(bd_db) == [(PRAIRIE, AVERY, "2027-02-01", "2026-11-09")]
-
-
-def test_accepting_a_recorded_calls_step_lets_it_back_early(calls, bd_db, bd_as_user):
-    """Accept (#1096) is a person taking Claude's held step after the date was chosen: like the tray's confirm,
-    a step dated before the return week lets the company back from its week. The held step alone does not."""
+def test_accepting_a_recorded_calls_step_lets_nothing_back(calls, bd_db, bd_as_user):
+    """Accept (#1096) is a person taking Claude's held step after the date was chosen: like any step, it
+    leaves the company's return week as it is."""
     bd_db.execute("insert into bd.return_weeks (company_id, owner_id, week_start, contact_id) values"
                   " (%s, %s, '2027-02-01', %s)", (COTTONWOOD, AVERY, MARISA))
     iid = calls(MARISA)
     tick(FakeClaude(GOOD))
-    assert _return_weeks(bd_db) == [(COTTONWOOD, AVERY, "2027-02-01", None)], "a held step is nobody's yet"
     r = bd_as_user(AVERY).post("/api/bd/interactions/%d/accept" % iid, json=seen(iid))
     assert r.status_code == 200, r.text
     assert r.json()["step"] == "confirmed"
-    assert _return_weeks(bd_db) == [(COTTONWOOD, AVERY, "2027-02-01", "2026-11-16")]
+    assert _return_weeks(bd_db) == [(COTTONWOOD, AVERY, "2027-02-01", None)]
 
 
 def test_give_me_another_skips_a_held_company(bd_seeded, bd_as_user, bd_db):
