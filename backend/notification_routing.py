@@ -146,6 +146,7 @@ RULES: Dict[str, Rule] = {
     "access_changed": Rule(INFO, (SYSTEM_ALERTS,)),                   # a role or access change
     # ── Project Analytics (#978, decisions 3 to 5): after the 7:30 AM Daily refresh ──
     "over_budget_behind": Rule(URGENT, (COMPANY_OWNER, ESTIMATING_HEAD, FOREMAN)),  # flags changed
+    "back_on_track": Rule(INFO, (COMPANY_OWNER, ESTIMATING_HEAD, FOREMAN)),  # flags all cleared
     "foreman_unknown": Rule(NORMAL, (SYSTEM_ALERTS,)),     # a bar's Foreman not in the directory
 }
 

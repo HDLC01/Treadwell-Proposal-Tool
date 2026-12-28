@@ -6,8 +6,11 @@ faked as the rows it would list; the Foreman directory is kept through its real 
 
   * After a scheduled 7:30 AM Daily refresh that read Raken fresh, one Urgent alert goes to the
     Company owner, the Estimating head and the job's Foreman each time the job's flags change: a
-    flag added, or a cleared flag back again. Unchanged the next morning: nothing. A flag only
-    clearing: nothing. The card shows How far off.
+    flag added, or a cleared flag back again. Unchanged the next morning: nothing. One flag
+    clearing while the other stays: nothing. The card shows How far off.
+  * Back on track (Hanz, 2026-12-28): a job whose every flag has cleared is one Info item to the
+    same people, once each time, held on a weekend, never emailed.
+  * A "Refresh now" pressed before 7:30 counts as that day's check (Hanz, 2026-12-28).
   * A run that kept Raken numbers from an earlier read fires nothing, and neither does "Refresh
     now". A Budget not read, or a job not linked, is not a cleared flag.
   * Weekend runs wait until Monday 7 AM, and only the newest weekend read is told.
@@ -192,7 +195,7 @@ def test_a_flag_clearing_is_quiet_and_a_cleared_flag_back_again_rings(world):
     launched(world)
     daily(world, central(15, 7, 30), [row(over=OVER)])
     daily(world, central(16, 7, 30), [row()])
-    assert len(events(world)) == 1, "back on plan is not an alert"
+    assert len(events(world)) == 1, "back on plan is no Urgent alert (an Info item: back on track)"
     daily(world, central(17, 7, 30), [row(over=OVER)])
     assert len(events(world)) == 2, "Over budget back again"
 
@@ -309,6 +312,114 @@ def test_each_job_is_its_own_card(world):
     assert sorted(c["title"] for c in alerts_of(world, "will")) == [
         "Behind: 4102 Nearman Creek", "Over budget: 4101 Jayhawk Hangar"]
 
+
+
+# ── back on track (Hanz, 2026-12-28) ─────────────────────────────────────────
+def back_of(world, who):
+    return [c for c in mine(world, who) if c["kind"] == "back_on_track"]
+
+
+def test_back_on_track_is_an_info_item_to_the_same_people_once(world):
+    """Hanz, 2026-12-28: a job that was Over budget or Behind and has neither now says so on the
+    bell, as an Info item, to the people the alert went to. Once per time it gets back on track."""
+    directory(world)
+    launched(world)
+    daily(world, central(15, 7, 30), [row(over=OVER)])
+    world.post("will", "read", {"card": alerts_of(world, "will")[0]["id"]})
+    daily(world, central(16, 7, 30), [row()])
+    assert len(events(world, "back_on_track")) == 1
+    c = back_of(world, "will")[0]
+    assert (c["level"], c["pinned"]) == ("info", False)
+    assert c["title"] == "Back on track: 4101 Jayhawk Hangar"
+    assert "No longer Over budget." in c["body"] and "Foreman: Juan Ortiz" in c["body"]
+    assert c["link"] == "/project-calendar.html?q=4101"
+    assert "\u2014" not in c["title"] + c["body"]
+    assert len(back_of(world, "kyle")) == 1 and back_of(world, "kylene") == []
+    # Info is never emailed: the email-only Foreman got the alert's email, not a second one.
+    assert emailed(world) == [JUAN]
+    people = {r["person_email"] for r in world.store["notifications"]
+              if r["event_id"] == events(world, "back_on_track")[0]["id"]}
+    assert people == {WILL, KYLE}
+    daily(world, central(17, 7, 30), [row()])
+    assert len(events(world, "back_on_track")) == 1, "still on track the next morning: nothing"
+    daily(world, central(18, 7, 30), [row(behind=BEHIND)])
+    daily(world, central(21, 7, 30), [row()])
+    assert len(events(world, "back_on_track")) == 2, "a new time off track, a new back on track"
+
+
+def test_back_on_track_names_the_flags_it_had(world):
+    launched(world)
+    daily(world, central(15, 7, 30), [row(over=OVER, behind=BEHIND)])
+    daily(world, central(16, 7, 30), [row()])
+    assert back_of(world, "will")[0]["body"].startswith("No longer Behind and Over budget.")
+
+
+def test_one_flag_clearing_while_the_other_stays_is_not_back_on_track(world):
+    launched(world)
+    daily(world, central(15, 7, 30), [row(over=OVER, behind=BEHIND)])
+    daily(world, central(16, 7, 30), [row(over=OVER)])
+    assert events(world, "back_on_track") == []
+
+
+def test_what_is_not_known_is_not_back_on_track(world):
+    """A Budget not read, or a job not linked, keeps its flags: it has not got back on track."""
+    def nearman(**kw):
+        return row("job:4102", "Nearman Creek", "4102", "Ana Ruiz", **kw)
+    launched(world, [row(), nearman()])
+    daily(world, central(15, 7, 30), [row(over=OVER), nearman(behind=BEHIND)])
+    daily(world, central(16, 7, 30), [row(budget="not_read"), nearman(linked=False)])
+    daily(world, central(17, 7, 30), [nearman(linked=False)])    # 4101 left off this read
+    assert events(world, "back_on_track") == []
+
+
+def test_a_foreman_with_a_sign_in_gets_back_on_track(world):
+    directory(world, name="Ryan James", email=RJ, has_sign_in=True)
+    launched(world, [row(foreman="Ryan James")])
+    daily(world, central(15, 7, 30), [row(foreman="Ryan James", over=OVER)])
+    daily(world, central(16, 7, 30), [row(foreman="Ryan James")])
+    assert len(back_of(world, "rj")) == 1
+
+
+def test_back_on_track_on_the_weekend_waits_until_monday(world):
+    launched(world)
+    daily(world, central(18, 7, 30), [row(over=OVER)])              # Friday
+    daily(world, central(19, 7, 30), [row()])                       # Saturday: back on plan
+    assert events(world, "back_on_track") == []
+    world.now = central(21, 7, 0)
+    pva_refresh_worker._tick(world.now)
+    world.tick()
+    assert len(events(world, "back_on_track")) == 1
+    assert back_of(world, "will")[0]["time_label"] == "Dec 19"
+
+
+def test_back_on_track_is_off_with_the_switch(world, monkeypatch):
+    launched(world)
+    daily(world, central(15, 7, 30), [row(over=OVER)])
+    monkeypatch.setenv("BELL_PVA_ALERTS_ENABLED", "off")
+    daily(world, central(16, 7, 30), [row()])
+    assert events(world, "back_on_track") == []
+
+
+# ── a Refresh now before 7:30 (Hanz, 2026-12-28) ─────────────────────────────
+def test_a_refresh_now_before_730_counts_as_that_days_check(world):
+    """Hanz, 2026-12-28: a "Refresh now" pressed before 7:30 counts as that day's check. Pressed
+    at 7:25, the 7:30 run takes its read (raken_actuals.fresh, inside the 10-minute cooldown) and
+    the alerts use it; the press itself rings nothing, and the day is not checked twice."""
+    directory(world)
+    launched(world)
+    world.now = central(15, 7, 25)
+    world.daily = body([row(over=OVER)], world.now)               # read at 7:25 this morning
+    r = client.post("/api/project-analytics/refresh", headers={"Authorization": "Bearer kyle"})
+    assert r.status_code == 200
+    assert events(world) == [], "the press rings nothing"
+    world.now = central(15, 7, 30)
+    pva_refresh_worker._tick(world.now)                           # the run takes the 7:25 read
+    world.tick()
+    assert len(events(world)) == 1 and emailed(world) == [JUAN]
+    world.now = central(15, 7, 35)
+    pva_refresh_worker._tick(world.now)
+    world.tick()
+    assert len(events(world)) == 1 and emailed(world) == [JUAN], "not checked twice"
 
 # ── the weekend (decision 5) ─────────────────────────────────────────────────
 def test_weekend_alerts_wait_until_monday_7am(world):
