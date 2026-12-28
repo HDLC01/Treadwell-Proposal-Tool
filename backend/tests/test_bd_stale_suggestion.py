@@ -140,3 +140,45 @@ def test_a_held_step_whose_day_has_passed_reads_as_the_day_accept_gives_it(tmp_p
 
     assert checked("2026-11-02") == "Send Dana the spring schedule, Wed, Nov 4", "a day gone reads as today"
     assert checked("2026-11-16") == "Send Dana the spring schedule, Mon, Nov 16", "a day ahead keeps its day"
+
+
+# ── the same held step in This Week's Calls to check box (BDCheck.box, bd-check.js), in node ─────────────────
+CHECK_BOX_JS = r"""
+const fs = require("fs"), vm = require("vm"), path = require("path");
+const [src, today, day] = process.argv.slice(2);
+const host = { innerHTML: "", addEventListener() {}, querySelector() { return null; } };
+const window = {
+  BD: { esc: (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;"),
+        icon: () => "", bizDateOf: (at) => String(at || "").slice(0, 10), fmtBizTime: () => "",
+        fmtDay: (iso, t) => "day:" + iso + "|today:" + t },
+  BDApi: {},
+};
+vm.runInNewContext(fs.readFileSync(src, "utf8"), { window });
+const call = { id: 110, occurred_at: "2026-10-30T10:00:00-05:00", summary: "Dana wants the spring schedule.",
+  transcript: "", user: null, contact: { name: "Dana Ruiz" },
+  check: { state: "waiting", can_check: true, summary_coming: false, redoing: false, can_redo: false,
+           held_step: { id: 901, action: "Send Dana the spring schedule", due_date: day, reason: "", promised: false } } };
+window.BDCheck.box(host, call, { today: today, me: { id: 1 } });
+const m = host.innerHTML.match(/<p class="cd-check-step" data-chk-step>(.*?)<\/p>/);
+console.log(JSON.stringify({ line: m ? m[1].replace(/<[^>]+>/g, "") : null }));
+"""
+
+
+def test_this_weeks_check_box_reads_a_held_step_whose_day_has_passed_as_today(tmp_path):
+    """This Week's Calls to check draws the same held step with BDCheck.box: a day gone reads as the day Accept
+    gives it (today, Central, from /api/bd/me), a day ahead keeps its own day."""
+    import pathlib
+
+    from _node import last_json_line, run_node
+
+    src = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "bd" / "js" / "bd-check.js"
+    script = tmp_path / "check_box.js"
+    script.write_text(CHECK_BOX_JS, encoding="utf-8")
+
+    def line(day):
+        proc = run_node(script, src, "2026-11-04", day)
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        return last_json_line(proc.stdout)["line"]
+
+    assert line("2026-11-02") == "Send Dana the spring schedule, day:2026-11-04|today:2026-11-04", "a day gone reads as today"
+    assert line("2026-11-16") == "Send Dana the spring schedule, day:2026-11-16|today:2026-11-04", "a day ahead keeps its day"
