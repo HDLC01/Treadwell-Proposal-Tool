@@ -78,10 +78,16 @@ services:
       # the owner list empty nothing runs, switch or not. Never "everyone" here.
       - BD_NIGHTLY_SEARCH_ENABLED=${BD_NIGHTLY_SEARCH_ENABLED:-off}
       - BD_NIGHTLY_SEARCH_OWNERS=${BD_NIGHTLY_SEARCH_OWNERS:-}
-      # Apollo lookups (#1144): OFF on staging, and staging gets NO key (the empty line wins over
-      # .env.staging), so staging never spends a real Apollo credit.
-      - BD_APOLLO_ENABLED=off
+      # Apollo lookups (#1144): staging gets NO key (the empty line wins over .env.staging) and answers
+      # from the canned stand-in (#1147, bd/apollo_stand_in.py), so it never spends a real Apollo
+      # credit. OFF unless BD_APOLLO_ENABLED=on is put in /opt/treadwell-staging/.env, and it only
+      # touches the BD_NIGHTLY_SEARCH_OWNERS above (fixture users only). BD_APOLLO_STAND_IN there picks
+      # the balance it reports: plenty, under50, empty or forbidden.
+      # A one-time trial with a real key must pass BOTH -e BD_APOLLO_API_KEY=... and
+      # -e BD_APOLLO_STAND_IN=off on that one command: a key beside the stand-in is refused.
+      - BD_APOLLO_ENABLED=${BD_APOLLO_ENABLED:-off}
       - BD_APOLLO_API_KEY=
+      - BD_APOLLO_STAND_IN=${BD_APOLLO_STAND_IN:-plenty}
       - BD_APOLLO_WEEKLY_CREDITS=${BD_APOLLO_WEEKLY_CREDITS:-}
       - BD_APOLLO_MONTHLY_CREDITS=${BD_APOLLO_MONTHLY_CREDITS:-}
       - BD_APOLLO_TEAM_FLOOR=${BD_APOLLO_TEAM_FLOOR:-}

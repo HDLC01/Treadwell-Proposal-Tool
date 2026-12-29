@@ -69,6 +69,10 @@ The defaults (#805, #806):
                                       BD_NIGHTLY_SEARCH_ENABLED on too, and with a key set
   BD_APOLLO_API_KEY           unset   the Apollo key, from the server environment only. Secret: never
                                       stored, logged or shown. Staging gets none
+  BD_APOLLO_STAND_IN          off     canned Apollo answers instead of Apollo (bd/apollo_stand_in.py),
+                                      for staging. The word is the balance it reports: plenty,
+                                      under50, empty or forbidden. Never beside a key (nothing runs);
+                                      prod's compose file forces it off
   BD_APOLLO_WEEKLY_CREDITS    35      the most Apollo credits spent in a credit week (Saturday to
                                       Friday, Central)
   BD_APOLLO_MONTHLY_CREDITS   150     the most spent in a calendar month (Central)
@@ -157,6 +161,8 @@ def reload() -> None:
     # ── Apollo lookups (#1144) ──
     g["BD_APOLLO_ENABLED"] = _bool("BD_APOLLO_ENABLED", False)
     g["BD_APOLLO_API_KEY"] = _str("BD_APOLLO_API_KEY")
+    stand_in = _str("BD_APOLLO_STAND_IN").lower()
+    g["BD_APOLLO_STAND_IN"] = "" if stand_in in ("off", "0", "false", "no") else stand_in
     g["BD_APOLLO_WEEKLY_CREDITS"] = _int("BD_APOLLO_WEEKLY_CREDITS", 35, lo=0)
     g["BD_APOLLO_MONTHLY_CREDITS"] = _int("BD_APOLLO_MONTHLY_CREDITS", 150, lo=0)
     g["BD_APOLLO_TEAM_FLOOR"] = _int("BD_APOLLO_TEAM_FLOOR", 50, lo=0)
@@ -191,6 +197,7 @@ BD_NIGHTLY_SEARCH_START_HOUR: int
 BD_NIGHTLY_SEARCH_END_HOUR: int
 BD_APOLLO_ENABLED: bool
 BD_APOLLO_API_KEY: str
+BD_APOLLO_STAND_IN: str
 BD_APOLLO_WEEKLY_CREDITS: int
 BD_APOLLO_MONTHLY_CREDITS: int
 BD_APOLLO_TEAM_FLOOR: int

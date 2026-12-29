@@ -53,6 +53,8 @@ services:
       # /opt/treadwell/.env, never in this file. The three limits default in bd/config.py when unset.
       - BD_APOLLO_ENABLED=${BD_APOLLO_ENABLED:-off}
       - BD_APOLLO_API_KEY=${BD_APOLLO_API_KEY:-}
+      # The canned stand-in Apollo is staging's only. A literal, so .env cannot select it here.
+      - BD_APOLLO_STAND_IN=off
       - BD_APOLLO_WEEKLY_CREDITS=${BD_APOLLO_WEEKLY_CREDITS:-}
       - BD_APOLLO_MONTHLY_CREDITS=${BD_APOLLO_MONTHLY_CREDITS:-}
       - BD_APOLLO_TEAM_FLOOR=${BD_APOLLO_TEAM_FLOOR:-}
