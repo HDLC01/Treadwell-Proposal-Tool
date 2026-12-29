@@ -1552,7 +1552,7 @@ def test_a_schedule_bar_opens_the_detail_by_event_id_or_the_panel_saying_why():
     block = js[i:js.index("  };", i)]
     # One call (#789 review): the Schedule never learns Plan vs Actual's states or its data.
     assert "pva.openEvent(ev.id, b.dataset.k)" in block
-    assert "openDetails(ev, r.line)" in block
+    assert "openDetails(ev, " in block and ": r.line);" in block
     assert "job_number" not in block and ".name" not in block
     assert "lookup" not in block and ".data(" not in block and "notInPvaLine" not in block
     pva = _pva_js()
@@ -1650,6 +1650,25 @@ def test_a_schedule_bar_asks_one_question_and_gets_the_detail_or_the_line():
                     {"key": "job:1", "origin": "schedule", "barKey": "bar-7"}, False, ""],
                    {"opened": False, "line": "Not in Plan vs Actual: outside the 14-day window"},
                    {"opened": False, "line": ""}, None]
+
+
+def test_a_timed_bar_with_no_row_says_it_is_not_a_job_not_that_it_is_outside_the_window():
+    """A meeting has no row at any date, so the window line would be false for one inside it. The
+    line stays blank while the list has not loaded."""
+    js = _page_js()
+    at = js.index("const openFrom = ")
+    fn = js[at:js.index("\n  };", at) + 5]
+    got = run('const said = []; let LINE = "";'
+              'const window = {TWPva: {openEvent: () => ({opened: false, line: LINE})}};'
+              'const openDetails = (ev, line) => said.push(line);'
+              'const BY_KEY = {t: {id: "t", all_day: false}, d: {id: "d", all_day: true}};'
+              + fn +
+              'const click = (k) => openFrom({target: {closest: () => ({dataset: {k: k}})}});'
+              'LINE = "Not in Plan vs Actual: outside the 14-day window"; click("t"); click("d");'
+              'LINE = ""; click("t");'
+              'out(said)')
+    assert got == ["Not in Plan vs Actual: an event with a time of day is not a job",
+                   "Not in Plan vs Actual: outside the 14-day window", ""]
 
 
 # ── the summary strip (#788): the counts filter the list ────────────────────────────────────────
