@@ -83,11 +83,14 @@ class FakeRaken:
         self.projects_next = None       # a nextOffset to send on every /projects page instead
         self.in_flight = 0
         self.max_in_flight = 0
-        # GET /projects/{uuid}/productionInsights (#783): each project's divisions, in the docs'
-        # shape. A project not in `insights` has no Raken budget: an empty collection.
-        self.insights = {}
-        self.insight_calls = []         # (project uuid, the full query) of every call
-        self.insight_fail = set()       # project uuids whose insights answer 500
+        # GET /budgets (#1165): each project's cost-code entries. A project not in `budgets` has
+        # no Raken budget. `extra_budgets` are sent whatever was asked.
+        self.budgets = {}
+        self.extra_budgets = []
+        self.budget_calls = []          # the projectUuids of every /budgets call
+        self.budget_params = []         # the full query of every /budgets call
+        self.budget_fail = None         # a status every /budgets call answers instead
+        self.budgeted = {}              # Job number -> hours, for a project not in `budgets`
         # GET /projects/{uuid}: every project in `projects` plus these, which the /projects
         # listing leaves out (as Raken's does for some ACTIVE projects, 2026-12-04).
         self.unlisted = []
@@ -176,14 +179,15 @@ class FakeRaken:
             if q.get("projectUuid"):
                 hits = [c for c in hits if c["project"]["uuid"] == q["projectUuid"]]
             return self._page(hits, url)
+        if url.path == "/api/budgets":
+            asked = url.params.get_list("projectUuids")
+            self.budget_calls.append(asked)
+            self.budget_params.append(url.params.multi_items())
+            if self.budget_fail is not None:
+                return httpx.Response(self.budget_fail, json={"message": "made-up budgets failure"})
+            entries = [e for u in asked for e in (self.budgets.get(u) or self._by_number(u))]
+            return self._page(entries + self.extra_budgets, url)
         parts = url.path.split("/")
-        if len(parts) == 5 and parts[:3] == ["", "api", "projects"] \
-                and parts[4] == "productionInsights":
-            uuid = parts[3]
-            self.insight_calls.append((uuid, dict(url.params)))
-            if uuid in self.insight_fail:
-                return httpx.Response(500, json={"message": "made-up insights failure"})
-            return self._page(self.insights.get(uuid, []), url)
         if len(parts) == 4 and parts[:3] == ["", "api", "projects"]:
             uuid = parts[3]
             self.get_calls.append(uuid)
@@ -196,6 +200,12 @@ class FakeRaken:
                     return httpx.Response(200, json=p)
             return httpx.Response(404, json={"message": "made-up: no such project"})
         return httpx.Response(404, json={"message": "not in the fake"})
+
+    def _by_number(self, uuid):
+        number = next((str(p.get("number") or "").strip()
+                       for p in self.projects + self.unlisted if p["uuid"] == uuid), "")
+        hours = self.budgeted.get(number)
+        return [] if hours is None else [{"projectUuid": uuid, "budgetedHours": hours}]
 
     def windows(self):
         """The distinct (fromDate, toDate) pieces asked for, in order."""
@@ -277,6 +287,21 @@ def project(uuid, number, name):
 
 
 _CARD_N = [0]
+
+
+def give_budget(fake, project_uuid, *hours):
+    """Budget a made-up Raken project: one cost code for each figure in `hours`."""
+    fake.budgets[project_uuid] = [
+        {"projectUuid": project_uuid, "costCode": {"uuid": "made-up-code-%s-%d" % (project_uuid, i)},
+         "budgetedHours": h, "budgetedMaterials": []} for i, h in enumerate(hours)]
+
+
+def budgeted(*pairs):
+    """{Job number: hours} for FakeRaken.budgeted, a number given twice added up."""
+    out = {}
+    for number, hours in pairs:
+        out[number] = out.get(number, 0) + hours
+    return out
 
 
 def card(project_uuid, day, worker, hours, approved=True, **extra):

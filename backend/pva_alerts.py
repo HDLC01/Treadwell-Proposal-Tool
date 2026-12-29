@@ -166,10 +166,8 @@ def jobs_of(body: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "job_number": str(r.get("job_number") or ""),
             "foreman": str(r.get("foreman") or "").strip(),
             "linked": linked,
-            # "shown" and "none" (read, no estimate found) are known; "not_read" and a budget
-            # still being read from Dropbox are not.
-            "over_known": linked and raken.get("budget") in ("shown", "none")
-            and not pva_allowance.of(r).looking,
+            # "shown" and "none" (Raken has no budget) are known; "not_read" is not.
+            "over_known": linked and raken.get("budget") in ("shown", "none"),
             # Where its allowance came from (#1163): carried for the words, not yet said.
             "budget_source": pva_allowance.of(r).source,
             "flags": [f for f in FLAGS if f in statuses],

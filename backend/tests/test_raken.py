@@ -355,17 +355,18 @@ def test_a_good_status_check_is_kept_too_and_connecting_again_asks_afresh(client
     assert fake.user_calls == 2
 
 
-# ── read-only: only GET, only the four paths we read (#927) ───────────────────
+# ── read-only: only GET, only the five paths we read (#927) ───────────────────
 @pytest.mark.parametrize("method, path", [
     ("POST", "/projects"), ("PUT", "/projects/" + UUID), ("DELETE", "/timeCards"),
     ("PATCH", "/userInfo"), ("get", "/projects"), ("HEAD", "/projects"), ("", "/projects"),
-    ("GET", "/budgets"), ("GET", "/workers"), ("GET", "/projects/p-1"),
+    ("GET", "/budgets/"), ("GET", "/budgets/" + UUID), ("GET", "/workers"),
+    ("GET", "/budgets?projectUuids=" + UUID), ("POST", "/budgets"), ("GET", "/projects/p-1"),
     ("GET", "/projects/" + UUID + "/productionInsights"), ("GET", "/projects/" + UUID + "/"),
     ("GET", "/projects/" + UUID + "\n"), ("GET", "/projects/../userInfo"), ("GET", "/Projects"),
     ("GET", "//projects"), ("GET", "/projects/"), ("GET", "/timeCards/"), ("GET", "projects"),
     ("GET", "/projects?limit=1"), ("GET", "https://evil.example/projects"), ("GET", ""),
 ])
-def test_anything_but_a_read_of_the_four_paths_fails_before_it_reaches_raken(
+def test_anything_but_a_read_of_the_five_paths_fails_before_it_reaches_raken(
         client, fake, as_admin, method, path):
     connect(client)
     tokens, calls = fake.token_calls, raken.calls_made()
@@ -377,8 +378,8 @@ def test_anything_but_a_read_of_the_four_paths_fails_before_it_reaches_raken(
 
 
 @pytest.mark.parametrize("path", ["/userInfo", "/projects", "/projects/" + UUID,
-                                  "/projects/" + UUID.upper(), "/timeCards"])
-def test_a_read_of_the_four_paths_reaches_raken(client, fake, as_admin, path):
+                                  "/projects/" + UUID.upper(), "/timeCards", "/budgets"])
+def test_a_read_of_the_five_paths_reaches_raken(client, fake, as_admin, path):
     connect(client)
     try:
         raken.request("GET", path)

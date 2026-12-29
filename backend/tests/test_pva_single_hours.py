@@ -17,7 +17,7 @@ import pva_settings
 from test_plan_vs_actual import mob
 from test_plan_vs_actual_xlsx import HEADERS, download, rows as sheet_rows, summary
 from test_pva_budget import as_admin, drafts, estimate  # noqa: F401
-from test_raken_actuals import (_clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 SETTINGS = "/api/project-analytics/settings"
@@ -45,7 +45,7 @@ def hall(google, fake, drafts):
     fake.projects = [project("r-2", "26.602", "Example Hall")]
     fake.cards = [card("r-2", day, w, 8) for day in ("2026-11-16", "2026-11-17")
                   for w in ("w-1", "w-2", "w-3")]
-    drafts.rows = [estimate("d-2", "Example Hall", "26.602", 200)]
+    fake.budgeted = budgeted(("26.602", 200))
 
 
 def walk(value, path=""):

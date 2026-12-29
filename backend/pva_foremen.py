@@ -35,11 +35,8 @@ calendar read (decision 4), of equal counts the first in sort order.
 THE BUDGET. The job's Budget is its allowance (pva_allowance), by the same rules as Plan vs
 Actual's. A job Plan vs Actual lists takes its row's budget; the others are set by
 pva_allowance.apply's `extra` (needs_budget says which), after Plan vs Actual's rows, and are never
-handed to pva_claude: the Foremen jobs' budget lookup asks Claude nothing (decision 17). An admin's
-confirmed link counts on the next GET. A job left out for no Budget carries its budget and Work
-type, so an admin confirms or picks its estimate from the Foremen tab with Plan vs Actual's own
-confirm (#953, decision 6): the budget-link route, admin-only, which answers with these figures
-worked out again.
+handed to pva_claude: the Foremen jobs' budget lookup asks Claude nothing (decision 17). A job left
+out for no budget is listed on the Foremen tab; its budget is added in Raken.
 """
 from __future__ import annotations
 
@@ -165,7 +162,7 @@ def _budget_reason(allowance: pva_allowance.Allowance) -> Optional[str]:
     """None when the allowance counts (shown, with hours), else why it does not."""
     if allowance.state == pva_allowance.SHOWN and allowance.hours > 0:
         return None
-    if allowance.state == pva_allowance.NOT_READ or allowance.looking:
+    if allowance.state == pva_allowance.NOT_READ:
         return REASON_BUDGET_BEING_READ
     return REASON_NO_BUDGET
 

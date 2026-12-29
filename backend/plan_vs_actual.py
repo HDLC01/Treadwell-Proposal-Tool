@@ -98,7 +98,7 @@ THE SUMMARY STRIP (#788), in the same response ("summary"), worked out once the 
     days' time cards, over the LINKED rows. With Raken not read, the plan of every row with a Job
     number and no Actual figure. "crew_size_missing" when a day that week has no Crew size
     (Booked hours for the week are short, or no figure when no day has one);
-  * the Budget totals: Budgeted hours (#877, from the jobs' estimates) added up over the linked
+  * the Budget totals: Budgeted hours (#1165, Raken's budgets) added up over the linked
     rows whose Budget pair shows them, against their Projected total hours (#878, Treadwell's own),
     with Over/under, and how many rows that is.
 
@@ -179,7 +179,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     numbers = list(numbers)
     foremen_jobs = list(foremen_jobs)
     foremen_side, extra = _foremen_side(foremen_jobs, projects, today)
-    pva_allowance.apply(projects, numbers, extra)
+    pva_allowance.apply(projects, extra)
     # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget. A
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
@@ -247,9 +247,8 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
     """The summary strip, from the rows as the response carries them (their Raken side set).
 
     COUNTS follow each row's own flags: a row Behind and Over budget counts under both, so the
-    counts can add up to more than `jobs`. A row whose Budget pair was not read, or whose budget
-    is still being read from Dropbox (#954), carries no flag (it could be Over budget) and so is
-    counted under none; `unflagged` says how many rows that
+    counts can add up to more than `jobs`. A row whose Budget pair was not read carries no flag
+    (it could be Over budget) and so is counted under none; `unflagged` says how many rows that
     is, so the strip can say why the counts fall short. With Raken not read (`raken_read` false)
     no row carries a flag, so the counts and `unflagged` are no figure (None), never zeros."""
     read = raken_block.get("state") == raken_actuals.STATE_CONNECTED
@@ -275,7 +274,7 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
 def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Total Budgeted hours against total Projected total hours over the linked rows whose Budget
     pair shows Budgeted hours (raken_actuals.BUDGET_SHOWN), and how many rows that is. A row with no
-    estimate found, or whose estimates were not read, is left out; with none left, the totals are no
+    budget in Raken, or whose Raken budget was not read, is left out; with none left, the totals are no
     figure. Projected total hours and Over/under are no figure while any of those rows has no
     projection (#878 gives every linked row one; a row built without the plan side has none)."""
     shown = [p["raken"] for p in linked if p["raken"].get("budget") == raken_actuals.BUDGET_SHOWN]
@@ -850,10 +849,6 @@ def fetch() -> Dict[str, Any]:
 # that refresh's outcome without reading Raken again; it gives up waiting after REFRESH_WAIT_S.
 _REFRESH_LOCK = threading.Lock()
 REFRESH_WAIT_S = 30 * 60
-# The daily run waits at most this long for the Dropbox reads the budgets ask for (#903), so the
-# day's snapshot holds what Dropbox gives; a page never waits for Dropbox. A full read after a
-# restart took about 160 seconds on prod (41 listings, 28 workbooks), so there is room for it.
-DROPBOX_WAIT_S = 300.0
 
 
 def refresh() -> Dict[str, Any]:
@@ -875,7 +870,7 @@ def refresh_for_daily_run(full_read: bool = False) -> Dict[str, Any]:
         if _REFRESH_LOCK.acquire(timeout=REFRESH_WAIT_S):
             _REFRESH_LOCK.release()
         return fetch()
-    return _refresh_locked(wait_for_dropbox=True, full_read=full_read)
+    return _refresh_locked(daily_run=True, full_read=full_read)
 
 
 def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
@@ -883,21 +878,20 @@ def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
     return bool(connected and not meta.get("error") and not meta.get("stale"))
 
 
-def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> Dict[str, Any]:
-    """The refresh itself, entered holding _REFRESH_LOCK, which it releases. The daily run
-    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads.
-    `full_read`: raken_actuals.read_and_keep's."""
+def _refresh_locked(daily_run: bool = False, full_read: bool = False) -> Dict[str, Any]:
+    """The refresh itself, entered holding _REFRESH_LOCK, which it releases. `daily_run`: the
+    7:30 AM run's. `full_read`: raken_actuals.read_and_keep's."""
     read = False
     try:
         today = pc.today_central()
         hours = pva_settings.hours_per_workday()
         connected, projects, meta = _calendar_side(today, hours)
         try:
-            # The daily run (`wait_for_dropbox`) is held by a good read only, never by a press
+            # The daily run is held by a good read only, never by a press
             # that failed just before it (#928); a press is held after either. Sunday's full read
             # is held by neither (#929): a changed read minutes before it is no stand-in for it.
             if raken_actuals.can_refresh() and (full_read or not raken_actuals.fresh(
-                    after_failure=not wait_for_dropbox)):
+                    after_failure=not daily_run)):
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
@@ -906,20 +900,16 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
                 # own span: its failure never fails this refresh.
                 foremen_from = pva_foremen.read_from(meta.get("foremen_jobs") or [],
                                                      read_window(today)[0])
-                read = raken_actuals.read_and_keep(first, last, full_read=full_read,
-                                                   foremen_from=foremen_from)
+                # Budgets are read for the listed rows and the Foremen candidates (#1165).
+                jobs = list(projects) + [j for j in meta.get("foremen_jobs") or []
+                                         if not j.get("punch")]
+                read = raken_actuals.read_and_keep(
+                    first, last, full_read=full_read, foremen_from=foremen_from,
+                    budget_numbers=[j.get("job_number") for j in jobs])
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
         _REFRESH_LOCK.release()
-    if wait_for_dropbox:
-        # settle() runs the budgets once to ask Dropbox for what they need, then waits; _response
-        # runs them again on what was read. Once a day, against Dropbox's minutes of reading. The
-        # rows' reads only: the Foremen jobs' (#951) are asked for by _response, after the wait.
-        try:
-            pva_allowance.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
-        except Exception as exc:  # noqa: BLE001 - the run goes on with what is known
-            log.warning("plan vs actual: Dropbox not waited for (%s)", type(exc).__name__)
     body = _response(connected, today, projects, hours=hours, **meta)
     calendar_good = _calendar_good(connected, meta)
     _snapshot(body, today, read, calendar_good)

@@ -1,5 +1,5 @@
 """Plan vs Actual, the Raken side (#782, #783): what Raken's time cards recorded for each listed job,
-and the Budget pair, whose Budgeted hours now come from Treadwell's own estimates (#877).
+and the Budget pair, whose Budgeted hours are Raken's budget for the job (#1165).
 
 backend/plan_vs_actual.py builds each Project's plan from the Treadwell Projects calendar. This
 module reads Raken when someone presses "Refresh now" and at 7:30 AM Central every day (#784, the
@@ -57,8 +57,16 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     next read. A failed lookup keeps a week-old name as it was. A uuid Raken never answers for (a
     deleted project's old time cards) costs one call on every read, inside the budget. Log lines
     carry counts only, never a uuid: nothing derived from a response is logged.
-  * Raken's production insights are NOT read (#877): Raken will not give Treadwell its budgeted
-    and projected hours. Budgeted hours are the job's allowance (backend/pva_allowance.py).
+  * GET /budgets (#1165), after the time cards, the Foremen figures' longer read and the names:
+    the Raken projects that the Job numbers asked for (the listed rows' and the Foremen
+    candidates') link to, by the one link rule, BUDGET_GROUP to a call (sent as repeated
+    projectUuids keys), page by page, one call at a time, inside the same CALL_CAP and daily
+    budget. A project's budget is every one of its cost codes' budgetedHours added up; a total of
+    0, or no cost code, is no budget. Entries that come back with none readable are a failed read.
+    A failed read (an error, out of calls, or the MCP, which cannot read budgets) never fails the
+    time-card read: the budgets already known are kept, the rest are not read, and the reason is
+    kept for the page. The log carries counts only.
+    Raken's production insights are not read (#877).
   THROUGH RAKEN'S MCP (#876). Raken has not turned the Public API on for Treadwell, so the same
   two listings can be read through Raken's MCP instead (backend/raken_mcp.py: its own sign-in, the
   read tools list_projects, list_time_cards and get_project with the same arguments (get_project's
@@ -89,7 +97,10 @@ day's hours and the distinct workers who
 had hours that day; the span read; and when it was read, in Central. Since version 2 (#929), also
 each card ("cards": {card uuid: [project uuid, day, worker uuid, hours]}), from which the days are
 built, the UTC time the next changed read starts from ("changed_through"), the UTC time of the
-last full read ("full_at"), and which source and sign-in read them ("producer": the source, then
+last full read ("full_at"), the budgets ("budgets": {"projects": {project uuid: {"h": the total
+or None, "codes": how many cost codes}}, "at": when last read well, "failure": why the last read
+failed, or None}; a project present was asked, one absent is not read), and which source and
+sign-in read them ("producer": the source, then
 raken.signin_id() or raken_mcp.signin_id(), each read from its own file). A failed refresh
 keeps the last good read and records why (one of raken.py's fixed messages), so the page can say
 how old the numbers are.
@@ -110,10 +121,9 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     clocked in. The kept "days" already hold both per project per day, so nothing more is kept and
     a GET still never calls Raken. Days before the read and from today on keep the plan only, as
     does every day of a row that is not linked;
-  * the Budget pair (#877): Budgeted hours are the row's own budget (row["budget"], set by
-    backend/pva_allowance.py before this runs): "shown" when the job has an allowance,
-    "none" when it has none (an estimate only suggested is none until confirmed), "not_read"
-    when it could not be read. Projected total hours are Treadwell's own (#878): the
+  * the Budget pair (#877, #1165): Budgeted hours are the row's own budget (row["budget"], set
+    by backend/pva_allowance.py before this runs, from budget_lookup()): "shown" when Raken has
+    one, "none" when it was asked and has none, "not_read" when it was not read. Projected total hours are Treadwell's own (#878): the
     row's Actual hours plus its booked hours ahead (plan_vs_actual.hours_ahead: the Workdays from
     today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
@@ -163,7 +173,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import project_calendar as pc
 import pva_allowance
@@ -189,6 +199,10 @@ RESOLVED_MAX_AGE_DAYS = 7
 # How long after a good read "Refresh now" answers from it instead of reading Raken again.
 REFRESH_COOLDOWN_S = 10 * 60
 TOO_MANY_MESSAGE = "Raken has more time cards than one refresh reads. Ask for the limit to be raised."
+BUDGET_GROUP = 10          # Raken takes at most this many projectUuids in one /budgets call
+BUDGETS_FAILED_MESSAGE = "Raken budgets could not be read just now."
+BUDGETS_MCP_MESSAGE = ("Raken budgets cannot be read through Raken's MCP; they need its Public "
+                       "API.")
 # When the kept read cannot be set beside the calendar rows. A fixed sentence about Raken's side.
 NOT_SHOWN_MESSAGE = "Raken's numbers could not be shown just now."
 # The only sentences a failure may carry to the page: raken.py's fixed messages and this module's.
@@ -218,8 +232,8 @@ STATUS_ON_PLAN = "on_plan"
 STATUS_NOT_LINKED = "not_linked"
 STATUSES = (STATUS_BEHIND, STATUS_OVER_BUDGET, STATUS_ON_PLAN, STATUS_NOT_LINKED)
 
-# A linked row's Budget pair (#783, #877): shown (Budgeted hours from the job's estimate); none (no
-# estimate found, or only a suggestion); not read (the estimates could not be read).
+# A linked row's Budget pair (#783, #1165): shown (Raken's Budgeted hours); none (Raken has no
+# budget for the job); not read (Raken's budget was not read).
 BUDGET_SHOWN = pva_allowance.SHOWN
 BUDGET_NONE = pva_allowance.NONE
 BUDGET_NOT_READ = pva_allowance.NOT_READ
@@ -666,11 +680,13 @@ def _save(store: Dict[str, Any]) -> None:
 
 
 def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
-                  foremen_from: Optional[_dt.date] = None) -> bool:
+                  foremen_from: Optional[_dt.date] = None,
+                  budget_numbers: Iterable[Any] = ()) -> bool:
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
     raises. `full_read`: read every date of the span, never only what changed (read_cards); the
-    Sunday 7:30 AM run asks for it, a "Refresh now" never does.
+    Sunday 7:30 AM run asks for it, a "Refresh now" never does. `budget_numbers`: the Job numbers
+    whose budgets are read last (_read_budgets_and_keep), which never fails the refresh.
 
     `foremen_from` (#951): the earliest Start of this year's finished jobs, for the Foremen
     figures. When it is before `first`, [foremen_from, last] is read AFTER a good read of
@@ -733,7 +749,7 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
               "through": last.isoformat(), "projects": projects + [_public(r) for r in resolved],
               "resolved": resolved, "days": days, "source": source,
               "cards": cards, "changed_through": changed_through, "full_at": full_at,
-              "producer": producer}
+              "producer": producer, "budgets": kept.get("budgets")}
     store = dict(store, result=result, failure=None,
                  public_api_off=bool(store.get("public_api_off")))
     _save(store)
@@ -749,7 +765,142 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
         # longer read says nothing about the figures shown. (With no Foremen jobs known, as when
         # the calendar could not be read, the longer read is kept as it is.)
         _save(dict(store, foremen_failure=None))
+    _read_budgets_and_keep(budget_numbers, source, stop_at)
     return True
+
+
+# ─── budgets (#1165) ──────────────────────────────────────────────────────────
+def _names(store: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The Raken projects the kept reads name: Plan vs Actual's, then any only the Foremen figures'
+    longer read named."""
+    result = store.get("result") if isinstance(store.get("result"), dict) else {}
+    longer = store.get("foremen") if isinstance(store.get("foremen"), dict) else {}
+    names = {p["uuid"]: p for p in (result.get("projects") or [])
+             if isinstance(p, dict) and p.get("uuid")}
+    for p in longer.get("resolved") or []:
+        if isinstance(p, dict) and p.get("uuid"):
+            names.setdefault(p["uuid"], _public(p))
+    return list(names.values())
+
+
+def _kept_budgets(result: Any) -> Dict[str, Any]:
+    b = result.get("budgets") if isinstance(result, dict) else None
+    b = b if isinstance(b, dict) else {}
+    projects = b.get("projects") if isinstance(b.get("projects"), dict) else {}
+    return {"projects": {u: v for u, v in projects.items() if isinstance(v, dict)},
+            "at": b.get("at"), "failure": b.get("failure")}
+
+
+def _cost_code_hours(entry: Dict[str, Any]) -> Optional[float]:
+    """One /budgets entry's budgeted hours, or None when they cannot be read. An explicit null is
+    a cost code with no hours (materials only)."""
+    if "budgetedHours" in entry and entry["budgetedHours"] is None:
+        return 0.0
+    n = _number(entry.get("budgetedHours"))
+    return n if n is not None and n >= 0 else None
+
+
+def parse_budgets(entries: List[Dict[str, Any]], asked: List[str]
+                  ) -> Tuple[Dict[str, Dict[str, Any]], bool]:
+    """({project uuid: {"h": every cost code's hours added up, or None for no budget, "codes": how
+    many}}, whether any could not be read) for the `asked` projects. A project with no entry has
+    no budget; one with any unreadable entry is left out, never a partial total. Entries for
+    projects not asked are ignored. Entries with none readable at all raise: the shape changed."""
+    by_low = {u.lower(): u for u in asked}
+    sums: Dict[str, List[float]] = {}
+    bad: Set[str] = set()
+    for e in entries:
+        uuid = by_low.get((_text(e.get("projectUuid")) or "").lower())
+        if uuid is None:
+            continue
+        hours = _cost_code_hours(e)
+        if hours is None:
+            bad.add(uuid)
+        else:
+            sums.setdefault(uuid, []).append(hours)
+    if entries and not sums:
+        raise raken.RakenError(BUDGETS_FAILED_MESSAGE)
+    out = {}
+    for uuid in asked:
+        if uuid in bad:
+            continue
+        hours = sums.get(uuid)
+        total = round(sum(hours or []), 2)
+        out[uuid] = {"h": total if total > 0 else None, "codes": len(hours or [])}
+    return out, len(out) < len(asked)
+
+
+def _read_budgets_and_keep(numbers: Iterable[Any], source: str, stop_at: int) -> None:
+    """Read the budgets of the projects `numbers` link to and keep them beside the read just kept.
+    A failure keeps the budgets already known and says why. Never raises."""
+    try:
+        store = load()
+        result = store.get("result")
+        if not isinstance(result, dict):
+            return
+        index = _by_number(_names(store))
+        asked: Set[str] = set()
+        for n in numbers:
+            found = index.get(job_number(n)) or [] if job_number(n) else []
+            if len(found) == 1:
+                asked.add(found[0]["uuid"])
+        if not asked:
+            return
+        budgets = _kept_budgets(result)
+        failure = None
+        answered = 0
+        if source == SOURCE_MCP:
+            failure = BUDGETS_MCP_MESSAGE
+        else:
+            ordered = sorted(asked)
+            for i in range(0, len(ordered), BUDGET_GROUP):
+                group = ordered[i:i + BUDGET_GROUP]
+                try:
+                    entries = raken.list_all("/budgets", {"projectUuids": group},
+                                             stop_at_calls=stop_at, whole=True)
+                    got, partial = parse_budgets(entries, group)
+                except Exception as exc:  # noqa: BLE001 - the time cards read stands
+                    log.warning("raken actuals: the budget read stopped (%s)", type(exc).__name__)
+                    failure = BUDGETS_FAILED_MESSAGE
+                    break
+                budgets["projects"].update(got)
+                answered += len(got)
+                if partial:
+                    failure = BUDGETS_FAILED_MESSAGE
+        budgets["failure"] = failure
+        if failure is None:
+            budgets["at"] = _central_stamp()
+        _save(dict(store, result=dict(result, budgets=budgets)))
+        log.info("raken actuals: budgets: asked for %d project(s), %d answered", len(asked),
+                 answered)
+    except Exception as exc:  # noqa: BLE001 - budgets never fail a refresh
+        log.warning("raken actuals: the budgets were not kept (%s)", type(exc).__name__)
+
+
+def budget_lookup() -> Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """A function giving a row's budget from the kept read, never a call to Raken: {"state",
+    "budgeted_hours", "source"} for a row the one link rule links, else None (a job Not linked,
+    or nothing to show, has no budget)."""
+    store = load() if connection()[0] == STATE_CONNECTED else {}
+    result = store.get("result")
+    index = _by_number(_names(store)) if isinstance(result, dict) else {}
+    projects = _kept_budgets(result)["projects"]
+
+    def look(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        linked = _link(row, index)[2]
+        if linked is None:
+            return None
+        entry = projects.get(linked[0]["uuid"])
+        hours = _number(entry.get("h")) if entry is not None else None
+        if entry is None:
+            state = BUDGET_NOT_READ
+        else:
+            state = BUDGET_SHOWN if hours is not None and hours > 0 else BUDGET_NONE
+        shown = state == BUDGET_SHOWN
+        return {"state": state, "budgeted_hours": hours if shown else None,
+                "source": pva_allowance.SOURCE_RAKEN if shown else None}
+
+    return look
 
 
 # ─── the Foremen figures' longer read (#951) ──────────────────────────────────
@@ -1027,11 +1178,9 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
         statuses.append(STATUS_BEHIND)
     if side["over_under"] is not None and side["over_under"] < 0:
         statuses.append(STATUS_OVER_BUDGET)
-    budget_looking = pva_allowance.of(row).looking
-    if not statuses and side["budget"] != BUDGET_NOT_READ and not budget_looking:
+    if not statuses and side["budget"] != BUDGET_NOT_READ:
         # A Budget pair not read could be Over budget, so it is not On plan: no chip, and the
-        # row's note says the budget was not read. Nor is one whose budget is still being read
-        # from Dropbox (#954, after a restart): the page says so and asks again until it is read.
+        # row's note says the Raken budget was not read.
         statuses.append(STATUS_ON_PLAN)
     side["how_far_off"] = {
         "behind": (_behind_by(row, sorted(booked - set(clocked)), len(booked))
@@ -1146,13 +1295,14 @@ def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     hours = _number(allowance.hours)
     not_read = _planned_not_read(row, through)
     projected = projected_total(actual, row.get("planned_hours_ahead"), not_read)
-    out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
+    out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None, "budget_source": None,
                            "projected_total_hours": projected,
                            "projected_additional_hours": (
                                None if projected is None else round(projected - actual, 2)),
                            "over_under": None, "not_read_hours": round(not_read, 2)}
     if allowance.state == pva_allowance.SHOWN and hours is not None:
-        out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
+        out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2),
+                   budget_source=allowance.source)
         if projected is not None:
             out["over_under"] = round(hours - projected, 2)
     elif allowance.state != pva_allowance.NONE:
@@ -1164,7 +1314,8 @@ def _block(state: str, message: Optional[str]) -> Dict[str, Any]:
     """The response's Raken block, before any read is set in it. The one place its shape is made.
     `refreshing` is set by plan_vs_actual while a "Refresh now" is running."""
     return {"state": state, "message": message, "as_of": None, "through": None,
-            "read_from": None, "stale": False, "refreshing": False, "source": None}
+            "read_from": None, "stale": False, "refreshing": False, "source": None,
+            "budget_message": None}
 
 
 def _without_numbers(rows: List[Dict[str, Any]], block: Dict[str, Any]) -> Dict[str, Any]:
@@ -1213,6 +1364,7 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
                  source=SOURCE_MCP if result.get("source") == SOURCE_MCP else SOURCE_PUBLIC_API)
     if failure:
         block["message"] = failure.get("message")
+    block["budget_message"] = _kept_budgets(result)["failure"]
     projects = [p for p in result.get("projects") or [] if isinstance(p, dict) and p.get("uuid")]
     index = _by_number(projects)
     taken: Set[str] = set()

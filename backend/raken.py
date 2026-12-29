@@ -47,7 +47,7 @@ part of a listing; one whose last page names a totalElements larger than what wa
 RakenError(UNREACHABLE_MESSAGE), since paging trusts nextOffset alone otherwise.
 
 READ-ONLY (#927). Every data request goes through request(), which refuses anything but GET of
-/userInfo, /projects, /projects/{uuid} or /timeCards before a token is fetched or a request built.
+/userInfo, /projects, /projects/{uuid}, /timeCards or /budgets before a token is fetched or a request built.
 The only POSTs are to the fixed token and revoke addresses. The admin status check is one GET
 /userInfo (which account, and its Raken role), its answer kept for RAKEN_STATUS_TTL_S, failures
 included. Disconnect Raken revokes the sign-in at Raken, then deletes the stored one.
@@ -624,6 +624,8 @@ def _path_name(path: str) -> str:
         return "/userInfo"
     if path == "/timeCards":
         return "/timeCards"
+    if path == "/budgets":
+        return "/budgets"
     if path.startswith("/projects/") and path.endswith("/productionInsights"):
         return "/projects/{uuid}/productionInsights"
     if path.startswith("/projects/") and path.count("/") == 2:
@@ -636,7 +638,7 @@ def _path_name(path: str) -> str:
 # checked against the reads the tool makes before a token is fetched or a request is built: method
 # GET, and one of these paths exactly. A project uuid goes in the path, so only the standard uuid
 # shape passes, never anything that could add a segment or a query.
-_READ_PATHS = frozenset({"/userInfo", "/projects", "/timeCards"})
+_READ_PATHS = frozenset({"/userInfo", "/projects", "/timeCards", "/budgets"})
 _PROJECT_PATH = re.compile(
     r"/projects/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 
