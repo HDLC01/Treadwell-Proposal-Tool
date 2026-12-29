@@ -292,7 +292,8 @@ MAP: tuple = (
 # The Call recorder's keys and Call clicks (007, #846; the key's computer name, 009, #852), the call
 # summary's attempts (008, #848), Record a Call's recordings (013, #884; their transcript's times and
 # what was heard, 021, #885) and the Gmail connections and Connect states of the follow-up drafts (015;
-# keyed by the person's sign-in email since 017) and Find email's runs and found details (018, #998)
+# keyed by the person's sign-in email since 017), Find email's runs and found details (018, #998) and Apollo's
+# lookups, stops and catch-up group (038, #1146)
 # have no place in the old app, nor have Potential BD Contacts' per-person decisions (023, #1026; the old
 # per-project candidates table is still copied as it was, and nothing reads it any more), nor the No-answer
 # emails shown and saved (031, #990), nor the Custom cadence return weeks (033, #1107):
@@ -332,12 +333,25 @@ TOOL_ONLY_TABLES: tuple = (
     Table("", "find_runs", (
         ("id", BIGINT), ("contact_id", BIGINT), ("started_by", BIGINT), ("created_at", TS), ("state", TEXT),
         ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL), ("pressed_at", TS),
-        ("wanted", TEXTS)),
+        ("wanted", TEXTS), ("apollo_queued", BOOL)),
         identity=False),
     Table("", "found_details", (
         ("id", BIGINT), ("contact_id", BIGINT), ("run_id", BIGINT), ("kind", TEXT), ("value", TEXT),
         ("source_url", TEXT), ("found", BOOL), ("reason", TEXT), ("status", TEXT), ("status_by", BIGINT),
-        ("status_at", TS), ("created_at", TS)), identity=False),
+        ("status_at", TS), ("created_at", TS), ("provider", TEXT), ("apollo_person_id", TEXT),
+        ("email_status", TEXT), ("phone_type", TEXT), ("do_not_call", BOOL), ("match_confidence", TEXT),
+        ("employer_name", TEXT), ("employer_domain", TEXT), ("moved", BOOL), ("moved_dismissed_by", BIGINT),
+        ("moved_dismissed_at", TS)), identity=False),
+    Table("", "apollo_lookups", (
+        ("id", BIGINT), ("contact_id", BIGINT), ("night", DATE), ("lookup_group", TEXT), ("asked", TEXTS),
+        ("came_back", TEXTS), ("credits_reserved", INT), ("credits_charged", INT), ("apollo_person_id", TEXT),
+        ("request_id", TEXT), ("request_state", TEXT), ("give_up_at", TS), ("email_detail_id", BIGINT),
+        ("phone_detail_id", BIGINT), ("created_at", TS), ("updated_at", TS)), identity=False),
+    Table("", "apollo_state", (
+        ("id", INT), ("stopped_until", TS), ("stop_reason", TEXT), ("catch_up_fixed_at", TS), ("updated_at", TS)),
+        identity=False),
+    Table("", "apollo_catch_up", (
+        ("contact_id", BIGINT), ("fixed_at", TS), ("looked_up_at", TS)), key=("contact_id",), identity=False),
     Table("", "potential_contacts", (
         ("email", TEXT), ("state", TEXT), ("name", TEXT), ("company", TEXT), ("phone", TEXT), ("contact_id", BIGINT),
         ("decided_by", BIGINT), ("decided_at", TS), ("snapshot", JSONB), ("created_at", TS), ("updated_at", TS)),

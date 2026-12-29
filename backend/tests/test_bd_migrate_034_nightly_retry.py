@@ -18,6 +18,7 @@ import _bd_db
 from bd.ops import cutover
 
 FILE = "034_nightly_retry.sql"
+BUILDS_ON_IT = "038_apollo.sql"     # relaxes the check on `wanted` (#1146), so it cannot run before 034
 
 
 @pytest.fixture
@@ -31,9 +32,10 @@ def _before_034(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if path.name != FILE:          # every other migration, a later one too (035, #1098)
+        if path.name not in (FILE, BUILDS_ON_IT):   # every other migration, a later one too (035, #1098)
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
+    return older
 
 
 def _contact(conn):
@@ -59,7 +61,7 @@ def _done(conn, cid, **extra):
 
 
 def test_034_drops_the_one_finished_automatic_run_rule_adds_wanted_and_keeps_every_row(fresh_db, tmp_path):
-    _before_034(fresh_db, tmp_path)
+    older = _before_034(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         uid, cid = _contact(conn)
         conn.execute("insert into bd.find_runs (contact_id, started_by, state, finished_at) values"
@@ -71,7 +73,8 @@ def test_034_drops_the_one_finished_automatic_run_rule_adds_wanted_and_keeps_eve
             _done(conn, cid)
         runs = conn.execute("select * from bd.find_runs order by id").fetchall()
         assert "find_runs_one_automatic_idx" in _indexes(conn)
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    shutil.copy(_bd_db.BACKEND / "bd" / "migrations" / FILE, older / FILE)
+    assert _bd_db.migrate(fresh_db, directory=older) == [FILE]
     with _bd_db.connect(fresh_db) as conn:
         after = conn.execute("select * from bd.find_runs order by id").fetchall()
         assert [tuple(r)[:-1] for r in after] == [tuple(r) for r in runs]
@@ -83,7 +86,7 @@ def test_034_drops_the_one_finished_automatic_run_rule_adds_wanted_and_keeps_eve
         assert "find_runs_one_automatic_idx" not in idx and "find_runs_one_open_idx" in idx
         _done(conn, cid)                                           # a second finished automatic search: allowed now
         assert conn.execute("select count(*) from bd.find_runs where automatic and state = 'done'").fetchone()[0] == 2
-    assert _bd_db.migrate(fresh_db) == []                          # applied once
+    assert _bd_db.migrate(fresh_db, directory=older) == []         # applied once
 
 
 def test_one_open_search_per_contact_still_holds(fresh_db):
