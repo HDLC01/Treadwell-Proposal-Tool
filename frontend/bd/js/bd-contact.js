@@ -1634,10 +1634,10 @@
 
   function callHasWords(i) { return !!String(i.summary || "").trim(); }
 
-  /** Draft follow-up email shows under a logged call of the page's own person (#1174; can.send, a contact
-   *  not archived) that has words,
-   *  or a recording or transcript whose summary may still be coming (then it is off, saying why). A
-   *  voicemail, or a plain call with no words and nothing recorded, has none. */
+  /** Draft follow-up email shows under a logged call of the page's own person (#1174), with can.send and
+   *  a contact not archived, that has words, or a recording or transcript whose summary may still be
+   *  coming (then it is off, saying why). A voicemail, or a plain call with no words and nothing
+   *  recorded, has none. */
   function draftShown(i) {
     return S.canSend && !archived() && !!i && ownEntry(i) && i.kind === "call" &&
       (callHasWords(i) || !!(i.recording || i.recording_url || i.transcript));
