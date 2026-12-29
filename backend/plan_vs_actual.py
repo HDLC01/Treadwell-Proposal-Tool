@@ -114,7 +114,7 @@ import threading
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
-import pva_budget
+import pva_allowance
 import pva_claude
 import pva_foremen
 import pva_settings
@@ -167,20 +167,19 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
-    never called from a GET. Each row's budget (#877, row["budget"]) is set first, from the
-    estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
-    are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
-    built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
-    a Punch the window would have listed, `punch_alone_left_out` how many Punches that match no
-    job, and `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen
-    figures' candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from
-    them, beside the rows, from the same budget rules and kept Raken reads, and never changes a
-    row."""
+    never called from a GET. Each row's allowance (#877, #1163, pva_allowance) is set first,
+    whatever the state of Raken; the Raken side reads it back. `numbers` are the Job numbers of
+    every job read from the calendar; `hours` the hours a day the rows were built with
+    (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with a Punch
+    the window would have listed, `punch_alone_left_out` how many Punches that match no job, and
+    `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen figures'
+    candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from them,
+    beside the rows, from the same budget rules and kept Raken reads, and never changes a row."""
     first, last = read_window(today)
     numbers = list(numbers)
     foremen_jobs = list(foremen_jobs)
     foremen_side, extra = _foremen_side(foremen_jobs, projects, today)
-    pva_budget.apply(projects, numbers, extra)
+    pva_allowance.apply(projects, numbers, extra)
     # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget. A
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
@@ -220,7 +219,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
 def _foremen_side(jobs: List[Dict[str, Any]], projects: List[Dict[str, Any]],
                   today: _dt.date) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """(the Foremen figures' Raken side from the kept reads, the candidates whose budget
-    pva_budget.apply sets beside the rows' as `extra`). (None, []) when it cannot be worked out:
+    pva_allowance.apply sets beside the rows' as `extra`). (None, []) when it cannot be worked out:
     the rows are set as ever."""
     try:
         listed = [p["key"] for p in projects]
@@ -918,7 +917,7 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
         # runs them again on what was read. Once a day, against Dropbox's minutes of reading. The
         # rows' reads only: the Foremen jobs' (#951) are asked for by _response, after the wait.
         try:
-            pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
+            pva_allowance.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - the run goes on with what is known
             log.warning("plan vs actual: Dropbox not waited for (%s)", type(exc).__name__)
     body = _response(connected, today, projects, hours=hours, **meta)

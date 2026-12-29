@@ -445,7 +445,7 @@ def _budget_of(row: Any) -> Optional[Dict[str, Any]]:
 
 
 def apply_ties(rows: List[Dict[str, Any]]) -> None:
-    """On every response, after pva_budget.apply: each row whose budget is a tie (budget["tie"],
+    """On every response, after pva_allowance.apply: each row whose budget is a tie (budget["tie"],
     taken off here) gets Claude's kept pick as its suggestion, with the reason; a tie with no
     answer yet waits for the next refresh (ask_waiting_ties). Never asks Claude. Never raises."""
     try:

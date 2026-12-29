@@ -55,6 +55,7 @@ from openpyxl.styles import Alignment, Font
 
 import plan_vs_actual as pva
 import project_calendar as pc
+import pva_allowance
 import pva_budget
 import raken_actuals as ra
 
@@ -212,9 +213,8 @@ def budget_note(p: Dict[str, Any]) -> str:
 
 
 def _budgeted(p: Dict[str, Any]) -> Optional[float]:
-    """The job's Budget: its own (row["budget"]), linked to Raken or not."""
-    b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
-    return _num(b.get("budgeted_hours")) if b.get("state") == pva_budget.STATE_FOUND else None
+    """The job's Budget: its allowance (pva_allowance), linked to Raken or not."""
+    return _num(pva_allowance.of(p).hours)
 
 
 def _off(r: Dict[str, Any], flag: str) -> List[Optional[float]]:
