@@ -175,7 +175,9 @@ def _kind_outcome(kind, outcome):
 def list_interactions(id: str, user: dict = Depends(auth.current_user)):
     cid = paging.path_id(id, NO_CONTACT)
     with db.connect() as conn:
-        c = conn.execute("select id, source, created_at from contacts where id = %s", (cid,)).fetchone()
+        c = conn.execute("select c.id, c.source, c.created_at, c.name, c.company_id, co.name as company_name"
+                         " from contacts c join companies co on co.id = c.company_id where c.id = %s",
+                         (cid,)).fetchone()
         if c is None:
             raise errors.not_found(NO_CONTACT)
         items = svc.timeline(conn, c, user)

@@ -1424,8 +1424,9 @@ build as the Friday worker (the carry-over first, #1012). A week that already ha
 #### `GET /api/bd/contacts/{id}/interactions` (any BD role)
 
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
-"interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
-"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
+"interaction": Interaction } | { "type": "event", "at", "event": { "action", "contact", "by": UserRef|null,
+"detail" } }] }`. An event's `contact` is its person, the same `{ "id", "name", "company": { "id", "name" } }`
+an Interaction carries in `contact` (#1174); today it is always the contact asked for. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
 follow-up drafts", below): a quiet line, never a touch. An `email_found` or `phone_found` event (#999) is
 a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
 `detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries
