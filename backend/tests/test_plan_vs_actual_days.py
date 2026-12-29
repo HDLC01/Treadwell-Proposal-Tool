@@ -136,12 +136,12 @@ def test_a_mistyped_end_year_never_grows_the_days_past_the_read(client, google, 
 
 
 def test_an_event_ending_on_the_last_date_python_has_never_empties_the_list(client, google, fake):
-    """A timed event ending on 9999-12-31 used to step one day past date.max: OverflowError, and
+    """A bar ending on 9999-12-31 used to step one day past date.max: OverflowError, and
     the WHOLE list replaced by the build error. Only that event's own row may suffer, and here not
     even that: its days stop at the read."""
     google.events = [{"id": "z", "summary": "26.531, Example Forever (2)",
-                      "start": {"dateTime": "2026-11-16T08:00:00-06:00"},
-                      "end": {"dateTime": "9999-12-31T12:00:00-06:00"},
+                      "start": {"date": "2026-11-16"},
+                      "end": {"date": "9999-12-31"},
                       "htmlLink": "https://calendar.example/event?eid=z"}, JOB]
     body = get(client)
     assert not body.get("error"), body.get("error")

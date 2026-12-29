@@ -49,6 +49,10 @@ apart from them ("punch_alone_left_out": such a Punch is no job, so it is never 
 and their bars' event ids ("punch_left_out_ids"), so the page can say so plainly and the Schedule
 can say why such a bar has no row.
 
+ONLY ALL-DAY EVENTS ARE JOBS (Hanz, 2026-12-29: a weekly meeting on the calendar was listed as a
+job). Every job bar is an all-day event, so one with a time of day is left out where the calendar is
+read (_read_year): no row, count, total or anything built from them. The Schedule still shows it.
+
 THE WINDOW. A Project is listed when today (Central) is between its Start and Deadline, its Deadline
 was in the last 14 days, its Start is in the next 14 days, or one of its Punches has a Workday within
 14 days either side of today. A listed Project's figures use EVERY Mobilization read, not only the
@@ -495,6 +499,8 @@ def _read_year(cal: str, source: Any, today: _dt.date) -> Dict[str, Any]:
         for ev in got["events"]:
             if ev["last_day"] < lo or ev["start"] > hi:
                 continue                 # read with its piece, but outside the year
+            if not ev["all_day"]:
+                continue                 # a meeting, not a job
             k = _event_key(ev)
             if k not in seen:
                 seen.add(k)
