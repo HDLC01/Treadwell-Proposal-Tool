@@ -36,9 +36,9 @@ def test_the_prod_compose_file_lists_every_apollo_setting_and_leaves_it_off():
         assert "- %s=${%s:-}\n" % (name, name) in text, name
 
 
-def test_staging_compose_lists_them_with_apollo_off_and_no_key():
+def test_staging_compose_lists_them_with_apollo_off_unless_set_and_no_key():
     text = _text("docker-compose.staging.yml")
-    assert "- BD_APOLLO_ENABLED=off\n" in text
+    assert "- BD_APOLLO_ENABLED=${BD_APOLLO_ENABLED:-off}\n" in text
     assert "- BD_APOLLO_API_KEY=\n" in text      # forced empty, over anything in .env.staging
     for name in SETTINGS[2:]:
         assert "- %s=${%s:-}\n" % (name, name) in text, name
@@ -65,6 +65,7 @@ def fake(monkeypatch):
     f = FakeApollo()
     f.slept = []
     monkeypatch.setattr(config, "BD_APOLLO_API_KEY", KEY)
+    monkeypatch.setattr(config, "BD_APOLLO_STAND_IN", "")
     monkeypatch.setattr(apollo, "TRANSPORT", httpx.MockTransport(f.handle))
     monkeypatch.setattr(apollo, "sleep", f.slept.append)
     monkeypatch.setattr(apollo, "monotonic", lambda: 1000.0)     # a clock that stands still

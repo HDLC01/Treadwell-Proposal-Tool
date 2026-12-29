@@ -16,6 +16,9 @@ personal emails are never asked for.
 THE KEY is read only from the server environment (BD_APOLLO_API_KEY, bd/config.py). It never goes
 into the database, a log line, an error message or a page.
 
+THE STAND-IN (BD_APOLLO_STAND_IN, staging only) answers from apollo_stand_in.py instead of the
+network and needs no key. Selected with a real key set, nothing runs at all.
+
 ONE CALL AT A TIME under _CALL_LOCK with CALL_PAUSE_S between them. A 429 waits BACKOFF_S[i] and is
 retried at most twice. Nothing else is retried: a timed-out match may already have been charged.
 
@@ -38,7 +41,7 @@ from typing import Any
 
 import httpx
 
-from . import config
+from . import apollo_stand_in, config
 
 log = logging.getLogger("bd.apollo")
 
@@ -50,6 +53,7 @@ _CONNECT_TIMEOUT_S = 5.0       # far inside the 10 minutes a Find email run is g
 _READ_TIMEOUT_S = 20.0
 NOT_ALLOWED_MESSAGE = "That is not an Apollo call this tool makes, so it was not sent."
 NO_KEY_MESSAGE = "Apollo is not set up on this server."
+STAND_IN_WITH_KEY_MESSAGE = "The stand-in Apollo does not run beside a real key, so nothing was sent."
 RATE_LIMITED_MESSAGE = "Apollo is limiting requests right now."
 UNREACHABLE_MESSAGE = "Apollo could not be reached."
 REFUSED_MESSAGE = "Apollo did not answer that request."
@@ -83,10 +87,11 @@ logging.getLogger("httpx").addFilter(_not_apollo)
 
 # ── the switch ───────────────────────────────────────────────────────────────────────────────────
 def enabled() -> bool:
-    """BD_APOLLO_ENABLED (default off) and a key, with the Nightly search on (which itself needs its
-    own switch, Find email's and BD's)."""
+    """BD_APOLLO_ENABLED (default off) and a key or the stand-in (never both), with the Nightly search
+    on (which itself needs its own switch, Find email's and BD's)."""
     from . import nightly_search   # here, not at the top: Find email will import this module
-    return bool(config.BD_APOLLO_ENABLED) and bool(config.BD_APOLLO_API_KEY) and nightly_search.enabled()
+    return (bool(config.BD_APOLLO_ENABLED) and bool(config.BD_APOLLO_API_KEY) != bool(config.BD_APOLLO_STAND_IN)
+            and nightly_search.enabled())
 
 
 # ── the client ───────────────────────────────────────────────────────────────────────────────────
@@ -125,11 +130,18 @@ def request(method: str, path: str, params: dict | None = None) -> Any:
     if not isinstance(path, str) or not _is_allowed(method, path):
         log.warning("apollo: refused a call that is not on the allow-list")
         raise NotAllowed()
-    key = config.BD_APOLLO_API_KEY
-    if not key:
+    key, stand_in = config.BD_APOLLO_API_KEY, config.BD_APOLLO_STAND_IN
+    if stand_in and key:
+        log.warning("apollo: the stand-in is selected and a key is set, so nothing was sent")
+        raise ApolloError(STAND_IN_WITH_KEY_MESSAGE)
+    if not (stand_in or key):
         raise ApolloError(NO_KEY_MESSAGE)
     name = _path_name(path)
     with _CALL_LOCK:
+        transport = TRANSPORT
+        if stand_in:
+            apollo_stand_in.SHARED.balance = stand_in
+            transport = httpx.MockTransport(apollo_stand_in.SHARED.handle)
         tries_429 = 0
         while True:   # bounded: at most len(BACKOFF_S) retries, then it raises
             wait = _LAST_CALL["at"] + CALL_PAUSE_S - monotonic()
@@ -137,9 +149,9 @@ def request(method: str, path: str, params: dict | None = None) -> Any:
                 sleep(wait)
             try:
                 with httpx.Client(timeout=httpx.Timeout(_READ_TIMEOUT_S, connect=_CONNECT_TIMEOUT_S),
-                                  transport=TRANSPORT) as http:
+                                  transport=transport) as http:
                     resp = http.request(method, API_BASE + path, params=params or None,
-                                        headers={"x-api-key": key, "Accept": "application/json"})
+                                        headers={"x-api-key": key or "stand-in", "Accept": "application/json"})
             except Exception as exc:  # noqa: BLE001
                 log.warning("apollo: %s %s unreachable (%s)", method, name, type(exc).__name__)
                 raise ApolloError(UNREACHABLE_MESSAGE) from None
@@ -306,3 +318,4 @@ def credit_usage() -> dict:
 def reset_for_tests() -> None:
     """Forget everything held in memory, as a restart does."""
     _LAST_CALL["at"] = float("-inf")
+    apollo_stand_in.SHARED.reset()
