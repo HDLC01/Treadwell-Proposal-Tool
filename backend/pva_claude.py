@@ -35,9 +35,9 @@ line is kept only when it is one line with no digit, no "%", no word that says o
 one) except a crew's "a day" right after its figure, every name in braces is one of that job's
 figures, every hours or days figure is followed by its own unit and never the other's (a crew by
 neither), and the filled line is at most NOTE_MAX characters (checked_note). Anything else is dropped, and a job without a good line has no note. A note is kept
-with the digest of the figures it was written from (note_digest) and shown under the job's row only
-while the job's figures are still those, so a note never contradicts the numbers beside it; the
-next good run writes a new one. When a row gains a note its snapshot was kept without, the caller's
+with the digest of the figures and the prompt it was written from (note_digest) and shown under the
+job's row only while both are still those, so a note never contradicts the numbers beside it or
+names a figure the old way; the next good run writes a new one. When a row gains a note its snapshot was kept without, the caller's
 on_noted gets the rows; plan_vs_actual keeps the day's snapshot again with them only while that
 run is still its newest, so the newest refresh's snapshot always wins. The refresh never waits for
 any of it.
@@ -569,8 +569,10 @@ def note_facts(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def note_digest(facts: Dict[str, Any]) -> str:
-    """The figures a note was written from, as kept beside it."""
-    return hashlib.sha256(json.dumps(facts, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+    """The figures a note was written from and the prompt that asked for it, as kept beside it: a
+    line written under an older prompt may call a figure by a name the page no longer uses."""
+    asked = json.dumps([NOTE_PROMPT, facts], sort_keys=True)
+    return hashlib.sha256(asked.encode("utf-8")).hexdigest()[:32]
 
 
 def apply_notes(rows: List[Dict[str, Any]]) -> None:

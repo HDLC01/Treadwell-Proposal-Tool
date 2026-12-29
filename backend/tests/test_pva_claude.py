@@ -586,6 +586,24 @@ def test_a_note_shows_only_while_the_jobs_numbers_are_the_ones_it_was_written_fr
     assert p["raken"]["over_under"] == -50 and "note" not in p
 
 
+def test_a_note_written_under_an_older_prompt_is_not_shown_and_is_asked_for_again(
+        client, google, drafts, fake, claude, monkeypatch):  # noqa: F811
+    """#1164: an older prompt called a figure by a name the page has since changed, and a finished
+    job's figures never move, so its kept line would show that name for good."""
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": TEMPLATE}
+    with monkeypatch.context() as older:
+        older.setattr(pva_claude, "NOTE_PROMPT", "An older prompt.")
+        _body, after = refreshed(client)
+        assert by_key(after)["job:26.501"]["note"] == LINE
+    assert "note" not in by_key(get(client))["job:26.501"]
+    later(monkeypatch, 60)
+    _body, again = refreshed(client)
+    assert claude.prompts == ["An older prompt.", pva_claude.NOTE_PROMPT]
+    assert by_key(again)["job:26.501"]["note"] == LINE
+
+
 def test_unchanged_numbers_are_not_sent_again_and_keep_their_note(
         client, google, drafts, fake, claude, monkeypatch):  # noqa: F811
     google.events = [JOB]

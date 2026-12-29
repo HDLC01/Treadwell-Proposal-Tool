@@ -393,11 +393,12 @@ EXPECTED = {
 }
 
 
-def test_no_label_names_budgeted_hours_so_far():
-    """Hanz, 2026-12-14: "Just say booked hours. Don't add so far." No label names the old
-    heading, and none calls the estimate's total "Booked hours": that is the Budget now."""
+def test_no_label_adds_so_far_to_booked_hours_or_uses_the_old_name():
+    """Hanz, 2026-12-14: "Just say booked hours. Don't add so far." And the calendar's figure is
+    never called Budgeted hours (#1164)."""
     for key, entry in TABLE.items():
         for text in entry.values():
+            assert "booked hours so far" not in text.lower(), (key, text)
             assert "Budgeted hours so far" not in text, (key, text)
             assert "their Budgeted hours" not in text and "its Budgeted hours" not in text, (key, text)
             assert "Budgeted hours come from" not in text, (key, text)
