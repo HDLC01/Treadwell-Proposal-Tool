@@ -6,8 +6,9 @@ something when they are wrong:
   * THE STAND-IN NEVER OPENS A NETWORK CONNECTION.
   * IT REFUSES TO RUN WHEN A REAL KEY IS SET, and prod's compose file cannot select it.
 
-The same StandIn backs the fake Apollo in later tickets' tests (`fake` below is how), so tests and
-staging agree. PUBLIC REPO: every person, company and number here is made up.
+Later tickets' tests can use the same StandIn as their fake Apollo
+(`httpx.MockTransport(apollo_stand_in.StandIn().handle)`), so tests and staging agree.
+PUBLIC REPO: every person, company and number here is made up.
 """
 from __future__ import annotations
 
