@@ -900,12 +900,15 @@ def _refresh_locked(daily_run: bool = False, full_read: bool = False) -> Dict[st
                 # own span: its failure never fails this refresh.
                 foremen_from = pva_foremen.read_from(meta.get("foremen_jobs") or [],
                                                      read_window(today)[0])
-                # Budgets are read for the listed rows and the Foremen candidates (#1165).
-                jobs = list(projects) + [j for j in meta.get("foremen_jobs") or []
-                                         if not j.get("punch")]
+                # Budgets are read for the listed rows on every refresh (#1165), and for the
+                # other Foremen candidates once a Central day (#1166).
+                listed = {p.get("key") for p in projects}
+                foremen_only = [j for j in meta.get("foremen_jobs") or []
+                                if not j.get("punch") and j.get("key") not in listed]
                 read = raken_actuals.read_and_keep(
                     first, last, full_read=full_read, foremen_from=foremen_from,
-                    budget_numbers=[j.get("job_number") for j in jobs])
+                    budget_numbers=[p.get("job_number") for p in projects],
+                    daily_budget_numbers=[j.get("job_number") for j in foremen_only])
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:

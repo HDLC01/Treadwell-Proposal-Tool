@@ -857,7 +857,7 @@
          each Foreman's jobs and sorts. Picking a period never asks the server again. -->
     <section id="panel-foremen" role="tabpanel" aria-labelledby="tab-foremen" hidden>
       <p class="fm-hint">Finished jobs that came in under budget, by the Foreman who ran them. A job
-        counts once today is after its Deadline and its Actual hours are below its Budget. Jobs
+        counts once today is after its Deadline and its Actual hours are below its Budgeted hours. Jobs
         still running, on budget or over budget are not shown or counted.</p>
       <div class="pva-bar">
         <span class="pva-f"><label for="fm-period">Period</label>
@@ -877,14 +877,14 @@
         <ul id="fm-key" class="fm-key" aria-label="How to read the bars" hidden>
           <li><span class="fm-sw fm-sw-act" aria-hidden="true"></span>Actual hours</li>
           <li><span class="fm-sw fm-sw-und" aria-hidden="true"></span>Hours under</li>
-          <li>The whole bar is the Budget</li>
+          <li>The whole bar is the Budgeted hours</li>
         </ul>
         <!-- With the cards in the table's place (less than 700px of room), the table's headings'
              labels: the same .tip buttons, keys and order as its <thead>. -->
         <p id="fm-card-help" class="fm-card-help" hidden><span>What each figure means:</span>
           <button type="button" class="tip" data-help="fm_foreman">Foreman and job</button>
           <button type="button" class="tip" data-help="fm_deadline">Deadline</button>
-          <button type="button" class="tip" data-help="fm_budget">Budget</button>
+          <button type="button" class="tip" data-help="fm_budget">Budgeted hours</button>
           <button type="button" class="tip" data-help="fm_actual">Actual hours</button>
           <button type="button" class="tip" data-help="fm_under">Hours under</button>
           <button type="button" class="tip" data-help="fm_percent">% under</button></p>
@@ -900,7 +900,7 @@
                 <tr>
                   <th scope="col"><button type="button" class="tip" data-help="fm_foreman">Foreman and job</button></th>
                   <th scope="col"><button type="button" class="tip" data-help="fm_deadline">Deadline</button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_budget">Budget</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_budget">Budgeted hours</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="fm_actual">Actual hours</button></th>
                   <th scope="col" class="fm-under"><button type="button" class="tip" data-help="fm_under">Hours under</button></th>
                   <th scope="col" class="num"><button type="button" class="tip" data-help="fm_percent">% under</button></th>
