@@ -62,7 +62,8 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     candidates') link to, by the one link rule, BUDGET_GROUP to a call (sent as repeated
     projectUuids keys), page by page, one call at a time, inside the same CALL_CAP and daily
     budget. The listed rows' are asked on every refresh; a Foremen-only project only until it has
-    been read on that Central day, its kept budget carrying forward after (#1166). A project's budget is every one of its cost codes' budgetedHours added up; a total of
+    been read on that Central day, its kept budget carrying forward after (#1166). A project's
+    budget is every one of its cost codes' budgetedHours added up; a total of
     0, or no cost code, is no budget. Entries that come back with none readable are a failed read.
     A failed read (an error, out of calls, or the MCP, which cannot read budgets) never fails the
     time-card read: the budgets already known are kept, the rest are not read, and the reason is
