@@ -53,7 +53,7 @@ SHEET = "Plan vs Actual"
 SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
-           "Actual crew size (average a day)", "Budgeted hours", "Actual hours",
+           "Actual crew size (average a day)", "Booked hours", "Actual hours",
            "Projected additional hours", "Projected total hours", "Budget",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
@@ -131,7 +131,7 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert clinic["Workdays left"] == 3, "Wednesday to Friday"
     assert (clinic["Budgeted workdays"], clinic["Actual workdays"]) == (2, 2)
     assert (clinic["Budgeted crew size"], clinic["Actual crew size (average a day)"]) == (3, 1.5)
-    assert (clinic["Budgeted hours"], clinic["Actual hours"]) == (48, 24)
+    assert (clinic["Booked hours"], clinic["Actual hours"]) == (48, 24)
     assert (clinic["Budget"], clinic["Projected total hours"], clinic["Over/under"]) \
         == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
     assert clinic["Projected additional hours"] == 72, \
@@ -246,17 +246,17 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     assert (s["Budget"], s["Projected total hours"], s["Over/under"]) == (200, 200, 0), \
         "the Clinic 24 + 72 and the Depot 8 + 96 (#878)"
     assert (s["Jobs with a Budget"], s["Linked jobs"]) == (2, 3)
-    # Hanz, 2026-12-14: the calendar's figure is Budgeted hours, the estimates' total the Budget.
+    # Hanz, 2026-12-14: the calendar's figure is Booked hours, the estimates' total the Budget.
     assert "Budget (linked jobs with a Budget)" in s
-    assert not [k for k in s if "Budgeted hours so far" in str(k)
-                or str(k).endswith("Budgeted hours")], s
+    assert not [k for k in s if "Booked hours so far" in str(k)
+                or str(k).endswith("Booked hours")], s
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
-    assert s["Budgeted hours for the week"] == lw["planned_hours"]
+    assert s["Booked hours for the week"] == lw["planned_hours"]
     assert s["Actual hours for the week"] == lw["actual_hours"]
     assert (s["Status filter"], s["Search"]) == ("Behind", None)
-    assert "Budgeted hours for the week" not in caveats(wb), \
+    assert "Booked hours for the week" not in caveats(wb), \
         "every Workday last week had a Crew size"
 
 
@@ -265,12 +265,12 @@ BARN = mob("g", "26.507, Example Barn (Lee)", "2026-11-10", "2026-11-12")   # no
 
 @pytest.mark.parametrize("annex_linked, planned, caveat", [
     (False, None,
-     "No Workday last week has a Crew size, so Budgeted hours for the week are not known."),
-    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Budgeted hours for the week are short."),
+     "No Workday last week has a Crew size, so Booked hours for the week are not known."),
+    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Booked hours for the week are short."),
 ])
 def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
         client, world, annex_linked, planned, caveat):
-    """The screen's Last week tile puts a caveat beside Budgeted hours for the week when a Workday
+    """The screen's Last week tile puts a caveat beside Booked hours for the week when a Workday
     that week has no Crew size; the file pasted into the budget report carries the same words
     beside the figure. The Barn (no Crew size) is the only linked job last week, or the Annex (two
     a day) is too."""
@@ -282,8 +282,8 @@ def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
     lw = get(client)["summary"]["last_week"]
     assert lw["crew_size_missing"] is True and lw["planned_hours"] == planned
     _r, wb = download(client)
-    assert summary(wb)["Budgeted hours for the week"] == planned
-    assert caveats(wb)["Budgeted hours for the week"] == caveat
+    assert summary(wb)["Booked hours for the week"] == planned
+    assert caveats(wb)["Booked hours for the week"] == caveat
 
 
 # ── dates and the file name ───────────────────────────────────────────────────

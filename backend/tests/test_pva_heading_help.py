@@ -318,16 +318,16 @@ EXPECTED = {
         "from": "From the Treadwell Projects calendar and Raken time cards, for the latest Monday"
                 " to Friday that is over, in Central time: on a Saturday or Sunday, the week just"
                 " ended.",
-        "tells": "Budgeted hours for the week against the hours really recorded, added up over the"
+        "tells": "Booked hours for the week against the hours really recorded, added up over the"
                  " jobs linked to Raken.",
     },
     "actual_hours": {
         "from": "From Raken time cards on the Raken project with the job's Job number, up to"
                 " Raken's last read: yesterday, unless a morning read failed.",
-        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Budgeted hours only
+        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Booked hours only
         # the booked ones, so a bar between the two misled.
         "tells": "The labor hours really recorded on the job so far, on any day, booked or not,"
-                 " so they can run past Budgeted hours. They fill the budget bar under Projected"
+                 " so they can run past Booked hours. They fill the budget bar under Projected"
                  " total hours.",
     },
     "sec_day_by_day": {
@@ -345,7 +345,7 @@ EXPECTED = {
     "hours_a_day": {
         "from": "From an admin's setting here, the same for everyone: 8 unless an admin"
                 " changes it, as over 8 hours a day is overtime.",
-        "tells": "Budgeted hours, Projected total hours and Over/under are all worked out with"
+        "tells": "Booked hours, Projected total hours and Over/under are all worked out with"
                  " this one number.",
     },
     "sum_projected": {
@@ -372,10 +372,10 @@ EXPECTED = {
         "tells": "A day the plan booked that nobody clocked in to. Any such day makes the job"
                  " Behind.",
     },
-    # Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." The calendar's figure is
-    # Budgeted hours; the estimate's whole allowance is the Budget.
+    # Hanz, 2026-12-14: "Just say booked hours. Don't add so far." The calendar's figure is
+    # Booked hours; the estimate's whole allowance is the Budget.
     "pair_hours": {
-        "from": "From the calendar's Budgeted hours, up to yesterday, beside Raken's Actual hours"
+        "from": "From the calendar's Booked hours, up to yesterday, beside Raken's Actual hours"
                 " up to its last read.",
         "tells": "Whether the job used more or fewer hours than the schedule called for so far.",
     },
@@ -393,11 +393,12 @@ EXPECTED = {
 }
 
 
-def test_no_label_names_budgeted_hours_so_far():
-    """Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." No label names the old
-    heading, and none calls the estimate's total "Budgeted hours": that is the Budget now."""
+def test_no_label_adds_so_far_to_booked_hours_or_uses_the_old_name():
+    """Hanz, 2026-12-14: "Just say booked hours. Don't add so far." And the calendar's figure is
+    never called Budgeted hours (#1164)."""
     for key, entry in TABLE.items():
         for text in entry.values():
+            assert "booked hours so far" not in text.lower(), (key, text)
             assert "Budgeted hours so far" not in text, (key, text)
             assert "their Budgeted hours" not in text and "its Budgeted hours" not in text, (key, text)
             assert "Budgeted hours come from" not in text, (key, text)

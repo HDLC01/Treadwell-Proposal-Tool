@@ -215,7 +215,7 @@ The labor hours a job is allowed in all: the man-hours of its estimate, added up
 _Avoid_: Budgeted hours (total), Labor budget (the budget report's dollar column), allotted hours
 
 **Hours a day**:
-How many hours one crew member's Workday counts for in Budgeted hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
+How many hours one crew member's Workday counts for in Booked hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
 _Avoid_: Shift length, hours range
 
 **Budgeted workdays**:
@@ -226,9 +226,9 @@ _Avoid_: Workdays booked so far, planned days
 How many people the calendar puts on a job each Workday: the Crew size of its Mobilization running today, else the one that started most recently, else the next one to start. Set against the Actual crew size.
 _Avoid_: Planned crew, Crew size planned
 
-**Budgeted hours**:
-The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan. The name is just Budgeted hours; that it counts up to yesterday is said in its explanation, never added to the name (Hanz, 2026-12-14). Not the job's Budget, which is its whole allowance from its estimate.
-_Avoid_: Budgeted hours so far, Planned hours, scheduled hours, expected hours
+**Booked hours**:
+The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan. The name is just Booked hours; that it counts up to yesterday is said in its explanation, never added to the name (Hanz, 2026-12-14). Not the job's Budget, which is its whole allowance from its estimate.
+_Avoid_: Booked hours so far, Budgeted hours, Planned hours, scheduled hours, expected hours
 
 **Actual hours**:
 The labor hours recorded against a job on Raken time cards so far.
@@ -247,7 +247,7 @@ The labor hours a job is projected to take in all, worked out by Treadwell every
 _Avoid_: Forecast, estimated hours
 
 **Projected additional hours**:
-The labor hours still to come on a job, from the calendar alone: the Workdays ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size (its Budgeted crew size) times the Hours a day (8 unless an admin changes it; the same number counts for Budgeted hours), plus the plan of any Workday before today that Raken has not been read for yet. Every bar counts at its own Crew size, the one running today too; the people on site never change it. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
+The labor hours still to come on a job, from the calendar alone: the Workdays ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size (its Budgeted crew size) times the Hours a day (8 unless an admin changes it; the same number counts for Booked hours), plus the plan of any Workday before today that Raken has not been read for yet. Every bar counts at its own Crew size, the one running today too; the people on site never change it. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
 _Avoid_: Remaining hours, hours to go, forecast
 
 **Over/under**:
@@ -271,7 +271,7 @@ Hours under as a share of the Budget. For a Foreman, the Hours under of all thei
 _Avoid_: Savings rate, efficiency
 
 **How far off**:
-How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
+How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were booked for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
@@ -290,7 +290,7 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Budgeted hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job's Budgeted hours up to yesterday, and not the jobs' Budget.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Booked hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job's Booked hours up to yesterday, and not the jobs' Budget.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:

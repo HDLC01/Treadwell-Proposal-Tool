@@ -385,15 +385,15 @@ def test_a_flagged_job_gets_one_plain_line_from_its_numbers_only(
 
 
 def test_the_note_prompt_names_each_figure_as_the_page_does():
-    """Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." The calendar's hours so far
-    are Budgeted hours and the estimate's whole allowance is the Budget, in Claude's words too, and
+    """Hanz, 2026-12-14: "Just say booked hours. Don't add so far." The calendar's hours so far
+    are Booked hours and the estimate's whole allowance is the Budget, in Claude's words too, and
     the old heading is one of the names it must never use."""
     p = pva_claude.NOTE_PROMPT
-    assert "{planned_hours_so_far} the Budgeted hours," in p
+    assert "{planned_hours_so_far} the Booked hours," in p
     assert "{budgeted_hours} the Budget (the whole job's allowance)" in p
     assert "Projected total hours are above the Budget." in p
-    assert "\"Budgeted hours so far\"" in p, "named only as a word never to use"
-    assert "the Budgeted hours so far" not in p and "the Budgeted hours (the whole" not in p
+    assert "\"Booked hours so far\"" in p, "named only as a word never to use"
+    assert "the Booked hours so far" not in p and "the Booked hours (the whole" not in p
 
 
 def test_the_tool_puts_in_each_figure_rounded_so_about_sixty_survives(
@@ -584,6 +584,24 @@ def test_a_note_shows_only_while_the_jobs_numbers_are_the_ones_it_was_written_fr
     pva_budget.reset_for_tests()
     p = by_key(get(client))["job:26.501"]
     assert p["raken"]["over_under"] == -50 and "note" not in p
+
+
+def test_a_note_written_under_an_older_prompt_is_not_shown_and_is_asked_for_again(
+        client, google, drafts, fake, claude, monkeypatch):  # noqa: F811
+    """#1164: an older prompt called a figure by a name the page has since changed, and a finished
+    job's figures never move, so its kept line would show that name for good."""
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": TEMPLATE}
+    with monkeypatch.context() as older:
+        older.setattr(pva_claude, "NOTE_PROMPT", "An older prompt.")
+        _body, after = refreshed(client)
+        assert by_key(after)["job:26.501"]["note"] == LINE
+    assert "note" not in by_key(get(client))["job:26.501"]
+    later(monkeypatch, 60)
+    _body, again = refreshed(client)
+    assert claude.prompts == ["An older prompt.", pva_claude.NOTE_PROMPT]
+    assert by_key(again)["job:26.501"]["note"] == LINE
 
 
 def test_unchanged_numbers_are_not_sent_again_and_keep_their_note(
