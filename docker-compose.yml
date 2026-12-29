@@ -49,6 +49,13 @@ services:
       # up -d again. It needs BD_FIND_EMAIL_ENABLED on too, and does nothing while the owner list is empty.
       - BD_NIGHTLY_SEARCH_ENABLED=${BD_NIGHTLY_SEARCH_ENABLED:-off}
       - BD_NIGHTLY_SEARCH_OWNERS=${BD_NIGHTLY_SEARCH_OWNERS:-}
+      # Apollo lookups in the Nightly search (#1144). OFF until Hanz says go. The key lives only in
+      # /opt/treadwell/.env, never in this file. The three limits default in bd/config.py when unset.
+      - BD_APOLLO_ENABLED=${BD_APOLLO_ENABLED:-off}
+      - BD_APOLLO_API_KEY=${BD_APOLLO_API_KEY:-}
+      - BD_APOLLO_WEEKLY_CREDITS=${BD_APOLLO_WEEKLY_CREDITS:-}
+      - BD_APOLLO_MONTHLY_CREDITS=${BD_APOLLO_MONTHLY_CREDITS:-}
+      - BD_APOLLO_TEAM_FLOOR=${BD_APOLLO_TEAM_FLOOR:-}
     env_file:
       - .env
     volumes:
