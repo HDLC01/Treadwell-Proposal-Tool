@@ -78,6 +78,13 @@ services:
       # the owner list empty nothing runs, switch or not. Never "everyone" here.
       - BD_NIGHTLY_SEARCH_ENABLED=${BD_NIGHTLY_SEARCH_ENABLED:-off}
       - BD_NIGHTLY_SEARCH_OWNERS=${BD_NIGHTLY_SEARCH_OWNERS:-}
+      # Apollo lookups (#1144): OFF on staging, and staging gets NO key (the empty line wins over
+      # .env.staging), so staging never spends a real Apollo credit.
+      - BD_APOLLO_ENABLED=off
+      - BD_APOLLO_API_KEY=
+      - BD_APOLLO_WEEKLY_CREDITS=${BD_APOLLO_WEEKLY_CREDITS:-}
+      - BD_APOLLO_MONTHLY_CREDITS=${BD_APOLLO_MONTHLY_CREDITS:-}
+      - BD_APOLLO_TEAM_FLOOR=${BD_APOLLO_TEAM_FLOOR:-}
       # The bell's notification worker (#972), OFF on staging unless switched on by hand. Staging
       # shares prod's Basisboard key and Resend account, and later bell tickets send alert emails.
       # To check the bell on staging, put BELL_WORKER_ENABLED=on and BELL_WORKER_ONLY=<the fixture
