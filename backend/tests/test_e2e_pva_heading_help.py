@@ -346,7 +346,7 @@ def test_the_admins_hours_a_day_has_a_label(open_page):
     assert "hours_a_day" in keys, keys
     pg.hover('#pva-hours [data-help="hours_a_day"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Budgeted hours, Projected total hours and Over/under are")
+    assert shown(pg)[1].startswith("Booked hours, Projected total hours and Over/under are")
     assert p.errors == []
 
 

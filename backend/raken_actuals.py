@@ -114,7 +114,7 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     backend/pva_allowance.py before this runs): "shown" when the job has an allowance,
     "none" when it has none (an estimate only suggested is none until confirmed), "not_read"
     when it could not be read. Projected total hours are Treadwell's own (#878): the
-    row's Actual hours plus its budgeted hours ahead (plan_vs_actual.hours_ahead: the Workdays from
+    row's Actual hours plus its booked hours ahead (plan_vs_actual.hours_ahead: the Workdays from
     today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
     from an earlier day stops before yesterday, so the plan of each Workday after its last day and

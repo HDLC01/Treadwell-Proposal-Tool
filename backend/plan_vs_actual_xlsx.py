@@ -10,7 +10,7 @@ THE WORKBOOK. Two sheets:
   * "Plan vs Actual": one row per job listed, Not linked rows included (a job with a Punch is
     never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
     Foreman, Deadline, Workdays left, the pairs (Budgeted workdays against Actual workdays,
-    Budgeted crew size against Actual crew size, Budgeted hours against Actual hours), then
+    Budgeted crew size against Actual crew size, Booked hours against Actual hours), then
     Projected additional hours and Projected total hours right after Actual hours, so the three
     read as a sum left to right (#945: Actual + additional = Projected total, the server's own
     figures), then the Budget and the Over/under worked out from it (Budget - Projected
@@ -28,7 +28,7 @@ THE WORKBOOK. Two sheets:
 Dates are real Excel dates on the Central calendar; the Raken "as of" time is Central wall-clock.
 
 THE SCREEN'S WORDS. The statuses, Workdays left, the Notes and the caveat beside Last week's
-Budgeted hours for the week are the page's own words (js/project-calendar-core.js statusChips,
+Booked hours for the week are the page's own words (js/project-calendar-core.js statusChips,
 leftLabel, rakenLabel, budgetCells, lastWeekTile), written again here.
 tests/test_plan_vs_actual_xlsx.py runs both on the same rows and checks they agree, so rewording
 one side alone fails there. Two notes are
@@ -66,7 +66,7 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
-           "Actual crew size (average a day)", "Budgeted hours", "Actual hours",
+           "Actual crew size (average a day)", "Booked hours", "Actual hours",
            "Projected additional hours", "Projected total hours", "Budget",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
@@ -80,7 +80,7 @@ TENTH_FMT = "#,##0.0"
 SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
 _FMT = {"Deadline": DATE_FMT, "Budgeted workdays": WHOLE_FMT, "Actual workdays": WHOLE_FMT,
         "Budgeted crew size": WHOLE_FMT, "Actual crew size (average a day)": TENTH_FMT,
-        "Budgeted hours": WHOLE_FMT,
+        "Booked hours": WHOLE_FMT,
         "Actual hours": TENTH_FMT, "Projected additional hours": TENTH_FMT,
         "Budget": TENTH_FMT, "Projected total hours": TENTH_FMT,
         "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
@@ -112,13 +112,13 @@ def _day(value: Any) -> Optional[_dt.date]:
 
 
 def _planned_caveat(lw: Dict[str, Any]) -> str:
-    """The caveat beside Budgeted hours for the week (Last week) when a Workday that week has no
+    """The caveat beside Booked hours for the week (Last week) when a Workday that week has no
     Crew size (the page's lastWeekTile). "" otherwise."""
     if lw.get("crew_size_missing") is not True:
         return ""
     if _num(lw.get("planned_hours")) is not None:
-        return "Some Workdays have no Crew size, so Budgeted hours for the week are short."
-    return "No Workday last week has a Crew size, so Budgeted hours for the week are not known."
+        return "Some Workdays have no Crew size, so Booked hours for the week are short."
+    return "No Workday last week has a Crew size, so Booked hours for the week are not known."
 
 
 def _central_stamp(value: Any) -> Optional[_dt.datetime]:
@@ -399,7 +399,7 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
         ("Last week (linked jobs)",),
         ("Last week from", _day(lw.get("from")), DATE_FMT),
         ("Last week to", _day(lw.get("to")), DATE_FMT),
-        ("Budgeted hours for the week", _num(lw.get("planned_hours")), WHOLE_FMT,
+        ("Booked hours for the week", _num(lw.get("planned_hours")), WHOLE_FMT,
          _planned_caveat(lw)),
         ("Actual hours for the week",
          _num(lw.get("actual_hours")) if lw.get("raken") == pva.LAST_WEEK_READ else None,

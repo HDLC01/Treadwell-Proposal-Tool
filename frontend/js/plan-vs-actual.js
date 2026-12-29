@@ -9,7 +9,7 @@
 // WHAT THE SERVER HAS ALREADY DONE (GET /api/project-analytics, backend/plan_vs_actual.py). It
 // reads a year of the Treadwell Projects calendar, groups it into Projects (Punches with their
 // jobs), keeps the ones in its window (`window_days` either side of today) and works out each one's calendar side: Deadline,
-// Workdays left, Budgeted workdays, the Budgeted crew size and Budgeted hours, all up to
+// Workdays left, Budgeted workdays, the Budgeted crew size and Booked hours, all up to
 // yesterday in Central. This page only lays the rows out, filters them (the search box and the
 // filters below) and splits them into pages.
 //
@@ -56,7 +56,7 @@
 // (a view inside the page, not a new page): the four pairs larger, the status chips, the day-by-day
 // chart (one column per Workday the server sent in `day_by_day`: the planned crew as a tick, the
 // people clocked in that day as a bar, a missed day marked out, a day missing a Crew size marked,
-// Actual hours over budgeted hours under it, days from today on the plan only), the Mobilizations
+// Actual hours over booked hours under it, days from today on the plan only), the Mobilizations
 // and Punches with their links to Google Calendar, the Foreman, the flags and "Open project". A
 // Schedule bar opens the same detail through window.TWPva.openEvent, found by the bar's EVENT ID
 // (P.pvaLookup). "Back", or Esc, returns to where it was opened from: the list, or the Schedule.
@@ -64,7 +64,7 @@
 //
 // THE SUMMARY STRIP (#788), above the list, from the server's `summary`: four counts (On plan,
 // Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), Last week
-// (Budgeted hours for the week against Actual hours), and the Budget totals. Each count is a button
+// (Booked hours for the week against Actual hours), and the Budget totals. Each count is a button
 // (aria-pressed): pressing it shows only the jobs carrying that status, together with the search
 // box; pressing it again, or "Show all jobs", clears it, and the focus stays on the count. Until
 // Raken is read the counts are not known: each is a dash, cannot be pressed, and a line under them
@@ -621,7 +621,7 @@
     if (tiles.length && note) html += '<p id="pva-sum-note" class="sum-note">' + esc(note) + "</p>";
     if (tiles.length && lw) {
       html += pairHtml({ label: "Last week", sub: lw.range, plan: lw.planned,
-        planSub: "Budgeted hours for the week", actual: lw.actual, actualSub: "Actual hours",
+        planSub: "Booked hours for the week", actual: lw.actual, actualSub: "Actual hours",
         note: lw.note,
         help: { label: "last_week", plan: "last_week_planned", actual: "last_week_actual" } });
     }
@@ -943,7 +943,7 @@
       if (r.ok) {
         await take(r);
         const n = DATA ? DATA.hours_per_workday : value;
-        HOURS_MSG = "Saved. Budgeted hours and Projected total hours now count " + n
+        HOURS_MSG = "Saved. Booked hours and Projected total hours now count " + n
           + " hours a day.";
       } else {
         const body = await r.json().catch(() => null);

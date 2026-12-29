@@ -385,15 +385,15 @@ def test_a_flagged_job_gets_one_plain_line_from_its_numbers_only(
 
 
 def test_the_note_prompt_names_each_figure_as_the_page_does():
-    """Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." The calendar's hours so far
-    are Budgeted hours and the estimate's whole allowance is the Budget, in Claude's words too, and
+    """Hanz, 2026-12-14: "Just say booked hours. Don't add so far." The calendar's hours so far
+    are Booked hours and the estimate's whole allowance is the Budget, in Claude's words too, and
     the old heading is one of the names it must never use."""
     p = pva_claude.NOTE_PROMPT
-    assert "{planned_hours_so_far} the Budgeted hours," in p
+    assert "{planned_hours_so_far} the Booked hours," in p
     assert "{budgeted_hours} the Budget (the whole job's allowance)" in p
     assert "Projected total hours are above the Budget." in p
-    assert "\"Budgeted hours so far\"" in p, "named only as a word never to use"
-    assert "the Budgeted hours so far" not in p and "the Budgeted hours (the whole" not in p
+    assert "\"Booked hours so far\"" in p, "named only as a word never to use"
+    assert "the Booked hours so far" not in p and "the Booked hours (the whole" not in p
 
 
 def test_the_tool_puts_in_each_figure_rounded_so_about_sixty_survives(

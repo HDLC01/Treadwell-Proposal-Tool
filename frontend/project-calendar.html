@@ -725,7 +725,7 @@
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Actual workdays</button></th>
                   <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Budgeted crew size</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">Actual crew size</button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Budgeted hours</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Booked hours</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours</button></th>
                   <!-- Hanz, 2026-12-14: the hours still to come, so the row reads Actual hours +
                        Projected additional hours = Projected total hours. -->
@@ -757,7 +757,7 @@
           <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1"
             aria-label="Hours a day" />
           <button type="button" id="pva-hours-save" class="btn">Save</button>
-          <span class="pva-hours-why">Counts for Budgeted hours and Projected total hours.</span>
+          <span class="pva-hours-why">Counts for Booked hours and Projected total hours.</span>
           <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
         </p>
       </div>
@@ -827,7 +827,7 @@
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
             <p class="note">One column per Workday the calendar booked. Under each day, its
-              Actual hours over its budgeted hours that day.</p>
+              Actual hours over its booked hours that day.</p>
             <div class="pd-chart-scroll">
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>

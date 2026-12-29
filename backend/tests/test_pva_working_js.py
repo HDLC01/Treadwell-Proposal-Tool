@@ -101,7 +101,7 @@ def test_whole_percents_and_whole_hours_with_thousands():
 
 
 def test_an_overrun_with_no_percent_reads_its_hours_only():
-    """Budgeted hours of 0 give no percent (the server sends None): "12 h over", never
+    """Booked hours of 0 give no percent (the server sends None): "12 h over", never
     "over · 12 h"."""
     row = with_raken(how_far_off={"behind": None, "over_budget": over(0, 12, None, 12)})
     row["statuses"] = ["over_budget"]
@@ -129,7 +129,7 @@ def test_any_other_job_has_nothing_so_the_page_draws_a_dash():
 # ── How these numbers are worked out ─────────────────────────────────────────
 def test_the_working_for_a_job_behind_and_over_budget():
     assert call("workingLines", LIBRARY) == [
-        "Budgeted hours = 33 days x 2 crew x 8 h = 528",
+        "Booked hours = 33 days x 2 crew x 8 h = 528",
         "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
         "Over/under = 560 budget - 582.4 projected = −22.4 h",
         "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
@@ -209,7 +209,7 @@ def test_several_bars_give_one_term_each_then_the_servers_sum():
                      "how_far_off": {"behind": behind(2, 7, 28.57, 48, [(1, 2, 16), (1, 4, 32)]),
                                      "over_budget": None}}}
     assert call("workingLines", row) == [
-        "Budgeted hours = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
+        "Booked hours = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
         "Projected total hours = 40 actual + 3 days left x 4 crew x 8 h = 136",
         "Behind = 2 missed of 7 booked = 29%; 1 day x 2 crew x 8 h + 1 day x 4 crew x 8 h = 48 h",
         "Actual workdays = 5 of 7 booked weekdays so far (through Nov 17)",
@@ -225,7 +225,7 @@ def test_the_working_takes_every_total_from_the_server_never_adds_it_up_itself()
                                   "over_budget": over(560, 600, 7.14, 40)})
     row["planned_hours"] = 530
     lines = call("workingLines", row)
-    assert lines[0] == "Budgeted hours = 33 days x 2 crew x 8 h = 530"
+    assert lines[0] == "Booked hours = 33 days x 2 crew x 8 h = 530"
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 600"
     assert lines[2] == "Over/under = 560 budget - 600 projected = −40 h"
     assert lines[3] == "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 50 h"
@@ -234,7 +234,7 @@ def test_the_working_takes_every_total_from_the_server_never_adds_it_up_itself()
 
 def test_the_hours_a_day_in_the_working_are_the_servers():
     assert call("workingLines", LIBRARY, dict(DATA, hours_per_workday=9))[0] \
-        == "Budgeted hours = 33 days x 2 crew x 9 h = 528"
+        == "Booked hours = 33 days x 2 crew x 9 h = 528"
 
 
 def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
@@ -284,7 +284,7 @@ def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
                      "how_far_off": {"behind": behind(2, 2, 100, 0, [], 2),
                                      "over_budget": None}}}
     assert call("workingLines", row)[:3] == [
-        "Budgeted hours = 0 (2 days on a bar with no Crew size add nothing)",
+        "Booked hours = 0 (2 days on a bar with no Crew size add nothing)",
         "Projected total hours = 0 actual + no days ahead with a Crew size = 0"
         " (3 days on a bar with no Crew size add nothing)",
         "Behind = 2 missed of 2 booked = 100%; 0 h (2 missed days have no Crew size and add"
@@ -301,7 +301,7 @@ def test_a_job_not_linked_shows_only_what_the_calendar_and_its_estimate_give():
                 "source": "dropbox", "file": "$ estimate sheet - Example Yard.xlsx"}]},
            "raken": {"state": "not_linked", "reason": "no_raken_project"}}
     assert call("workingLines", row) == [
-        "Budgeted hours = 2 days x 2 crew x 8 h = 32",
+        "Booked hours = 2 days x 2 crew x 8 h = 32",
         "Budget = 300 + 100 = 400, from the estimate Example Yard Base and the Dropbox"
         " workbook $ estimate sheet - Example Yard.xlsx",
     ]
