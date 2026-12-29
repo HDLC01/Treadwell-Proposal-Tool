@@ -79,6 +79,7 @@ from urllib.parse import quote
 import notification_routing as routing
 import notification_store as store
 import project_facts
+import pva_allowance
 
 log = logging.getLogger("proposal_tool.pva_alerts")
 
@@ -168,7 +169,9 @@ def jobs_of(body: Mapping[str, Any]) -> List[Dict[str, Any]]:
             # "shown" and "none" (read, no estimate found) are known; "not_read" and a budget
             # still being read from Dropbox are not.
             "over_known": linked and raken.get("budget") in ("shown", "none")
-            and not (isinstance(r.get("budget"), Mapping) and r["budget"].get("looking")),
+            and not pva_allowance.of(r).looking,
+            # Where its allowance came from (#1163): carried for the words, not yet said.
+            "budget_source": pva_allowance.of(r).source,
             "flags": [f for f in FLAGS if f in statuses],
             "how_far_off": {f: dict(off[f]) for f in FLAGS if isinstance(off.get(f), Mapping)},
         })

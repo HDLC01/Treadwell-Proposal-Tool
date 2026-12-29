@@ -58,7 +58,7 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     deleted project's old time cards) costs one call on every read, inside the budget. Log lines
     carry counts only, never a uuid: nothing derived from a response is logged.
   * Raken's production insights are NOT read (#877): Raken will not give Treadwell its budgeted
-    and projected hours. Budgeted hours come from the job's estimate (backend/pva_budget.py).
+    and projected hours. Budgeted hours are the job's allowance (backend/pva_allowance.py).
   THROUGH RAKEN'S MCP (#876). Raken has not turned the Public API on for Treadwell, so the same
   two listings can be read through Raken's MCP instead (backend/raken_mcp.py: its own sign-in, the
   read tools list_projects, list_time_cards and get_project with the same arguments (get_project's
@@ -111,9 +111,9 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     a GET still never calls Raken. Days before the read and from today on keep the plan only, as
     does every day of a row that is not linked;
   * the Budget pair (#877): Budgeted hours are the row's own budget (row["budget"], set by
-    backend/pva_budget.py before this runs, from the job's estimates): "shown" when an estimate was
-    found, "none" when none was (or only suggested, which an admin has not confirmed), "not_read"
-    when the estimates could not be read. Projected total hours are Treadwell's own (#878): the
+    backend/pva_allowance.py before this runs): "shown" when the job has an allowance,
+    "none" when it has none (an estimate only suggested is none until confirmed), "not_read"
+    when it could not be read. Projected total hours are Treadwell's own (#878): the
     row's Actual hours plus its budgeted hours ahead (plan_vs_actual.hours_ahead: the Workdays from
     today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
@@ -166,7 +166,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import project_calendar as pc
-import pva_budget
+import pva_allowance
 import raken
 import raken_mcp
 from atomic_json import write_json
@@ -220,9 +220,9 @@ STATUSES = (STATUS_BEHIND, STATUS_OVER_BUDGET, STATUS_ON_PLAN, STATUS_NOT_LINKED
 
 # A linked row's Budget pair (#783, #877): shown (Budgeted hours from the job's estimate); none (no
 # estimate found, or only a suggestion); not read (the estimates could not be read).
-BUDGET_SHOWN = "shown"
-BUDGET_NONE = "none"
-BUDGET_NOT_READ = "not_read"
+BUDGET_SHOWN = pva_allowance.SHOWN
+BUDGET_NONE = pva_allowance.NONE
+BUDGET_NOT_READ = pva_allowance.NOT_READ
 BUDGET_STATES = (BUDGET_SHOWN, BUDGET_NONE, BUDGET_NOT_READ)
 
 # Which way a read reached Raken (#876): its Public API, or its MCP (backend/raken_mcp.py) when the
@@ -1027,7 +1027,7 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
         statuses.append(STATUS_BEHIND)
     if side["over_under"] is not None and side["over_under"] < 0:
         statuses.append(STATUS_OVER_BUDGET)
-    budget_looking = isinstance(row.get("budget"), dict) and bool(row["budget"].get("looking"))
+    budget_looking = pva_allowance.of(row).looking
     if not statuses and side["budget"] != BUDGET_NOT_READ and not budget_looking:
         # A Budget pair not read could be Over budget, so it is not On plan: no chip, and the
         # row's note says the budget was not read. Nor is one whose budget is still being read
@@ -1134,17 +1134,15 @@ def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optiona
 
 
 def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
-    """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
-    (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
-    only suggested; not read when the estimates could not be read, or the row carries no budget at
-    all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
+    """A linked row's Budget pair (#877, #878): Budgeted hours are the row's allowance
+    (pva_allowance.of): shown; none; or not read (also when the row carries no budget at all). Projected total hours are Treadwell's own (projected_total), with or without a budget;
     Projected additional hours = Projected - Actual, the hours still to come (the days ahead and
     the days not read), so the row reads Actual + additional = Projected total; None with no
     projection. Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown.
     `through` is the Raken read's last day. Every day ahead and not read counts at its bar's
     Crew size, from the calendar alone (#945)."""
-    b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
-    hours = _number(b.get("budgeted_hours"))
+    allowance = pva_allowance.of(row)
+    hours = _number(allowance.hours)
     not_read = _planned_not_read(row, through)
     projected = projected_total(actual, row.get("planned_hours_ahead"), not_read)
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
@@ -1152,11 +1150,11 @@ def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
                            "projected_additional_hours": (
                                None if projected is None else round(projected - actual, 2)),
                            "over_under": None, "not_read_hours": round(not_read, 2)}
-    if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
+    if allowance.state == pva_allowance.SHOWN and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
         if projected is not None:
             out["over_under"] = round(hours - projected, 2)
-    elif b.get("state") not in (pva_budget.STATE_NONE, pva_budget.STATE_SUGGESTED):
+    elif allowance.state != pva_allowance.NONE:
         out["budget"] = BUDGET_NOT_READ
     return out
 
