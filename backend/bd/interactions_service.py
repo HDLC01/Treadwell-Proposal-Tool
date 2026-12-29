@@ -232,6 +232,47 @@ def make_recommendation(conn, contact_row, interaction_row, created_at=None, tod
     return conn.execute(serialize.RECOMMENDATION_SELECT + " where r.id = %s", (rid,)).fetchone()
 
 
+def suggested_day(due_date, today=None):
+    """The day a suggestion that still waits is shown and confirmed on: its own day, or today (Central) once
+    that day has passed. A suggestion's day is worked out when its call is logged (the usual rule: a week after
+    a no-answer), so a suggestion left waiting would otherwise offer a day already gone. None stays None."""
+    if due_date is None:
+        return None
+    today = bizdate.parse_date(today or bizdate.today_central())
+    due = bizdate.parse_date(due_date)
+    return today if due < today else due
+
+
+def same_as_step(rec_row, contact_row, today=None) -> bool:
+    """Does the suggestion say what the contact's next step already says (the same words, on the suggestion's
+    own day or the day it is shown on)? Confirming it would change nothing, so no page offers it. The usual
+    case: two no-answer calls the same day, the first one's suggestion confirmed, the second one's still
+    waiting with the very same step."""
+    if contact_row is None or not contact_row.get("next_step"):
+        return False
+    if str(rec_row["action"]).strip() != str(contact_row["next_step"]).strip():
+        return False
+    step_day = contact_row.get("next_step_date")
+    step_day = bizdate.parse_date(step_day) if step_day is not None else None
+    own = bizdate.parse_date(rec_row["due_date"]) if rec_row.get("due_date") is not None else None
+    return step_day in (own, suggested_day(own, today))
+
+
+def shown_suggestion(rec_row, contact_row=None, today=None):
+    """A waiting suggestion as the routes hand it to a page (serialize.recommendation), its day never before
+    today (suggested_day), or None when it repeats the contact's next step (same_as_step). The stored row is
+    not changed: a person's Confirm takes the shown day (bd/routers/recommendations.py)."""
+    if rec_row is None:
+        return None
+    out = serialize.recommendation(rec_row)
+    if rec_row.get("status") != "pending":
+        return out
+    if same_as_step(rec_row, contact_row, today):
+        return None
+    out["due_date"] = serialize.iso_date(suggested_day(rec_row.get("due_date"), today))
+    return out
+
+
 def fetch_interaction_row(conn, interaction_id):
     return conn.execute(serialize.INTERACTION_SELECT + " where i.id = %s", (interaction_id,)).fetchone()
 

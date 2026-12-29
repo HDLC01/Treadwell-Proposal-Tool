@@ -219,7 +219,9 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
         "interaction": serialize.interaction(out["interaction"], user),
         "contact": serialize.contact(crow),
         "task": None,
-        "recommendation": serialize.recommendation(out["recommendation"]) if out["recommendation"] else None,
+        # The suggestion as the sheet shows it: none when it repeats the contact's next step (a second no-answer
+        # the same day as the one whose suggestion became the step).
+        "recommendation": svc.shown_suggestion(out["recommendation"], crow),
         "missed_call": out["missed_call"],
         "no_answer_email": email,
     }
