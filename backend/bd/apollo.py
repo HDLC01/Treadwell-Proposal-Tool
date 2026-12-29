@@ -4,9 +4,10 @@ Apollo can match a person by name and company and answer with a work email, a mo
 current employer. Every match spends the team's credits and Apollo cannot put a limit on a key, so
 every call goes through this one careful client (modelled on raken.py).
 
-FOUR CALLS AND NO OTHER. Each request is checked against the allow-list before anything is built:
-the person match, the bulk match, the poll for a phone that arrives later, and the free credit
-usage call (always allowed). Anything else raises NotAllowed and nothing is sent.
+THREE CALLS AND NO OTHER. Each request is checked against the allow-list before anything is built:
+the person match, the poll for a phone that arrives later, and the free credit usage call (always
+allowed). Anything else raises NotAllowed and nothing is sent. The bulk match is left off until
+something uses it: one call of it can spend many credits.
 
 WHAT IS SENT (match_request): the person's first and last name, the BD account's name, and the
 domain of the company's email pattern when there is one. Never a title, city, email or phone, and
@@ -89,8 +90,7 @@ def enabled() -> bool:
 
 
 # ── the client ───────────────────────────────────────────────────────────────────────────────────
-_ALLOWED = frozenset({("POST", "/people/match"), ("POST", "/people/bulk_match"),
-                      ("POST", "/usage_stats/credit_usage_stats")})
+_ALLOWED = frozenset({("POST", "/people/match"), ("POST", "/usage_stats/credit_usage_stats")})
 # The phone answer. The request id is a signed 64-bit number sent as text, so only digits pass,
 # never anything that could add a segment or a query.
 _ANSWER_PATH = re.compile(r"/webhook_result/-?[0-9]{1,20}")
@@ -161,16 +161,27 @@ def request(method: str, path: str, params: dict | None = None) -> Any:
 
 
 # ── what is sent ─────────────────────────────────────────────────────────────────────────────────
-# Words in a name that are no part of it: titles before it, endings after it.
-_NAME_EXTRAS = frozenset({"mr", "mrs", "ms", "miss", "dr", "jr", "sr", "ii", "iii", "iv", "phd", "md", "pe",
-                          "esq", "cpa"})
+# Words in a name that are no part of it: titles before it, endings and credentials after it. Each is
+# only dropped from its own end, so a first name such as "Md" stays. Compared without dots.
+_NAME_TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr"})
+_NAME_ENDINGS = frozenset({"jr", "sr", "ii", "iii", "iv", "phd", "md", "pe", "esq", "cpa", "leed", "ap", "bd+c"})
+# A nickname: in brackets, in double quotes, or one word in single quotes (never the apostrophe
+# inside O'Neil). Straight and curly quotes both.
+_NICKNAME = re.compile("\\([^)]*\\)|\"[^\"]*\"|\u201c[^\u201d]*\u201d|(?<!\\S)['\u2018][^\\s'\u2019]*['\u2019](?![^\\s,])")
+
+
+def _bare(word: str) -> str:
+    return word.replace(".", "").lower()
 
 
 def _first_last(name: Any) -> tuple:
-    """(first, last) as the person writes them: no nickname in brackets or quotes, no Dr. or Jr.,
-    no middle initial. The last name is "" when there is only one word."""
-    text = re.sub(r"\([^)]*\)|\"[^\"]*\"", " ", str(name or ""))
-    words = [w for w in re.split(r"[\s,]+", text) if w and w.strip(".").lower() not in _NAME_EXTRAS]
+    """(first, last) as the person writes them: no nickname, no Dr. or Jr. or P.E., no middle
+    initial. The last name is "" when there is only one word."""
+    words = [w for w in re.split(r"[\s,]+", _NICKNAME.sub(" ", str(name or ""))) if w]
+    while words and _bare(words[0]) in _NAME_TITLES:
+        del words[0]
+    while len(words) > 1 and _bare(words[-1]) in _NAME_ENDINGS:
+        del words[-1]
     if not words:
         return "", ""
     rest = [w for w in words[1:-1] if len(w.strip(".")) > 1] + words[1:][-1:]
@@ -252,6 +263,7 @@ def match(params: dict) -> dict:
 
 
 _PENDING_CODE = "WEBHOOK_RESULT.NOT_FOUND.RESULT_PENDING"
+_FINISHED = ("success", "skipped", "failed")   # webhook_status once the answer is in
 # No answer will ever come for these: stop asking.
 _GONE_CODES = frozenset("WEBHOOK_RESULT." + c for c in (
     "NOT_FOUND.REQUEST_ID_UNKNOWN", "NOT_FOUND.REQUEST_ID_ROUNDED", "NOT_FOUND.REQUEST_ID_EXPIRED",
@@ -260,7 +272,9 @@ _GONE_CODES = frozenset("WEBHOOK_RESULT." + c for c in (
 
 def phone_answer(request_id: str) -> dict:
     """Ask for a phone that was on its way: {"pending": True, "phones": []} while it still is, else
-    {"pending": False, "phones": [...]} (none when Apollo has none or has dropped the request)."""
+    {"pending": False, "phones": [...]} (none when Apollo has none or has dropped the request).
+    A reply that does not say it is finished counts as pending, so a phone already paid for is
+    never written off; the caller's give-up time ends the wait."""
     try:
         body = _dict(request("GET", "/webhook_result/%s" % request_id))
     except ApolloError as e:
@@ -269,7 +283,7 @@ def phone_answer(request_id: str) -> dict:
         if e.code in _GONE_CODES:
             return {"pending": False, "phones": []}
         raise
-    if body.get("webhook_status") == "in_progress":
+    if body.get("webhook_status") not in _FINISHED:
         return {"pending": True, "phones": []}
     people = _list(_dict(body.get("webhook_result")).get("people"))
     return {"pending": False, "phones": [ph for p in people for ph in _phones(p.get("phone_numbers"))]}

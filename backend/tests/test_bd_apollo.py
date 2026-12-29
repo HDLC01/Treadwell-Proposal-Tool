@@ -3,7 +3,7 @@
 Everything goes through the module's public functions with a fake Apollo behind an
 httpx.MockTransport. The claims that cost something when they are wrong:
 
-  * ONLY THE FOUR ALLOWED CALLS are ever sent. Apollo spends credits and cannot cap a key.
+  * ONLY THE THREE ALLOWED CALLS are ever sent. Apollo spends credits and cannot cap a key.
   * ONLY the person's name, the company's name and the email pattern's domain are sent.
   * NOTHING SECRET OR PERSONAL reaches the log: no key, no name, no reply.
 
@@ -84,7 +84,7 @@ PATTERNS = [{"domain": "examplebuilders.test", "shape": "first.last", "count": 2
     ("POST", "/mixed_people/search"), ("POST", "/organizations/enrich"), ("GET", "/people/match"),
     ("DELETE", "/people/match"), ("GET", "/usage_stats/credit_usage_stats"), ("POST", "/usage_stats/api_usage_stats"),
     ("GET", "/webhook_result/12/../../contacts"), ("GET", "/webhook_result/12?x=1"), ("GET", "/webhook_result/"),
-    ("POST", "/webhook_result/12"), ("GET", None),
+    ("POST", "/webhook_result/12"), ("GET", None), ("POST", "/people/bulk_match"),
 ])
 def test_a_call_that_is_not_on_the_allow_list_sends_nothing(fake, method, path):
     with pytest.raises(apollo.NotAllowed):
@@ -93,10 +93,10 @@ def test_a_call_that_is_not_on_the_allow_list_sends_nothing(fake, method, path):
 
 
 @pytest.mark.parametrize("method, path", [
-    ("POST", "/people/match"), ("POST", "/people/bulk_match"), ("GET", "/webhook_result/-9045486258674686251"),
+    ("POST", "/people/match"), ("GET", "/webhook_result/-9045486258674686251"),
     ("POST", "/usage_stats/credit_usage_stats"),
 ])
-def test_the_four_allowed_calls_go_to_apollo_with_the_key_in_a_header(fake, method, path):
+def test_the_three_allowed_calls_go_to_apollo_with_the_key_in_a_header(fake, method, path):
     apollo.request(method, path)
     (sent,) = fake.seen
     assert (sent.method, sent.url.host, sent.url.path) == (method, "api.apollo.io", "/api/v1" + path)
@@ -180,6 +180,11 @@ def test_a_mobile_is_asked_for_only_on_a_phone_lookup():
 
 @pytest.mark.parametrize("name, first, last", [
     ("Ana Maria de la Cruz", "Ana", "Maria de la Cruz"), ("Cher", "Cher", None), ("Sam O'Neil, PE", "Sam", "O'Neil"),
+    ("Dana Quill, P.E.", "Dana", "Quill"), ("Dana Quill, LEED AP", "Dana", "Quill"),
+    ("Dana Quill PE, LEED AP BD+C", "Dana", "Quill"), ("Dana Quill, Ph.D.", "Dana", "Quill"),
+    ("Md Rahman", "Md", "Rahman"), ("Md. Rahman, M.D.", "Md.", "Rahman"), ("Ap Example", "Ap", "Example"),
+    ("Dana \u201cDee\u201d Quill", "Dana", "Quill"), ("Dana \u2018Dee\u2019 Quill", "Dana", "Quill"),
+    ("Dana 'Dee' Quill", "Dana", "Quill"), ("Sam O\u2019Neil", "Sam", "O\u2019Neil"), ("Mrs. Dana Quill III", "Dana", "Quill"),
 ])
 def test_the_name_is_split_as_the_person_writes_it(name, first, last):
     out = apollo.match_request({"name": name, "company_name": "Example Builders"})
@@ -239,6 +244,18 @@ def test_a_polled_phone_answer_is_read_the_same_way(fake):
 def test_a_phone_still_on_its_way_or_gone_for_good(fake, reply, pending):
     fake.replies = [reply]
     assert apollo.phone_answer("42") == {"pending": pending, "phones": []}
+
+
+@pytest.mark.parametrize("body", [{}, [], {"webhook_status": "made-up"}, {"webhook_result": None}])
+def test_an_answer_that_does_not_say_it_is_finished_is_still_pending(fake, body):
+    fake.replies = [(200, body)]
+    assert apollo.phone_answer("42") == {"pending": True, "phones": []}
+
+
+@pytest.mark.parametrize("status", ["success", "skipped", "failed"])
+def test_a_finished_answer_with_no_phone_is_final(fake, status):
+    fake.replies = [(200, {"webhook_status": status, "webhook_result": None})]
+    assert apollo.phone_answer("42") == {"pending": False, "phones": []}
 
 
 def test_a_poll_that_fails_any_other_way_raises(fake):
