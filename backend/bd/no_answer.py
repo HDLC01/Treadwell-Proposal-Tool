@@ -359,7 +359,7 @@ def _due(conn, user: dict, contact_id: int, saving: bool) -> tuple:
     c = conn.execute("select c.id, c.company_id from contacts c where c.id = %s", (contact_id,)).fetchone()
     if c is None:
         raise errors.not_found(NO_CONTACT)
-    co = conn.execute("select id, name, archived_at from companies where id = %s" + (" for update" if saving else ""),
+    co = conn.execute("select id, name, archived_at from companies where id = %s" + (" for no key update" if saving else ""),
                       (c["company_id"],)).fetchone()
     if co["archived_at"] is not None:
         raise restore_first(co["name"], "company")
@@ -553,7 +553,7 @@ def _claim_header(user: dict, contact_id: int) -> int | None:
         c = conn.execute("select company_id from contacts where id = %s", (contact_id,)).fetchone()
         if c is None or c["company_id"] is None:
             return None
-        co = conn.execute("select id, name, archived_at from companies where id = %s for update",
+        co = conn.execute("select id, name, archived_at from companies where id = %s for no key update",
                           (c["company_id"],)).fetchone()
         if co is None or co["archived_at"] is not None:
             return None

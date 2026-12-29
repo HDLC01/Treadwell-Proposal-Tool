@@ -455,3 +455,14 @@ def test_the_tool_side_must_be_bd_app_not_a_login_that_can_change_schema_bd(dbs,
     assert cutover.forward(dbs.old, dbs.tool, dbs.record) == EXIT_REFUSED
     assert "bd_app" in capsys.readouterr().err
     assert set(bd_counts(dbs.tool).values()) == {0}
+
+
+def test_the_copy_records_the_account_on_each_entry_and_draft_line(dbs, capsys):
+    """037 (#1175): the database stamps what the copy inserts, and the proof still matches the old rows."""
+    with _bd_db.connect(dbs.old) as conn:
+        conn.execute("insert into public.events (id, kind, contact_id, data) values (904, 'email_drafted', 51, '{}')")
+    assert forward(dbs) == EXIT_OK, capsys.readouterr().err
+    assert scalar(dbs.tool, "select count(*) from bd.interactions i join bd.contacts c on c.id = i.contact_id"
+                            " where i.company_id is distinct from c.company_id") == 0
+    assert scalar(dbs.tool, "select (e.data->>'company_id')::bigint = c.company_id from bd.events e"
+                            " join bd.contacts c on c.id = e.contact_id where e.id = 904") is True

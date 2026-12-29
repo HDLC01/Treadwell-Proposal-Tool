@@ -50,6 +50,9 @@ And tasks.custom_cadence and return_row, and the table return_weeks (033, #1107)
 Custom cadence return weeks and both marks, which only means those companies are scored on Friday like any
 other (no guaranteed row in their return week), and the rows taken off with Custom cadence read as an
 ordinary snooze until their snooze ends.
+And interactions.company_id (037, #1175): the database stamps it again from each person's company as the next
+forward copy inserts, so after a rollback a moved person's old entries read as their current account's. The
+data.company_id inside the two draft lines is carried both ways.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -243,7 +246,8 @@ MAP: tuple = (
         ("occurred_at", TS), ("duration_s", INT), ("summary", TEXT), ("transcript", TEXT),
         ("recording_url", TEXT), ("provider", TEXT), ("external_id", TEXT), ("user_id", BIGINT),
         ("followup_status", TEXT), ("followup_at", TS), ("created_at", TS)),
-        generated=(("counts_as_touch", BOOL),)),
+        generated=(("counts_as_touch", BOOL),),
+        tool_only=(("company_id", BIGINT),)),
     Table("task_batches", "task_batches", (
         ("id", BIGINT), ("owner_id", BIGINT), ("week_start", DATE), ("kind", TEXT), ("generated_at", TS),
         ("replaced_at", TS))),
@@ -699,7 +703,11 @@ def checksum_sql(t: Table, side: str) -> Any:
     from psycopg import sql
 
     schema = OLD_SCHEMA if side == "old" else TOOL_SCHEMA
-    cols = sql.SQL(", ").join(sql.Identifier(c) for c, _ in t.columns)
+    # The account schema bd records inside a draft line (037) is its own, so both sides are summed without it.
+    cols = sql.SQL(", ").join(
+        sql.SQL("case when kind in ('email_drafted', 'no_answer_email_drafted') then data - 'company_id'"
+                " else data end") if (t.tool, c) == ("events", "data") else sql.Identifier(c)
+        for c, _ in t.columns)
     return sql.SQL(
         "select count(*)::bigint, pg_catalog.md5(coalesce(pg_catalog.string_agg("
         "pg_catalog.md5(pg_catalog.json_build_array({cols})::text), '' order by {order}), '')) from {table}"
