@@ -166,7 +166,7 @@ Treadwell's per-job view of what the crews' schedule planned against what Raken 
 _Avoid_: Project Calendar (its old name), ops calendar, schedule (that is only its calendar tab)
 
 **Plan vs Actual**:
-The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the page says how many such jobs were left out, with any Punch that matches no job counted apart, since it is no job.
+The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. Only all-day events on the calendar are jobs; one with a time of day, such as a weekly meeting, is left out of Project Analytics and still shows on the Schedule. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the page says how many such jobs were left out, with any Punch that matches no job counted apart, since it is no job.
 _Avoid_: Dashboard, report
 
 **Schedule**:
