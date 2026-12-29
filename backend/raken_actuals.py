@@ -804,8 +804,8 @@ def parse_budgets(entries: List[Dict[str, Any]], asked: List[str]
                   ) -> Tuple[Dict[str, Dict[str, Any]], bool]:
     """({project uuid: {"h": every cost code's hours added up, or None for no budget, "codes": how
     many}}, whether any could not be read) for the `asked` projects. A project with no entry has
-    no budget; one whose entries are all unreadable is left out. Entries for projects not asked
-    are ignored. Entries with none readable at all raise: the shape changed."""
+    no budget; one with any unreadable entry is left out, never a partial total. Entries for
+    projects not asked are ignored. Entries with none readable at all raise: the shape changed."""
     by_low = {u.lower(): u for u in asked}
     sums: Dict[str, List[float]] = {}
     bad: Set[str] = set()
@@ -822,9 +822,9 @@ def parse_budgets(entries: List[Dict[str, Any]], asked: List[str]
         raise raken.RakenError(BUDGETS_FAILED_MESSAGE)
     out = {}
     for uuid in asked:
-        hours = sums.get(uuid)
-        if hours is None and uuid in bad:
+        if uuid in bad:
             continue
+        hours = sums.get(uuid)
         total = round(sum(hours or []), 2)
         out[uuid] = {"h": total if total > 0 else None, "codes": len(hours or [])}
     return out, len(out) < len(asked)

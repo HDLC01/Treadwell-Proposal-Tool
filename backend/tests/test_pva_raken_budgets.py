@@ -127,6 +127,27 @@ def test_entries_none_of_which_can_be_read_are_a_failed_read_never_no_budget(
     assert body["raken"]["budget_message"] == raken_actuals.BUDGETS_FAILED_MESSAGE
 
 
+def test_one_unreadable_cost_code_is_a_failed_read_never_a_partial_total(
+        client, google, fake, monkeypatch):
+    one_job(google, fake, actual=50)
+    fake.extra_budgets = [{"projectUuid": "r-1", "budgetedHours": 40},
+                          {"projectUuid": "r-1", "budgetedHours": "n/a"}]
+    body = refresh(client)
+    r = the_row(body)
+    assert r["raken"]["budget"] == "not_read" and r["raken"]["budgeted_hours"] is None
+    assert r["statuses"] == [], "never Over budget on part of the cost codes"
+    assert body["raken"]["budget_message"] == raken_actuals.BUDGETS_FAILED_MESSAGE
+    fake.extra_budgets = []
+    give_budget(fake, "r-1", 400)
+    later(monkeypatch, 60)
+    assert the_row(refresh(client))["raken"]["budgeted_hours"] == 400
+    fake.extra_budgets = [{"projectUuid": "r-1", "budgetedHours": "n/a"}]
+    later(monkeypatch, 120)
+    body = refresh(client)
+    assert the_row(body)["raken"]["budgeted_hours"] == 400, "the last good budget stays"
+    assert body["raken"]["budget_message"] == raken_actuals.BUDGETS_FAILED_MESSAGE
+
+
 def test_a_failed_budget_read_keeps_the_last_good_budgets(client, google, fake, monkeypatch):
     one_job(google, fake, 400)
     refresh(client)

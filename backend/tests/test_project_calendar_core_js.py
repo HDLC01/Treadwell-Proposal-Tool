@@ -1059,88 +1059,12 @@ def test_the_source_of_the_budgeted_hours_is_rakens_budget_or_says_why_there_is_
     assert got[4] == got[5] == {"from": "Raken has not been read.", "tells": nothing}
 
 
-def test_the_page_and_the_server_name_the_same_budget_states():
-    import pva_budget as pb
-    got = run("out([P.EST, P.EST_HOW, P.EST_REASON])")
-    assert sorted(got[0].values()) == sorted(pb.STATES) and all(k == v for k, v in got[0].items())
-    assert got[1] == {"confirmed": pb.HOW_CONFIRMED, "job_number": pb.HOW_JOB_NUMBER,
-                      "name": pb.HOW_NAME}
-    assert got[2] == {"no_estimate": pb.REASON_NO_ESTIMATE, "no_man_hours": pb.REASON_NO_MAN_HOURS}
-
-
-ESTIMATE_BOX = """
-const ests = [{id:"d-1", name:"Example Clinic Base", job_number:"26.501", man_hours:120},
-  {id:"d-2", name:"Example Clinic Alternate", job_number:"26.501", man_hours:40.4}];
-const box = (b, admin) => P.estimateBox(pr({budget: Object.assign({key:"job:26.501"}, b)}), admin);
-"""
-
-
-def test_the_estimate_box_says_where_the_budget_came_from_and_offers_an_admin_change():
-    got = run(PROJECTS + ESTIMATE_BOX +
-              'out([box({state:"found", how:"job_number", estimates:ests}, true),'
-              ' box({state:"found", how:"job_number", estimates:[ests[0]]}, false),'
-              ' box({state:"found", how:"name", estimates:[ests[0]]}, true),'
-              ' box({state:"found", how:"confirmed", estimates:[ests[1]]}, true)])')
-    assert got[0]["line"] == "From 2 estimates with this Job number, added up"
-    assert got[0]["estimates"] == [
-        {"id": "d-1", "name": "Example Clinic Base", "job_number": "26.501",
-         "hours": "120 man-hours"},
-        {"id": "d-2", "name": "Example Clinic Alternate", "job_number": "26.501",
-         "hours": "40 man-hours"}]
-    assert got[0]["actions"] == ["change"] and got[0]["key"] == "job:26.501"
-    assert got[0]["warn"] == ("Picking an estimate replaces the 2 added up now with that one."
-                              " Use the automatic match brings them back.")
-    assert got[1]["line"] == "From the estimate with this Job number"
-    assert got[1]["actions"] == [], "only an admin changes it"
-    assert got[1]["warn"] == ""
-    assert got[2]["line"] == "Matched by name" and got[2]["actions"] == ["change"]
-    assert got[2]["warn"] == ""
-    assert got[3]["line"] == "Confirmed by an admin"
-    assert got[3]["actions"] == ["change", "unlink"], "a confirmed link can be taken back"
-
-
-def test_claudes_reason_for_a_suggestion_and_a_jobs_note_are_shown_as_sent():
-    """#880: Claude's reason under a suggestion it picked from a tie, and its note on a flagged job.
-    Text only; the server checked both."""
-    got = run(PROJECTS + ESTIMATE_BOX +
-              'out([box({state:"suggested", suggestion:Object.assign({reason:" Same building name '
-              'and the newest bid "}, ests[0])}, true).reason,'
-              ' box({state:"suggested", suggestion:ests[0]}, true).reason,'
-              ' box({state:"found", how:"job_number", estimates:ests}, true).reason,'
-              ' P.jobNote(pr({note:" Actual crew size averaged 3 a day against a Budgeted crew'
-              ' size of 4. "})),'
-              ' P.jobNote(pr({})), P.jobNote(pr({note:42}))])')
-    assert got == ["Claude's reason: Same building name and the newest bid", "", "",
-                   "Actual crew size averaged 3 a day against a Budgeted crew size of 4.", "", ""]
-
-
-def test_a_confirmed_estimate_without_man_hours_can_be_taken_back_too():
-    got = run(PROJECTS + ESTIMATE_BOX +
-              'out([box({state:"none", how:"confirmed", reason:"no_man_hours",'
-              ' estimates:[ests[0]]}, true), box({state:"none", how:"confirmed",'
-              ' reason:"no_man_hours"}, false)])')
-    assert got[0]["line"] == "No budget in Raken"
-    assert got[0]["actions"] == ["pick", "unlink"]
-    assert got[1]["actions"] == []
-
-
-def test_the_estimate_box_asks_an_admin_to_confirm_a_suggestion_or_pick_one():
-    got = run(PROJECTS + ESTIMATE_BOX +
-              'const s = {state:"suggested", suggestion:{id:"d-9", name:"Example Clinic Annex",'
-              ' job_number:"", man_hours:90, score:0.82}};'
-              'out([box(s, true), box(s, false), box({state:"none", reason:"no_estimate"}, true),'
-              ' box({state:"none", reason:"no_man_hours"}, false), box({state:"not_read"}, true)])')
-    assert got[0]["line"] == "Is this the estimate?"
-    assert got[0]["suggestion"] == {"id": "d-9", "name": "Example Clinic Annex",
-                                    "job_number": "", "hours": "90 man-hours"}
-    assert got[0]["actions"] == ["confirm", "pick"] and got[0]["pick_label"] == "Pick another"
-    assert got[1]["line"] == "An estimate waits for an admin to confirm it."
-    assert got[1]["actions"] == []
-    assert got[2]["line"] == "No budget in Raken"
-    assert got[2]["actions"] == ["pick"] and got[2]["pick_label"] == "Pick one"
-    assert got[3]["line"] == "No budget in Raken" and got[3]["actions"] == []
-    assert got[4]["line"] == "The estimates could not be read just now."
-    assert got[4]["actions"] == []
+def test_a_jobs_note_is_shown_as_sent():
+    """#880: Claude's note on a flagged job. Text only; the server checked it."""
+    got = run(PROJECTS +
+              'out([P.jobNote(pr({note:" Actual crew size averaged 3 a day against a Budgeted crew'
+              ' size of 4. "})), P.jobNote(pr({})), P.jobNote(pr({note:42}))])')
+    assert got == ["Actual crew size averaged 3 a day against a Budgeted crew size of 4.", "", ""]
 
 
 def test_the_status_chips_are_on_plan_behind_over_budget_and_not_linked():

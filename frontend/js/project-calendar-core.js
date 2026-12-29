@@ -348,11 +348,6 @@
   // A linked row's Budget pair (#783, #1165): raken_actuals.py's BUDGET_*, which `p.budget.state`
   // carries too. Shown (Raken's Budgeted hours); none (Raken has no budget); not read.
   var BUDGET = { shown: "shown", none: "none", not_read: "not_read" };
-  // The Foremen tab's estimate box (estimateBox): backend/pva_budget.py's STATE_*, HOW_* and
-  // REASON_*.
-  var EST = { found: "found", suggested: "suggested", none: "none", not_read: "not_read" };
-  var EST_HOW = { confirmed: "confirmed", job_number: "job_number", name: "name" };
-  var EST_REASON = { no_estimate: "no_estimate", no_man_hours: "no_man_hours" };
   var REASON = {
     no_job_number: "no_job_number", no_raken_project: "no_raken_project", duplicate: "duplicate",
   };
@@ -704,88 +699,6 @@
       tells: nothing + " The job is not marked On plan or Over budget until it is read." };
   }
 
-  /** "120 man-hours", for one estimate in the job detail and the picker. */
-  function manHoursLabel(n) {
-    return typeof n === "number" && isFinite(n) ? numLabel(n) + " man-hours" : "No man-hours";
-  }
-
-  /** Where a Dropbox estimate workbook is, as the page says it: "In Dropbox: <file name>" (#879);
-   *  "" for no file. */
-  function dropboxFileLabel(file) {
-    var f = String(file || "").trim();
-    return f ? "In Dropbox: " + f : "";
-  }
-
-  /** One estimate as the job detail and the picker list it: its name, Job number and man-hours,
-   *  and, for an estimate workbook in Dropbox (#879), its `file` name and `file_label`. */
-  function estimateLine(e) {
-    var q = e && typeof e === "object" ? e : {};
-    var out = { id: String(q.id || ""), name: String(q.name || "").trim() || "Untitled estimate",
-      job_number: String(q.job_number || "").trim(), hours: manHoursLabel(q.man_hours) };
-    if (q.file) {
-      out.file = String(q.file).trim();
-      out.file_label = dropboxFileLabel(out.file);
-      // The sheet its man-hours were read on, when the server says (budgetSource names it).
-      var sheet = String(q.sheet || "").trim();
-      if (sheet) out.sheet = sheet;
-    }
-
-    return out;
-  }
-
-  /** The Foremen tab's estimate box (#877, #953): where an estimate came from, and what an admin
-   *  (`admin`) can do about it. `actions` are "confirm" (Yes, this is the estimate), "pick" (Pick
-   *  another / Pick one), "change" and "unlink" (Use the automatic match: the confirmed link is
-   *  removed and the Job number, then the name, find the budget again). Only an admin gets any;
-   *  everyone else reads the line. `warn` is what the picker says first when Change would replace
-   *  several estimates added up with the one picked.
-   *    found by Job number   the estimates added up; Change
-   *    found by name         "Matched by name"; Change
-   *    confirmed             "Confirmed by an admin"; Change, Use the automatic match
-   *    suggested             "Is this the estimate?" and the suggestion; Yes, Pick another
-   *    none                  "No estimate found" (or no man-hours); Pick one (and, when an admin
-   *                          confirmed it, Use the automatic match)
-   *    not read              "The estimates could not be read just now."
-   *  `skipped` is the server's plain sentence when a Dropbox estimate workbook gave no figure
-   *  (#879): why it was skipped, or that the folder holds none. `reason` is Claude's, when it
-   *  picked the suggestion from estimates about equally close (#880): "Claude's reason: ...". */
-  function estimateBox(p, admin) {
-    var b = budgetOf(p);
-    var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
-      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "",
-      reason: "" };
-    var list = Array.isArray(b.estimates) ? b.estimates : [];
-    var confirmed = b.how === EST_HOW.confirmed;
-    if (b.state === EST.found) {
-      out.estimates = list.map(estimateLine);
-      if (b.how === EST_HOW.name) out.line = "Matched by name";
-      else if (confirmed) out.line = "Confirmed by an admin";
-      else out.line = list.length === 1 ? "From the estimate with this Job number"
-        : "From " + list.length + " estimates with this Job number, added up";
-      if (admin) out.actions = confirmed ? ["change", "unlink"] : ["change"];
-      if (admin && !confirmed && list.length > 1) {
-        out.warn = "Picking an estimate replaces the " + list.length + " added up now with that"
-          + " one. Use the automatic match brings them back.";
-      }
-    } else if (b.state === EST.suggested) {
-      out.suggestion = b.suggestion ? estimateLine(b.suggestion) : null;
-      var why = b.suggestion && typeof b.suggestion.reason === "string"
-        ? b.suggestion.reason.trim() : "";
-      if (out.suggestion && why) out.reason = "Claude's reason: " + why;
-      out.line = admin ? "Is this the estimate?" : "An estimate waits for an admin to confirm it.";
-      if (admin && out.suggestion) { out.actions = ["confirm", "pick"]; out.pick_label = "Pick another"; }
-    } else if (b.state === EST.none) {
-      out.estimates = list.map(estimateLine);
-      out.line = budgetNote(p);
-      if (admin) {
-        out.actions = confirmed ? ["pick", "unlink"] : ["pick"];
-        out.pick_label = "Pick one";
-      }
-    } else {
-      out.line = "The estimates could not be read just now.";
-    }
-    return out;
-  }
 
   /** Claude's one line on a Behind or Over budget job (#880), shown under its row; "" for none.
    *  The server sends it only while the job's numbers are the ones it was written from. */
@@ -1756,7 +1669,7 @@
       from: "From the Treadwell Projects calendar: the last day of the job's last bar.",
       tells: "When the job was finished. A job belongs to the period its Deadline falls in." },
     fm_budget: {
-      from: "From each job's estimate, in the tool or in Dropbox, found or confirmed by an admin.",
+      from: "From each job's budget in Raken: every cost code's budgeted hours added up.",
       tells: "The labor hours the job was allowed in all. A Foreman's row adds up their jobs'." },
     fm_actual: {
       from: "From Raken time cards on the Raken project with the job's Job number, " + RAKEN_READ
@@ -1775,8 +1688,7 @@
       from: "Counted by Project Analytics from this year's finished jobs with a Deadline in the"
         + " period.",
       tells: "The jobs that could not be measured, by why; jobs on or over budget are not counted"
-        + " here. No found or confirmed Budget opens its jobs, where an admin can confirm or pick"
-        + " an estimate." },
+        + " here. No budget in Raken opens its jobs." },
   };
 
   /** The label of heading `key`: {from, tells}, with "{hours}" worded as the server's Hours a day
@@ -2027,8 +1939,8 @@
   var FOREMEN_REASONS = [
     { id: "punch", label: "Has a Punch" },
     { id: "not_linked", label: "Not linked to Raken" },
-    { id: "no_budget", label: "No found or confirmed Budget" },
-    { id: "budget_being_read", label: "Budget still being read" },
+    { id: "no_budget", label: "No budget in Raken" },
+    { id: "budget_being_read", label: "Raken budget not read" },
     { id: "hours_not_read", label: "Actual hours not read yet" },
     { id: "no_foreman", label: "No Foreman named" },
   ];
@@ -2166,23 +2078,19 @@
     };
   }
 
-  /** The jobs behind the "No found or confirmed Budget" count for the period `id` (#953), in the
-   *  server's order (Deadline first): {key, number, name, deadline, why, work_type, box}. `why` is
-   *  the few words Plan vs Actual writes under a Budget (budgetNote: "Estimate to confirm", "No
-   *  estimate found", "Estimate has no man-hours"); `box` is the job detail's Estimate box
-   *  (estimateBox) for the same budget, so an admin (`admin`) gets the same Yes / Pick another /
-   *  Pick one, under the key Plan vs Actual's confirm takes, and everyone else the line alone. */
-  function foremenNoBudget(data, id, admin) {
+  /** The jobs behind the "No budget in Raken" count for the period `id` (#953), in the server's
+   *  order (Deadline first): {key, number, name, deadline, why}. `why` is the few words Plan vs
+   *  Actual writes where a job has no Budgeted hours (budgetNote). */
+  function foremenNoBudget(data, id) {
     var span = foremenSpan(foremenPeriodOf(id).id, foremenToday(data));
     var f = foremenBlock(data) || {};
     return (Array.isArray(f.left_out) ? f.left_out : []).filter(function (x) {
       return !!x && typeof x === "object" && x.reason === "no_budget" && validDay(x.deadline)
         && x.deadline >= span.from && x.deadline <= span.to;
     }).map(function (x) {
-      var p = { key: x.key, name: x.name, budget: x.budget };
       return { key: String(x.key || ""), number: x.job_number ? String(x.job_number) : "",
-        name: String(x.name || ""), deadline: dayLong(x.deadline), why: budgetNote(p),
-        work_type: String(x.work_type || ""), box: estimateBox(p, !!admin) };
+        name: String(x.name || ""), deadline: dayLong(x.deadline),
+        why: budgetNote({ budget: x.budget }) };
     });
   }
 
@@ -2281,10 +2189,7 @@
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells, budgetBar: budgetBar,
     additionalCell: additionalCell,
-    budgetSource: budgetSource,
-    EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
-    estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
-    dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,
+    budgetSource: budgetSource, budgetNote: budgetNote, jobNote: jobNote,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     howFarOff: howFarOff, workingLines: workingLines,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,

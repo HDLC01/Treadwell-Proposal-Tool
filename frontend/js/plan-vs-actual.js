@@ -86,8 +86,7 @@
 // aria-describedby; Escape hides it first. See "the heading labels" below.
 //
 // READ ONLY, with TWO writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads
-// Raken and keeps the result on the server; and an admin's hours a day (above). (The Foremen tab's
-// estimate choices, js/foremen.js, come back through window.TWPlanVsActual.) Nothing in Google Calendar or Raken is ever changed. Every
+// Raken and keeps the result on the server; and an admin's hours a day (above). Nothing in Google Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
 (function () {
@@ -153,8 +152,7 @@
     if (typeof at !== "number") WRITES++;
   }
 
-  /** A good response's body, from this script's own requests or handed over by the Foremen tab
-   *  (window.TWPlanVsActual.use), after an admin's confirm there answers with the whole list. */
+  /** A good response's body, from this script's own requests. */
   function use(body) {
     body.projects = (Array.isArray(body.projects) ? body.projects : [])
       .filter((p) => p && typeof p === "object");
@@ -1193,9 +1191,6 @@
     showTab(ids[next], true);
   });
   window.addEventListener("hashchange", () => showTab(P.tabFromHash(location.hash), false));
-
-  // The Foremen tab's confirm (#953) answers with the whole response: both tabs show it at once.
-  window.TWPlanVsActual = { use: (body) => { use(body); WRITES++; follow(); paint(); } };
 
   writeView();                         // the view's junk values leave the address at once
   showTab(P.tabFromHash(location.hash), false);
