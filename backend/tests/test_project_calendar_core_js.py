@@ -551,20 +551,20 @@ def test_the_footer_and_the_empty_list_word_the_servers_numbers():
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Booked hours ="
         " Workdays so far × Crew size × 8. Projected total hours = Actual hours + Workdays after"
         " Raken's last read × Crew size × 8. Actual workdays, Actual crew size and Actual hours"
-        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
-        " Dropbox.",
+        " come from Raken time cards; Budgeted hours from each job's budget in"
+        " Raken.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Booked hours ="
         " Workdays so far × Crew size × 10. Projected total hours = Actual hours + Workdays after"
         " Raken's last read × Crew size × 10. Actual workdays, Actual crew size and Actual hours"
-        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
-        " Dropbox.",
+        " come from Raken time cards; Budgeted hours from each job's budget in"
+        " Raken.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
         "Booked hours = Workdays so far × Crew size × the hours in a workday."
         " Projected total hours = Actual hours + Workdays after Raken's last read × Crew size"
         " × the hours in a workday. Actual workdays, Actual crew size and Actual hours"
-        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
-        " Dropbox.",
+        " come from Raken time cards; Budgeted hours from each job's budget in"
+        " Raken.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()
@@ -636,26 +636,16 @@ def test_the_column_headings_use_the_glossary_words():
     assert not [n for n in names if "so far" in n], "Booked hours, never Booked hours so far"
 
 
-def test_the_page_says_booked_hours_for_the_calendar_and_budget_for_the_estimate():
-    """The calendar's figure is Booked hours everywhere (#1164), never "Booked hours so far"; the
-    estimate's whole allowance is the Budget, so the two never share a name."""
+def test_the_page_says_booked_hours_for_the_calendar_and_budgeted_hours_for_raken():
+    """The calendar's figure is Booked hours everywhere (#1164), never "Booked hours so far"; Raken's
+    budget is Budgeted hours (#1165), so the two never share a name."""
     html, js, core = _page(), _pva_js(), CORE.read_text(encoding="utf-8")
     for text in (html, js, _page_js(), core):
         assert "Booked hours so far" not in text
-    assert 'data-help="sec_estimate">Budget: the estimate</button>' in html
+    assert 'data-help="planned_hours">Booked hours</button>' in html
     assert "Counts for Booked hours and Projected total hours." in html
     assert '"Saved. Booked hours and Projected total hours now count "' in js
-    assert 'planSub: "Budget", actual: bt.projected' in js, "the Budget totals tile"
-
-
-def test_budgeted_hours_no_longer_names_the_calendar_figure():
-    """#1164: "Budgeted hours" is free for Raken's number. Nothing on the page, in the Download or in
-    Claude's note prompt calls the calendar's figure that."""
-    xlsx = (CORE.parents[2] / "backend" / "plan_vs_actual_xlsx.py").read_text(encoding="utf-8")
-    claude = (CORE.parents[2] / "backend" / "pva_claude.py").read_text(encoding="utf-8")
-    for text in (_page(), _pva_js(), _page_js(), CORE.read_text(encoding="utf-8"), xlsx, claude):
-        assert "budgeted hours" not in text.lower()
-    assert 'data-help="planned_hours">Booked hours</button>' in _page()
+    assert 'planSub: "Budgeted hours", actual: bt.projected' in js, "the Budgeted hours tile"
 
 
 def test_the_side_list_of_upcoming_deadlines_is_gone():
@@ -692,23 +682,19 @@ def test_the_page_has_three_tabs_with_plan_vs_actual_selected_and_foremen_last()
 
 
 def test_the_plan_vs_actual_script_loads_after_the_core_and_its_writes():
-    """Plan vs Actual reads only, with three exceptions: "Refresh now" (#782) POSTs to
-    /api/project-analytics/refresh, which reads Raken and keeps the result; an admin's estimate
-    choice (#877) POSTs to /api/project-analytics/budget-link, or DELETEs it there ("Use the
-    automatic match"); and an admin's hours a day (#878) PUTs to /api/project-analytics/settings.
-    Nothing else on the page writes, and none changes anything in Google Calendar or Raken."""
+    """Plan vs Actual reads only, with two exceptions: "Refresh now" (#782) POSTs to
+    /api/project-analytics/refresh, which reads Raken and keeps the result; and an admin's hours a
+    day (#878) PUTs to /api/project-analytics/settings. Nothing else on the page writes, and none
+    changes anything in Google Calendar or Raken."""
     html, js = _page(), _pva_js()
     assert html.index('src="/js/project-calendar-core.js"') < html.index('src="/js/plan-vs-actual.js"')
-    assert '"PATCH"' not in js, "the read-only page sends a write: PATCH"
-    assert js.count("method:") == 4 and js.count('"POST"') == 2 and js.count('"DELETE"') == 1
-    assert js.count('"PUT"') == 1
+    assert '"PATCH"' not in js and '"DELETE"' not in js, "the read-only page sends a write"
+    assert js.count("method:") == 2 and js.count('"POST"') == 1 and js.count('"PUT"') == 1
     put = js.index('method: "PUT"')
     assert '"/api/project-analytics/settings"' in js[put - 200:put], "the hours a day"
-    posts = [m.start() for m in re.finditer('method: "POST"', js)]
-    assert '"/api/project-analytics/refresh"' in js[posts[0] - 200:posts[0]], "Refresh now"
-    assert '"/api/project-analytics/budget-link"' in js[posts[1] - 200:posts[1]], "the estimate"
-    gone = js.index('method: "DELETE"')
-    assert '"/api/project-analytics/budget-link?key="' in js[gone - 200:gone], "taking it back"
+    post = js.index('method: "POST"')
+    assert '"/api/project-analytics/refresh"' in js[post - 200:post], "Refresh now"
+    assert "budget-link" not in js, "no estimate is picked on Plan vs Actual (#1165)"
     assert '"/api/project-analytics"' in js
     assert ">Refresh now<" in html
 
@@ -887,9 +873,7 @@ def test_the_page_has_the_refresh_button_the_as_of_line_and_the_raken_only_secti
 
 # ── #783: the Budget pair, Over budget and On plan; #877: Budgeted hours from the estimate ──────
 BUDGETED = """
-const budgeted = (o, st, b) => pr({workdays_so_far:5, planned_hours:160,
-  budget: b === undefined ? {state:"found", how:"job_number", budgeted_hours:1200, key:"job:26.501",
-    estimates:[{id:"d-1", name:"Example Clinic", job_number:"26.501", man_hours:1200}]} : b,
+const budgeted = (o, st) => pr({workdays_so_far:5, planned_hours:160,
   raken: Object.assign({state:"linked", projects:[], days_booked:5, days_clocked:5,
     avg_on_site:4, actual_hours:150, through:"2026-11-17", budget:"shown", budgeted_hours:1200,
     projected_total_hours:1330, over_under:-130}, o || {}),
@@ -938,11 +922,9 @@ def test_the_hours_bar_is_planned_hours_against_actual_hours_for_a_linked_row_on
 
 
 def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under():
-    """Budgeted hours are the job's own (#877, p.budget); the projection is the Raken side's, and
-    with one the pair reads as before."""
-    got = run(PROJECTS + BUDGETED + 'const b = (o, bb) => P.budgetCells(budgeted(o, null, bb));'
-              'out([b(), b({projected_total_hours:1050.4, over_under:149.6}),'
-              ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
+    """Budgeted hours are Raken's (#1165), on the row's Raken side with the projection."""
+    got = run(PROJECTS + BUDGETED + 'const b = (o) => P.budgetCells(budgeted(o));'
+              'out([b(), b({projected_total_hours:1050.4, over_under:149.6})])')
     # The bar (Hanz, 2026-12-05): 150 actual of 1,200 budgeted, projected to 1,330; scale 1,330.
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
                       "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
@@ -952,68 +934,37 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
     # Tenths, like Actual hours and Projected additional hours beside it (Hanz, 2026-12-14).
     assert got[1]["projected"] == "1,050.4" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
-    assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
-    assert "change" not in got[2], "the list offers no Change: the job's detail does"
 
 
-def test_budgeted_hours_show_without_a_projection_and_without_raken():
-    """Until #878 projects each job, the Raken side carries no projection: Budgeted hours show, the
-    projection and Over/under are dashes. A job not linked to Raken, or with Raken not read, still
-    shows its Budgeted hours, and no bar: it has no Actual hours to fill one. A linked job's bar
-    has no mark where the projection would end."""
+def test_budgeted_hours_show_without_a_projection():
+    """Without a projection Budgeted hours show, the projection and Over/under are dashes, and the
+    bar has no mark where the projection would end."""
     dash = "—"
     got = run(PROJECTS + BUDGETED +
-              'const noProj = {projected_total_hours:null, over_under:null};'
-              'const b = {state:"found", how:"confirmed", budgeted_hours:64.4};'
-              'out([P.budgetCells(budgeted(noProj)),'
-              ' P.budgetCells(pr({budget:b, raken:{state:"not_linked", reason:"no_raken_project"}})),'
-              ' P.budgetCells(pr({budget:b, raken:{state:"not_connected"}}))])')
-    for g in got:
-        assert g["shown"] is True and g["projection"] is False
-        assert (g["projected"], g["over_under"], g["over"]) == (dash, dash, False)
-    assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
-    assert got[0]["bar"] == {"fill": 12.5, "past": 0, "line": 100, "mark": None, "over": False,
-                             "label": "150 of 1,200 h budget used · 13%",
-                             "words": "150 of 1,200 h budget used · 13%"}
-    assert got[1]["bar"] is None and got[2]["bar"] is None
-
-
-def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
-    """The projection is the job's, budget or not (#878): a linked row with no estimate shows its
-    Projected total hours, and Over/under and the bar stay empty without Budgeted hours."""
-    dash = "—"
-    got = run(PROJECTS + BUDGETED +
-              'const c = (b, o) => P.budgetCells(budgeted(Object.assign({budget:"none",'
-              ' budgeted_hours:null, projected_total_hours:64, over_under:null}, o || {}),'
-              ' ["on_plan"], b));'
-              'out([c({state:"none", reason:"no_estimate"}), c({state:"not_read"},'
-              ' {budget:"not_read"})])')
-    assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
-                      "over_under": dash, "over": False, "note": "No estimate found",
-                      "bar": None}
-    assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
+              'out(P.budgetCells(budgeted({projected_total_hours:null, over_under:null})))')
+    assert got["shown"] is True and got["projection"] is False
+    assert (got["projected"], got["over_under"], got["over"]) == (dash, dash, False)
+    assert got["budgeted"] == "1,200"
+    assert got["bar"] == {"fill": 12.5, "past": 0, "line": 100, "mark": None, "over": False,
+                          "label": "150 of 1,200 h budget used · 13%",
+                          "words": "150 of 1,200 h budget used · 13%"}
 
 
 def test_no_budgeted_hours_shows_dashes_and_says_why():
+    """A linked row with no budget still shows its projection (#878); Over/under and the bar stay
+    empty. A job not linked to Raken has no budget, and no note about one."""
     dash = "—"
     got = run(PROJECTS + BUDGETED +
-              'const c = (b) => P.budgetCells(budgeted({budget:"none", budgeted_hours:null,'
-              ' projected_total_hours:null, over_under:null}, ["on_plan"], b));'
-              'out([c({state:"none", reason:"no_estimate"}),'
-              ' c({state:"none", reason:"no_man_hours"}), c({state:"suggested",'
-              '   suggestion:{id:"d-1", name:"Example Clinic Annex", man_hours:90}}),'
-              ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
-              ' P.budgetCells(null), c({state:"none", reason:"no_estimate", looking:true})])')
-    empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
-             "over_under": dash, "over": False, "bar": None}
-    assert got[0] == dict(empty, note="No estimate found")
-    assert got[1] == dict(empty, note="Estimate has no man-hours")
-    assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
-    assert got[3] == dict(empty, note="Budget not read")
-    assert got[4] == dict(empty, note="Budget not read"), "a row with no budget at all"
-    assert got[5]["shown"] is False
-    assert got[6] == dict(empty, note="Budget not read")
-    assert got[7] == dict(empty, note="Reading budget from Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
+              'const c = (state) => P.budgetCells(budgeted({budget:state, budgeted_hours:null,'
+              ' projected_total_hours:64, over_under:null}, ["on_plan"]));'
+              'out([c("none"), c("not_read"), P.budgetCells(null),'
+              ' P.budgetCells(pr({raken:{state:"not_linked", reason:"no_raken_project"}}))])')
+    base = {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
+            "over_under": dash, "over": False, "bar": None}
+    assert got[0] == dict(base, note="No budget in Raken")
+    assert got[1] == dict(base, note="Raken budget not read")
+    assert got[2] == dict(base, projected=dash, note="")
+    assert got[3] == dict(base, projected=dash, note="")
 
 
 # ── One budget bar, labeled (Hanz, 2026-12-05) ───────────────────────────────────────────────
@@ -1022,9 +973,8 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
 # budget. One scale, the largest of the three. Places are percentages of it, one decimal.
 BAR = """
 const bb = (budget, actual, proj, o) => P.budgetBar(pr(Object.assign({work_type:"Polish",
-  budget: {state:"found", how:"job_number", budgeted_hours:budget, key:"job:26.601",
-    estimates:[{id:"d-1", name:"Example Plant", job_number:"26.601", man_hours:budget}]},
-  raken: {state:"linked", actual_hours:actual, projected_total_hours:proj, budget:"shown"}}, o)));
+  raken: {state:"linked", actual_hours:actual, projected_total_hours:proj, budget:"shown",
+    budgeted_hours:budget}}, o)));
 """
 
 
@@ -1074,113 +1024,39 @@ def test_the_budget_bar_says_less_than_one_never_zero_and_has_no_mark_without_a_
 
 
 def test_no_budget_bar_without_budgeted_hours_or_actual_hours():
-    """No bar beats a misleading one: no estimate, a suggestion, a budget of 0, a job not linked to
-    Raken (no Actual hours) or Raken not read."""
+    """No bar beats a misleading one: no budget, a budget of 0, a job not linked to Raken (no
+    Actual hours) or Raken not read."""
     got = run(PROJECTS + BAR +
-              'out([bb(808, 465, 465, {budget:{state:"none", reason:"no_estimate"}}),'
-              ' bb(808, 465, 465, {budget:{state:"suggested", suggestion:{id:"d-1", name:"X",'
-              '   man_hours:90}}}),'
+              'out([bb(808, 465, 465, {raken:{state:"linked", actual_hours:465, budget:"none",'
+              '   budgeted_hours:null}}),'
               ' bb(0, 465, 465), bb(null, 465, 465), bb(-5, 465, 465),'
               ' bb(808, 465, 465, {raken:{state:"not_linked", reason:"no_job_number",'
               '   actual_hours:465}}),'
               ' bb(808, 465, 465, {raken:{state:"not_connected"}}),'
               ' bb(808, null, 465), bb(808, "465", 465), P.budgetBar(null)])')
-    assert got == [None] * 10
+    assert got == [None] * 9
 
 
-# The budget's SOURCE, the Projected total hours cell's hover label (Hanz, 2026-12-05: "instead
-# just create a hover of the source where it came from").
-SOURCE = """
-const src = (b, o) => P.budgetSource(pr(Object.assign({work_type:"Polish",
-  budget: Object.assign({key:"job:26.601"}, b)}, o)));
-const tool1 = {id:"d-1", name:"Example Plant", job_number:"26.601", man_hours:808};
-const tool2 = [{id:"d-1", name:"Example Plant Base", job_number:"26.601", man_hours:600},
-  {id:"d-2", name:"Example Plant Alternate", job_number:"26.601", man_hours:208}];
-const box1 = {id:"dropbox:id:plant", name:"Example Plant", job_number:"", man_hours:808,
-  source:"dropbox", file:"$ estimate sheet - 6.12.xlsx", sheet:"Polish (Final)"};
-const box0 = Object.assign({}, box1, {sheet:undefined});
-"""
-
-
-def test_the_source_of_a_budget_found_names_the_estimate_and_how_it_was_found():
-    got = run(PROJECTS + SOURCE +
-              'out([src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1]}),'
-              ' src({state:"found", how:"name", budgeted_hours:808, estimates:[tool1]}),'
-              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:tool2}),'
-              ' src({state:"found", how:"confirmed", budgeted_hours:808, estimates:[box0]}),'
-              ' src({state:"found", how:"job_number", budgeted_hours:807.6,'
-              '   estimates:[tool2[0], box1]})])')
-    change = " An admin can change it in the job's detail."
-    assert got[0] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
-                              " folder: $ estimate sheet - 6.12.xlsx, sheet Polish (Final).",
-                      "tells": "Found by Job number." + change}, "the sheet the server read"
-    assert got[1] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
-                      "tells": "Matched by name." + change}
-    assert got[2] == {"from": "Budget: 808 h from 2 estimates added up: Example Plant Base and"
-                              " Example Plant Alternate.",
-                      "tells": "Found by Job number." + change}
-    assert got[3] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
-                              " folder: $ estimate sheet - 6.12.xlsx.",
-                      "tells": "Confirmed by an admin." + change}, \
-        "no sheet sent, none named: never one guessed from the job's Work type (Polish here)"
-    assert got[4]["from"] == ("Budget: 808 h from 2 estimates added up: Example Plant Base and"
-                              " $ estimate sheet - 6.12.xlsx.")
-
-
-def test_the_source_never_guesses_how_or_from_what_a_budget_was_found():
-    """A budget found with no `how` the page knows, or no estimate listed, says only what the data
-    says; a sentence the server sent about a skipped workbook (an older one used) is kept."""
-    got = run(PROJECTS + SOURCE +
-              'out([src({state:"found", how:null, budgeted_hours:808, estimates:[tool1]}),'
-              ' src({state:"found", how:"surprise", budgeted_hours:808, estimates:[tool1]}),'
-              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[]}),'
-              ' src({state:"found", how:"job_number", budgeted_hours:808}),'
-              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1],'
-              '   skipped:" The newer workbook was skipped. "})])')
-    change = "An admin can change it in the job's detail."
-    assert got[0] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
-                      "tells": change}, "no how, no \"Found by Job number.\""
-    assert got[1]["tells"] == change
-    assert got[2] == {"from": "Budget: 808 h.", "tells": "Found by Job number. " + change}, \
-        "no estimate listed, no \"from its estimate\""
-    assert got[3] == got[2]
-    assert got[4]["tells"] == "Found by Job number. The newer workbook was skipped. " + change
-
-
-def test_the_source_of_no_budget_says_why_in_each_state():
-    got = run(PROJECTS + SOURCE +
-              'out([src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
-              '   man_hours:90}}),'
-              ' src({state:"none", reason:"no_estimate", looking:true}),'
-              ' src({state:"none", reason:"no_estimate"}),'
-              ' src({state:"none", reason:"no_man_hours"}),'
-              ' src({state:"none", reason:"no_man_hours", skipped:"The workbook was skipped."}),'
-              ' src({state:"not_read"}), P.budgetSource(null),'
-              ' src({state:"found", how:"job_number", budgeted_hours:null}),'
-              ' src({state:"none", reason:"no_estimate",'
-              '   skipped:"The folder \u201cExample Plant\u201d holds no estimate workbook."}),'
-              ' src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
-              '   man_hours:90}, skipped:"The folder was skipped."})])')
-    nothing = "No Budget, so no budget bar."
-    pick = " An admin can pick one in the job's detail."
-    assert got[0] == {"from": "Suggested estimate, waiting for an admin to confirm: Example Plant"
-                              " Annex.",
-                      "tells": "No Budget until then. An admin confirms it, or picks"
-                               " another, in the job's detail."}
-    assert got[1] == {"from": "Reading budget from Dropbox.",
-                      "tells": "No Budget until it is read."}
-    assert got[2] == {"from": "No estimate found.", "tells": nothing + pick}
-    assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing + pick}
-    assert got[4] == {"from": "Estimate has no man-hours.",
-                      "tells": "The workbook was skipped. " + nothing + pick}
-    unread = {"from": "The estimates could not be read just now.", "tells": nothing}
-    assert got[5] == unread and got[6] == unread and got[7] == unread
-    assert got[8] == {"from": "No estimate found.",
-                      "tells": "The folder \u201cExample Plant\u201d holds no estimate workbook. "
-                               + nothing + pick}, "the server's reason is kept, as in the detail"
-    assert got[9]["tells"] == ("No Budget until then. The folder was skipped. An admin"
-                               " confirms it, or picks another, in the job's detail.")
-
+def test_the_source_of_the_budgeted_hours_is_rakens_budget_or_says_why_there_is_none():
+    """The Projected total hours cell's hover (Hanz, 2026-12-05), reworded for Raken (#1165)."""
+    got = run(PROJECTS + BUDGETED +
+              'out([P.budgetSource(budgeted()),'
+              ' P.budgetSource(budgeted({budget:"none", budgeted_hours:null})),'
+              ' P.budgetSource(budgeted({budget:"not_read", budgeted_hours:null})),'
+              ' P.budgetSource(pr({raken:{state:"not_linked", reason:"no_raken_project"}})),'
+              ' P.budgetSource(pr({raken:{state:"not_connected"}})), P.budgetSource(null)])')
+    nothing = "No Budgeted hours, so no budget bar."
+    assert got[0] == {"from": "Budgeted hours: 1,200 h, from Raken's budget (all cost codes added"
+                              " up).",
+                      "tells": "A budget changed in Raken shows here after the next refresh."}
+    assert got[1] == {"from": "No budget in Raken.",
+                      "tells": nothing + " A budget added in Raken shows here after the next"
+                                         " refresh."}
+    assert got[2] == {"from": "Raken budget not read.",
+                      "tells": nothing + " The job is not marked On plan or Over budget until it"
+                                         " is read."}
+    assert got[3] == {"from": "Not linked to Raken.", "tells": nothing}
+    assert got[4] == got[5] == {"from": "Raken has not been read.", "tells": nothing}
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
@@ -1243,7 +1119,7 @@ def test_a_confirmed_estimate_without_man_hours_can_be_taken_back_too():
               'out([box({state:"none", how:"confirmed", reason:"no_man_hours",'
               ' estimates:[ests[0]]}, true), box({state:"none", how:"confirmed",'
               ' reason:"no_man_hours"}, false)])')
-    assert got[0]["line"] == "Estimate has no man-hours"
+    assert got[0]["line"] == "No budget in Raken"
     assert got[0]["actions"] == ["pick", "unlink"]
     assert got[1]["actions"] == []
 
@@ -1260,9 +1136,9 @@ def test_the_estimate_box_asks_an_admin_to_confirm_a_suggestion_or_pick_one():
     assert got[0]["actions"] == ["confirm", "pick"] and got[0]["pick_label"] == "Pick another"
     assert got[1]["line"] == "An estimate waits for an admin to confirm it."
     assert got[1]["actions"] == []
-    assert got[2]["line"] == "No estimate found"
+    assert got[2]["line"] == "No budget in Raken"
     assert got[2]["actions"] == ["pick"] and got[2]["pick_label"] == "Pick one"
-    assert got[3]["line"] == "Estimate has no man-hours" and got[3]["actions"] == []
+    assert got[3]["line"] == "No budget in Raken" and got[3]["actions"] == []
     assert got[4]["line"] == "The estimates could not be read just now."
     assert got[4]["actions"] == []
 
@@ -1472,14 +1348,15 @@ def test_the_detail_lists_mobilizations_and_punches_with_dates_crew_and_google_l
 
 def test_the_detail_shows_the_four_pairs():
     """Each pair's plan side by its GLOSSARY.md name (Hanz, 2026-12-14): the calendar's hours so
-    far are Booked hours, the estimate's whole allowance is the Budget."""
+    far are Booked hours, Raken's budget is Budgeted hours."""
     got = run(PROJECTS + BUDGETED + 'out(P.detailPairs(budgeted()).map(x => [x.id, x.label,'
               ' x.plan, x.planSub, x.actual, x.actualSub]))')
     assert got == [["days", "Days", "5", "Budgeted workdays", "5", "Actual workdays"],
                    ["crew", "Crew", "4", "Budgeted crew size", "4",
                     "Actual crew size, average a day"],
                    ["hours", "Hours so far", "160", "Booked hours", "150", "Actual hours"],
-                   ["budget", "Budget", "1,200", "Budget", "1,330", "Projected total hours"]]
+                   ["budget", "Budgeted hours", "1,200", "Budgeted hours", "1,330",
+                    "Projected total hours"]]
     got = run(PROJECTS + 'out(P.detailPairs(PROJECTS[0]).map(x => [x.plan, x.actual]))')
     assert got == [["2", "—"], ["4", "—"], ["64", "—"], ["—", "—"]]
 
@@ -1764,8 +1641,8 @@ def test_the_strip_says_why_the_counts_fall_short_or_are_not_known():
               ' P.countsNote(data({unflagged: 2})),'
               ' P.countsNote(data({raken_read: false, counts: null, unflagged: null})),'
               ' P.countsNote({summary: null})])')
-    assert got == ["", "1 job is in no count: its budget could not be read.",
-                   "2 jobs are in no count: their budgets could not be read.",
+    assert got == ["", "1 job is in no count: its Raken budget was not read.",
+                   "2 jobs are in no count: their Raken budgets were not read.",
                    "Raken has not been read, so the counts are not known.", ""]
 
 
@@ -1818,101 +1695,14 @@ def test_the_budget_totals_say_how_many_jobs_they_cover():
               ' linked_jobs: 0}, {raken_read: false, last_week: null}), P.budgetTile(null),'
               ' bt({}, {last_week: {raken: "not_read"}})])')
     assert got[0] == {"budgeted": "1,200", "projected": "1,330", "over_under": "−130 h",
-                      "over": True, "note": "2 of 4 linked jobs have a Budget"}
+                      "over": True, "note": "2 of 4 linked jobs have Budgeted hours"}
     assert got[1]["over_under"] == "+12 h" and got[1]["over"] is False
     assert got[2] == {"budgeted": "—", "projected": "—", "over_under": "—",
-                      "over": False, "note": "No linked job has a Budget."}
-    assert got[3]["note"] == "1 of 1 linked job has a Budget"
+                      "over": False, "note": "No linked job has Budgeted hours."}
+    assert got[3]["note"] == "1 of 1 linked job has Budgeted hours"
     assert got[4]["note"] == "Raken has not been read."
     assert got[5] is None
-    assert got[6]["note"] == got[0]["note"], "last week's state is not the Budget tile's"
-
-
-# ── #954: after a restart the budgets are still being read from Dropbox ──────────────────────
-# The server answers at once with "no estimate" and looking: true while a background read of
-# Dropbox runs (about 80 s on staging). Made-up jobs.
-READING = """
-const reading = (o) => pr(Object.assign({key:"job:26.601", job_number:"26.601", name:"Example Plant",
-  budget:{state:"none", how:null, budgeted_hours:null, reason:"no_estimate", looking:true,
-    key:"job:26.601"},
-  raken:{state:"linked", actual_hours:40, projected_total_hours:120,
-    projected_additional_hours:80, budget:"none", budgeted_hours:null, over_under:null},
-  statuses:[]}, o));
-const noEstimate = (o) => reading(Object.assign({key:"job:26.602", budget:{state:"none",
-  how:null, budgeted_hours:null, reason:"no_estimate", key:"job:26.602"},
-  statuses:["on_plan"]}, o));
-const notRead = (o) => reading(Object.assign({key:"job:26.603", budget:{state:"not_read",
-  key:"job:26.603"}, statuses:[]}, o));
-const found = (o) => reading(Object.assign({key:"job:26.604", budget:{state:"found",
-  how:"job_number", budgeted_hours:200, key:"job:26.604",
-  estimates:[{id:"d-1", name:"Example Yard", job_number:"26.604", man_hours:200}]},
-  statuses:["on_plan"]}, o));
-const unlinked = (o) => reading(Object.assign({key:"job:26.605",
-  raken:{state:"not_linked", reason:"no_raken_project"}, statuses:["not_linked"]}, o));
-const withRows = (d, rows) => Object.assign(d, {projects: rows});
-"""
-
-
-def test_a_row_whose_budget_is_still_read_says_so_where_its_budget_bar_would_be():
-    """Never "No Budget" and never a bar while Dropbox is read; any other budget says nothing."""
-    got = run(PROJECTS + READING + 'out([P.budgetReadingText(reading({})),'
-              ' P.budgetReadingText(noEstimate({})), P.budgetReadingText(notRead({})),'
-              ' P.budgetReadingText(found({})), P.budgetReadingText(null),'
-              ' P.budgetCells(reading({})).bar, P.budgetCells(reading({})).projected])')
-    assert got == ["Reading budget from Dropbox…", "", "", "", "", None, "120"]
-
-
-def test_the_page_knows_while_any_budget_is_still_read_and_once_none_is():
-    """The page asks the server again while this is true (no Raken call: the same GET a page load
-    makes), and stops once it is false."""
-    got = run(PROJECTS + READING + 'out([P.budgetsReading({projects:[noEstimate({}), reading({})]}),'
-              ' P.budgetsReading({projects:[unlinked({})]}),'
-              ' P.budgetsReading({projects:[noEstimate({}), found({}), notRead({})]}),'
-              ' P.budgetsReading({projects:[]}), P.budgetsReading(null),'
-              ' P.budgetsReading({projects:"x"}), P.budgetsReading({projects:[null, 3]})])')
-    assert got == [True, True, False, False, False, False, False]
-
-
-def test_the_budget_tile_says_the_budgets_are_still_read_never_that_no_linked_job_has_one():
-    got = run(PROJECTS + SUMMARY + READING +
-              'const NONE = {budgeted_hours:null, projected_total_hours:null, over_under:null,'
-              ' jobs:0, linked_jobs:2};'
-              'const bt = (b, rows, s) => P.budgetTile(withRows(data(Object.assign({budget:b}, s)),'
-              ' rows));'
-              'out([bt(NONE, [reading({}), noEstimate({})]),'
-              ' bt({budgeted_hours:200, projected_total_hours:120, over_under:80, jobs:1,'
-              '   linked_jobs:4}, [found({}), reading({}), reading({key:"job:26.606"}),'
-              '   noEstimate({})]),'
-              ' bt({budgeted_hours:200, projected_total_hours:120, over_under:80, jobs:1,'
-              '   linked_jobs:2}, [found({}), reading({})]),'
-              ' bt(NONE, [noEstimate({}), unlinked({})]),'
-              ' bt(Object.assign({}, NONE, {linked_jobs:0}), [reading({})], {raken_read:false})])')
-    assert got[0] == {"budgeted": "—", "projected": "—", "over_under": "—", "over": False,
-                      "note": "Still reading the budgets from Dropbox…"}
-    assert got[1]["note"] == ("1 of 4 linked jobs has a Budget. 2 still being read from"
-                              " Dropbox…")
-    assert got[2]["note"] == "1 of 2 linked jobs has a Budget. 1 still being read from Dropbox…"
-    assert got[3]["note"] == "No linked job has a Budget.", "a job not linked is not in the tile"
-    assert got[4]["note"] == "Raken has not been read."
-
-
-def test_the_strip_says_a_job_is_in_no_count_while_its_budget_is_still_read():
-    """A job whose budget is still read is not On plan yet (the server leaves it unflagged); one
-    that is Behind is counted as Behind, so it is not in the note."""
-    got = run(PROJECTS + SUMMARY + READING +
-              'const cn = (n, rows) => P.countsNote(withRows(data({unflagged:n}), rows));'
-              'out([cn(1, [reading({}), noEstimate({})]),'
-              ' cn(2, [reading({}), reading({key:"job:26.606"})]),'
-              ' cn(3, [reading({}), notRead({}), reading({key:"job:26.606"})]),'
-              ' cn(1, [reading({statuses:["behind"]}), notRead({})]),'
-              ' cn(1, [notRead({})])])')
-    assert got == [
-        "1 job is in no count: its budget is still being read from Dropbox.",
-        "2 jobs are in no count: their budgets are still being read from Dropbox.",
-        "3 jobs are in no count: 2 budgets are still being read from Dropbox and 1 could not be"
-        " read.",
-        "1 job is in no count: its budget could not be read.",
-        "1 job is in no count: its budget could not be read."]
+    assert got[6]["note"] == got[0]["note"], "last week's state is not the tile's"
 
 
 def test_a_filtered_list_says_how_many_it_shows_and_why_it_is_empty():
@@ -2085,9 +1875,8 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert "export.xlsx" not in html and 'setAttribute("href"' not in js
     assert "btn.disabled = true;" in js and "btn.disabled = false;" in js
     assert "P.downloadHref(" in js and "api(downloadPath())" in js
-    assert js.count("method:") == 4 and js.count('"POST"') == 2, "the download is not a write"
+    assert js.count("method:") == 2 and js.count('"POST"') == 1, "the download is not a write"
     assert js.count('"PUT"') == 1, "the download is not a write (the PUT is the hours a day)"
-    assert js.count('"DELETE"') == 1, "the download is not a write"
 
 
 # ── Projected additional hours (Hanz, 2026-12-14) ─────────────────────────────

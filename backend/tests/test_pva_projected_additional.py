@@ -32,7 +32,7 @@ from test_plan_vs_actual import mob
 from test_plan_vs_actual_xlsx import download, rows as sheet_rows
 from test_pva_budget import ON_TIME, drafts, estimate  # noqa: F401
 from test_pva_calendar_crew import EARLY, LATE, linked, two_crew_bar
-from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 KEY = "projected_additional_hours"
@@ -63,7 +63,7 @@ def test_a_running_job_has_the_workdays_from_today_still_to_come(client, google,
     and Fri ahead, 3 x 3 x 8 = 72 still to come, 88 in all."""
     google.events = [JOB]
     clinic(fake)
-    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
+    fake.budgeted = budgeted(("26.501", 100))
     r = by_key(refresh(client))["job:26.501"]["raken"]
     assert (r["actual_hours"], r[KEY], r["projected_total_hours"]) == (16, 72, 88)
     assert adds_up(r)
@@ -127,7 +127,7 @@ def test_a_day_the_raken_read_stopped_short_of_counts_at_its_plan(
     Friday is today, the one day ahead (24): 72 still to come, 88 in all."""
     google.events = [JOB]
     clinic(fake)
-    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 60)]
+    fake.budgeted = budgeted(("26.501", 60))
     refresh(client)
     monkeypatch.setattr(pc, "today_central", lambda: dt.date(2026, 11, 20))
     pc.cache_clear()
@@ -169,7 +169,7 @@ def test_the_excel_download_reads_actual_plus_additional_equals_total_left_to_ri
     beside the Over/under worked out from it."""
     google.events = [JOB]
     clinic(fake)
-    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
+    fake.budgeted = budgeted(("26.501", 100))
     refresh(client)
     _r, wb = download(client)
     (row,) = sheet_rows(wb)
@@ -179,6 +179,6 @@ def test_the_excel_download_reads_actual_plus_additional_equals_total_left_to_ri
     header = [c.value for c in ws[1]]
     a = header.index("Actual hours")
     assert header[a:a + 5] == ["Actual hours", "Projected additional hours",
-                               "Projected total hours", "Budget", "Over/under"]
+                               "Projected total hours", "Budgeted hours", "Over/under"]
     i, t = a + 1, a + 2
     assert ws[2][i].number_format == ws[2][a].number_format == ws[2][t].number_format

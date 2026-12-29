@@ -347,9 +347,9 @@ def test_the_no_budget_count_opens_a_list_of_its_jobs_with_number_name_deadline_
     got = no_budget("year", False)
     assert [{k: r[k] for k in ("key", "number", "name", "deadline", "why")} for r in got] == [
         {"key": "job:26.203", "number": "26.203", "name": "Left 203",
-         "deadline": "Thu, Nov 12, 2026", "why": "Estimate to confirm"},
+         "deadline": "Thu, Nov 12, 2026", "why": ""},   # no suggestion comes from Raken (#1165)
         {"key": "job:26.204", "number": "26.204", "name": "Left 204",
-         "deadline": "Wed, Apr 1, 2026", "why": "No estimate found"},
+         "deadline": "Wed, Apr 1, 2026", "why": "No budget in Raken"},
     ]
     assert [r["key"] for r in no_budget("quarter", False)] == ["job:26.203"]
     assert no_budget("month", False)[0]["work_type"] == "Epoxy"

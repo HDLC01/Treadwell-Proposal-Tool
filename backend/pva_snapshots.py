@@ -47,11 +47,10 @@ ROW_FIGURES = ("job_number", "name", "is_punch", "work_type", "foreman", "start"
                "timing", "workdays_left", "workdays_so_far", "crew_size", "planned_hours",
                "planned_hours_ahead", "crew_size_missing", "statuses")
 RAKEN_FIGURES = ("state", "reason", "days_booked", "days_clocked", "avg_on_site", "actual_hours",
-                 "last_week_hours", "budget", "budgeted_hours", "projected_total_hours",
-                 "over_under", "through")
-# Of the row's own budget (#877, backend/pva_budget.py), linked to Raken or not: how its estimate
-# was found and its Budgeted hours. Never the estimates' names or the suggestion.
-BUDGET_FIGURES = ("state", "how", "budgeted_hours", "reason")
+                 "last_week_hours", "budget", "budgeted_hours", "budget_source",
+                 "projected_total_hours", "over_under", "through")
+# Of the row's own budget (#1165, backend/pva_allowance.py): its state, hours and source.
+BUDGET_FIGURES = ("state", "budgeted_hours", "source")
 
 _LOCK = threading.Lock()
 _MISSING_LOGGED = {"done": False}
@@ -66,12 +65,6 @@ def figures(row: Dict[str, Any], hours_per_workday: Optional[int] = None) -> Dic
     out["raken"] = {k: side[k] for k in RAKEN_FIGURES if k in side}
     budget = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     out["budget"] = {k: budget.get(k) for k in BUDGET_FIGURES} if budget else None
-    if budget:
-        out["budget"]["budgeted_hours"] = pva_allowance.of(row).hours
-    if budget.get("looking"):
-        # Dropbox was still being read when the daily run stopped waiting (#903): kept as such,
-        # never as a job with no estimate.
-        out["budget"]["looking"] = True
     # Where its allowance came from (#1163).
     out["budget_source"] = pva_allowance.of(row).source
     # Claude's one line on a Behind or Over budget job (#880, backend/pva_claude.py), when it has

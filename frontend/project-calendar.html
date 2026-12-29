@@ -180,9 +180,9 @@
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
-    /* After a restart, where the budget bar will be while the budget is still being read from
-       Dropbox (#954): it may wrap rather than widen the column. */
-    .pva td small.reading { white-space:normal; font-style:italic; }
+    /* Where the budget bar would be on a job with no Budgeted hours (#1165): it may wrap rather
+       than widen the column. */
+    .pva td small.nobudget { white-space:normal; font-style:italic; }
     /* The Projected total hours cell is one button (Hanz, 2026-12-05): it shows where the budget
        came from in the headings' label box. It keeps the cell's look; the dotted line under the
        figure says a label is there, as under a heading. */
@@ -506,7 +506,7 @@
     .pd-work { margin:0; padding-left:18px; font-size:13px; line-height:1.5;
       font-variant-numeric:tabular-nums; }
     .pd-work li { overflow-wrap:anywhere; }
-    /* The estimate behind the Budget (#877, js/plan-vs-actual.js paintEstimate). */
+    /* The Foremen tab's estimate picker (js/foremen.js). */
     .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
     .btn.primary:hover { background:var(--red-dark); }
     .btn.primary:disabled { color:var(--ink-mut); background:var(--surf-low); border-color:var(--line); }
@@ -801,29 +801,6 @@
         <div id="pd-chips" class="pd-chips"></div>
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
-          <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
-            <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budget: the estimate</button></h3>
-            <p class="note">The man-hours of the job's estimate in the tool, found by its Job
-              number, else by its name; with none in the tool, of the newest estimate workbook in
-              the job's Dropbox folder.</p>
-            <p id="pd-est-line" class="pd-est-line"></p>
-            <ul id="pd-est-list" class="pd-est-list"></ul>
-            <p id="pd-est-why" class="pd-est-msg" hidden></p>
-            <p id="pd-est-skip" class="pd-est-msg" hidden></p>
-            <div id="pd-est-actions" class="pd-est-actions" hidden></div>
-            <div id="pd-est-pick" class="pd-est-pick" hidden>
-              <div class="pd-est-search">
-                <label for="pd-est-q">Find an estimate</label>
-                <input id="pd-est-q" class="tw-search" type="search" maxlength="200"
-                  autocomplete="off" placeholder="Name or Job number" />
-                <button type="button" id="pd-est-cancel" class="btn">Cancel</button>
-              </div>
-              <p id="pd-est-warn" class="pd-est-warn" hidden></p>
-              <ul id="pd-est-options" class="pd-est-list" aria-label="Estimates"></ul>
-              <p id="pd-est-pmsg" class="pd-est-msg" role="status"></p>
-            </div>
-            <p id="pd-est-msg" class="pd-est-msg" role="status" hidden></p>
-          </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
             <p class="note">One column per Workday the calendar booked. Under each day, its

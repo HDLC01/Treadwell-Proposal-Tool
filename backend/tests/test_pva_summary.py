@@ -29,7 +29,7 @@ import raken
 import raken_actuals
 from test_plan_vs_actual import TODAY, mob
 from test_pva_budget import drafts, estimate  # noqa: F401
-from test_raken_actuals import (_clean, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, _clean, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 
@@ -50,10 +50,7 @@ def five_jobs(google, fake, drafts=None):
                   + [card("r-5", d, "w-5", 8) for d in both_days])
     if drafts is not None:
         # 26.501 and 26.502 have an estimate; 26.504 two proposals; 26.505 none (never Over budget).
-        drafts.rows = [estimate("d-1", "Example Job 1", "26.501", 100),
-                       estimate("d-2", "Example Job 2", "26.502", 100),
-                       estimate("d-4a", "Example Job 4", "26.504", 60),
-                       estimate("d-4b", "Example Job 4 Alternate", "26.504", 40)]
+        fake.budgeted = budgeted(("26.501", 100), ("26.502", 100), ("26.504", 60), ("26.504", 40))
 
 
 # ── the four counts ───────────────────────────────────────────────────────────

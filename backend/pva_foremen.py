@@ -165,7 +165,7 @@ def _budget_reason(allowance: pva_allowance.Allowance) -> Optional[str]:
     """None when the allowance counts (shown, with hours), else why it does not."""
     if allowance.state == pva_allowance.SHOWN and allowance.hours > 0:
         return None
-    if allowance.state == pva_allowance.NOT_READ or allowance.looking:
+    if allowance.state == pva_allowance.NOT_READ:
         return REASON_BUDGET_BEING_READ
     return REASON_NO_BUDGET
 

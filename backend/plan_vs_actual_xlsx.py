@@ -13,18 +13,18 @@ THE WORKBOOK. Two sheets:
     Budgeted crew size against Actual crew size, Booked hours against Actual hours), then
     Projected additional hours and Projected total hours right after Actual hours, so the three
     read as a sum left to right (#945: Actual + additional = Projected total, the server's own
-    figures), then the Budget and the Over/under worked out from it (Budget - Projected
+    figures), then the Budgeted hours and the Over/under worked out from them (Budgeted - Projected
     total) side by side, the statuses in words, How far off
     as four numbers (Behind % and hours, Over budget % and hours: the server's own, raken_actuals'
     how_far_off, which the page words as "9% behind · 48 h") and a Notes column for what the
     screen says in small print.
-    Every figure is single: one column each, at the one Hours a day. The Budget (#877) is
-    the job's own, from its estimate, so it shows for a job not linked too. A figure nobody knows
-    (a Raken figure for a job not linked, no estimate found, a missing Crew size) is a blank cell,
+    Every figure is single: one column each, at the one Hours a day. Budgeted hours (#1165)
+    are Raken's, so a job not linked has none. A figure nobody knows
+    (a Raken figure for a job not linked, no budget in Raken, a missing Crew size) is a blank cell,
     never 0.
   * "Summary": when it was made and how fresh Raken's figures are, the filter and search it was
     made with, the summary strip's figures (the four counts over the whole list, as on screen;
-    Last week; the Budget totals), and how many jobs with a Punch were left out of the list.
+    Last week; the Budgeted hours totals), and how many jobs with a Punch were left out of the list.
 Dates are real Excel dates on the Central calendar; the Raken "as of" time is Central wall-clock.
 
 THE SCREEN'S WORDS. The statuses, Workdays left, the Notes and the caveat beside Last week's
@@ -56,7 +56,6 @@ from openpyxl.styles import Alignment, Font
 import plan_vs_actual as pva
 import project_calendar as pc
 import pva_allowance
-import pva_budget
 import raken_actuals as ra
 
 SHEET = "Plan vs Actual"
@@ -67,7 +66,7 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
            "Actual crew size (average a day)", "Booked hours", "Actual hours",
-           "Projected additional hours", "Projected total hours", "Budget",
+           "Projected additional hours", "Projected total hours", "Budgeted hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 _WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 16, 11, 26, 21, 10, 11, 22, 10, 10, 13, 13,
@@ -82,7 +81,7 @@ _FMT = {"Deadline": DATE_FMT, "Budgeted workdays": WHOLE_FMT, "Actual workdays":
         "Budgeted crew size": WHOLE_FMT, "Actual crew size (average a day)": TENTH_FMT,
         "Booked hours": WHOLE_FMT,
         "Actual hours": TENTH_FMT, "Projected additional hours": TENTH_FMT,
-        "Budget": TENTH_FMT, "Projected total hours": TENTH_FMT,
+        "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
         "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
         "Behind h": TENTH_FMT, "Over budget %": TENTH_FMT, "Over budget h": TENTH_FMT}
 
@@ -196,24 +195,16 @@ def _raken_note(p: Dict[str, Any], r: Dict[str, Any]) -> str:
 
 
 def budget_note(p: Dict[str, Any]) -> str:
-    """What the page says under a job's Budget (#877, P.budgetCells' note): how the estimate
-    was found, or why there is none."""
-    b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
-    st = b.get("state")
-    if st == pva_budget.STATE_FOUND:
-        return "Matched by name" if b.get("how") == pva_budget.HOW_NAME else ""
-    if st == pva_budget.STATE_SUGGESTED:
-        return "Estimate to confirm"
-    if st == pva_budget.STATE_NONE:
-        if b.get("looking"):
-            return "Reading budget from Dropbox\u2026"
-        return ("Estimate has no man-hours" if b.get("reason") == pva_budget.REASON_NO_MAN_HOURS
-                else "No estimate found")
-    return "Budget not read"
+    """What the page says where a linked job has no Budgeted hours (P.budgetNote); "" for a job
+    with them, or Not linked."""
+    r = p.get("raken") if isinstance(p.get("raken"), dict) else {}
+    state = r.get("budget") or (p.get("budget") or {}).get("state")
+    return {ra.BUDGET_NONE: "No budget in Raken",
+            ra.BUDGET_NOT_READ: "Raken budget not read"}.get(state, "")
 
 
 def _budgeted(p: Dict[str, Any]) -> Optional[float]:
-    """The job's Budget: its allowance (pva_allowance), linked to Raken or not."""
+    """The job's Budgeted hours: its allowance (pva_allowance)."""
     return _num(pva_allowance.of(p).hours)
 
 
@@ -260,7 +251,7 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("actual_hours")) if linked else None,
         # The hours still to come (Hanz, 2026-12-14), the server's: Projected total - Actual.
         _num(r.get("projected_additional_hours")) if linked else None,
-        # The projection is the job's, budget or not (#878); Over/under needs a Budget.
+        # The projection is the job's, budget or not (#878); Over/under needs Budgeted hours.
         _num(r.get("projected_total_hours")) if linked else None,
         budgeted,
         _num(r.get("over_under")) if shown and budgeted is not None else None,
@@ -367,7 +358,8 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
         at = _central_stamp(data.get("fetched_at"))
         notes.append("The calendar is the last copy read%s." % (
             " at " + _stamp_long(at) + " (Central)" if at else ""))
-    for extra in (data.get("error"), data.get("notice"), raken.get("message")):
+    for extra in (data.get("error"), data.get("notice"), raken.get("message"),
+                  raken.get("budget_message")):
         if isinstance(extra, str) and extra:
             notes.append(extra)
 
@@ -405,11 +397,11 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
          _num(lw.get("actual_hours")) if lw.get("raken") == pva.LAST_WEEK_READ else None,
          TENTH_FMT),
         (None,),
-        ("Budget (linked jobs with a Budget)",),
-        ("Budget", _num(bt.get("budgeted_hours")), TENTH_FMT),
+        ("Budgeted hours (linked jobs that have them)",),
+        ("Budgeted hours", _num(bt.get("budgeted_hours")), TENTH_FMT),
         ("Projected total hours", _num(bt.get("projected_total_hours")), TENTH_FMT),
         ("Over/under", _num(bt.get("over_under")), SIGNED_FMT),
-        ("Jobs with a Budget", _num(bt.get("jobs")) if s.get("raken_read") else None,
+        ("Jobs with Budgeted hours", _num(bt.get("jobs")) if s.get("raken_read") else None,
          WHOLE_FMT),
         ("Linked jobs", _num(bt.get("linked_jobs")) if s.get("raken_read") else None, WHOLE_FMT),
     ]

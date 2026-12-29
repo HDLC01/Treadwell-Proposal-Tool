@@ -35,13 +35,11 @@ import datetime as dt
 import pytest
 
 import project_calendar as pc
-import pva_claude
 import raken
 import raken_actuals
 from test_plan_vs_actual import TODAY, mob
-from test_pva_budget import LINK, as_admin, drafts, estimate  # noqa: F401
-from test_pva_claude import claude  # noqa: F401
-from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_pva_budget import drafts  # noqa: F401
+from test_raken_actuals import (budgeted, JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 later, project, refresh)
 
 
@@ -118,25 +116,14 @@ def cards():
             card("r-75", "2025-12-02", "w-9", 10)]
 
 
-ESTIMATES = [estimate("d-1", "Example Clinic", "26.501", 100),
-             estimate("d-50", "Example Plaza", "26.050", 100),
-             estimate("d-60", "Example Dock", "26.601", 40),
-             estimate("d-61", "Example Depot", "26.602", 100),
-             estimate("d-62", "Example Mill", "26.603", 40),
-             estimate("d-63", "Example Kiln", "26.604", 40),
-             estimate("d-64", "Example Yard", "26.605", 100),
-             estimate("d-65", "Example Pier", "26.606", 100),
-             estimate("d-66", "Example Quay", "26.607", 100),
-             estimate("d-9", "Example Warehouse", "25.178", 100),
-             estimate("d-68", "Example Barn", "26.608", 100),
-             # Only close by name, with no Job number: a suggestion, never a Budget by itself.
-             estimate("d-69", "Example Grange Hall", "", 100),
-             estimate("d-70", "Example Silo", "26.610", 50),
-             estimate("d-71", "Example Barrow", "26.611", 100),
-             estimate("d-72", "Example Cellar", "26.612", 100),
-             estimate("d-73", "Example Attic", "26.613", 100),
-             estimate("d-74", "Example Loft", "26.614", 100),
-             estimate("d-75", "Example Den", "26.615", 100)]
+# Each job's Raken budget. The Grange (26.609) has none.
+BUDGETED = budgeted(
+    ("26.501", 100), ("26.050", 100), ("26.601", 40),
+    ("26.602", 100), ("26.603", 40), ("26.604", 40),
+    ("26.605", 100), ("26.606", 100), ("26.607", 100),
+    ("25.178", 100), ("26.608", 100), ("26.610", 50),
+    ("26.611", 100), ("26.612", 100), ("26.613", 100),
+    ("26.614", 100), ("26.615", 100))
 
 
 @pytest.fixture
@@ -144,7 +131,7 @@ def world(google, fake, drafts):
     google.events = list(EVENTS)
     fake.projects = list(PROJECTS)
     fake.cards = cards()
-    drafts.rows = list(ESTIMATES)
+    fake.budgeted = dict(BUDGETED)
     return google, fake, drafts
 
 
@@ -240,7 +227,7 @@ def test_a_job_left_out_carries_its_job_number_and_name(client, world):
 
 
 def test_a_budget_not_read_is_counted_apart_as_still_being_read(client, world):
-    world[2].fail_estimates = True
+    world[1].budget_fail = 500
     body = refresh(client)
     out = left_out(body)
     assert out["job:26.050"] == ("budget_being_read", "2026-03-06")
@@ -249,62 +236,13 @@ def test_a_budget_not_read_is_counted_apart_as_still_being_read(client, world):
     assert jobs(body) == {}
 
 
-def test_a_budget_an_admin_confirms_counts_on_the_next_page_load(client, world, as_admin):
-    before = refresh(client)
-    assert left_out(before)["job:26.609"][0] == "no_budget"
-    calls = (world[1].project_calls, len(world[1].card_calls), len(world[1].changed_calls))
-    r = client.post(LINK, json={"key": "job:26.609", "draft_id": "d-69"})
-    assert r.status_code == 200, r.text
-    j = jobs(get(client))["job:26.609"]
-    assert (j["foreman"], j["budget_hours"], j["actual_hours"], j["hours_under"]) == \
-        ("Kim", 100, 10, 90)
-    assert (world[1].project_calls, len(world[1].card_calls),
-            len(world[1].changed_calls)) == calls, "no refresh was needed"
-
-
-# ── fixing a missing Budget from the Foremen tab (#953, decision 6 on #946) ────
-def test_a_job_left_out_for_no_budget_carries_its_estimate_so_an_admin_can_confirm_it(
-        client, world):
-    """The Grange's only estimate is a suggestion: its line says which, under the key Plan vs
-    Actual's confirm takes, with the job's Work type for the picker."""
+def test_a_job_with_no_budget_in_raken_is_sent_with_why(client, world):
     row = next(j for j in refresh(client)["foremen"]["left_out"] if j["key"] == "job:26.609")
     assert (row["job_number"], row["name"], row["deadline"], row["reason"]) == \
         ("26.609", "Example Grange", "2026-04-10", "no_budget")
-    assert row["work_type"] == "Epoxy"
-    b = row["budget"]
-    assert (b["state"], b["key"], b["budgeted_hours"]) == ("suggested", "job:26.609", None)
-    assert (b["suggestion"]["id"], b["suggestion"]["name"], b["suggestion"]["man_hours"]) == \
-        ("d-69", "Example Grange Hall", 100)
+    assert row["budget"] == {"state": "none", "budgeted_hours": None, "source": None}
 
 
-def test_a_job_with_no_estimate_at_all_is_sent_with_why(client, world):
-    world[2].rows = [e for e in world[2].rows if e["id"] != "d-69"]
-    row = next(j for j in refresh(client)["foremen"]["left_out"] if j["key"] == "job:26.609")
-    assert row["reason"] == "no_budget"
-    assert (row["budget"]["state"], row["budget"]["reason"]) == ("none", "no_estimate")
-
-
-def test_confirming_from_the_foremen_tab_answers_with_the_job_under_its_foreman(
-        client, world, as_admin):
-    """The same confirm Plan vs Actual uses answers with the whole response: the Grange has left
-    the left-out list and shows under Kim, 90 hours under its 100."""
-    refresh(client)
-    r = client.post(LINK, json={"key": "job:26.609", "draft_id": "d-69"})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert "job:26.609" not in left_out(body)
-    j = jobs(body)["job:26.609"]
-    assert (j["foreman"], j["budget_hours"], j["hours_under"], j["percent_under"]) == \
-        ("Kim", 100, 90, 90)
-
-
-def test_someone_not_an_admin_cannot_confirm_and_the_job_stays_left_out(client, world):
-    refresh(client)
-    assert client.post(LINK, json={"key": "job:26.609", "draft_id": "d-69"}).status_code == 403
-    assert left_out(get(client))["job:26.609"][0] == "no_budget"
-
-
-# ── reading Raken ─────────────────────────────────────────────────────────────
 def test_opening_the_page_makes_no_raken_call(client, world):
     refresh(client)
     calls = (world[1].project_calls, list(world[1].card_calls), list(world[1].changed_calls))
@@ -334,7 +272,7 @@ def test_the_read_never_reaches_back_more_than_365_days(client, world):
                                "2026-01-16"))
     world[1].projects.append(project("r-76", "26.616", "Example Annex"))
     world[1].cards += [card("r-76", "2025-11-10", "w-9", 30), card("r-76", "2025-11-20", "w-9", 10)]
-    world[2].rows.append(estimate("d-76", "Example Annex", "26.616", 100))
+    world[1].budgeted["26.616"] = 100
     body = refresh(client)
     assert min(a for a, _b in world[1].windows()) == "2025-11-18"
     assert body["foremen"]["raken"]["read_from"] == "2025-11-18"
@@ -368,9 +306,10 @@ def test_the_longer_read_stays_inside_the_call_cap_and_never_fails_plan_vs_actua
     assert by_key(body)["job:26.601"]["raken"]["actual_hours"] == 16
     f = body["foremen"]
     assert f["raken"]["message"] == raken_actuals.TOO_MANY_MESSAGE and f["raken"]["stale"] is True
-    assert left_out(body)["job:26.050"] == ("hours_not_read", "2026-03-06"), \
+    # The budgets are read after the hours, so the cap stopped them too: left out either way.
+    assert left_out(body)["job:26.050"] == ("budget_being_read", "2026-03-06"), \
         "never shown on part of its hours"
-    assert jobs(body)["job:26.601"]["actual_hours"] == 16, "Plan vs Actual's own dates still count"
+    assert "job:26.601" not in jobs(body), "no budget was read for it, so no Hours under yet"
 
 
 def test_a_used_up_day_keeps_the_foremen_figures_last_good_read_and_its_as_of(
@@ -437,8 +376,7 @@ def test_a_job_whose_deadline_is_past_the_longer_reads_last_day_is_never_shown_o
     world[1].projects += [project("r-77", "26.617", "Example Rink"),
                           project("r-78", "26.618", "Example Rampart")]
     world[1].cards.append(card("r-77", "2026-10-27", "w-9", 30))
-    world[2].rows += [estimate("d-77", "Example Rink", "26.617", 100),
-                      estimate("d-78", "Example Rampart", "26.618", 100)]
+    world[1].budgeted.update({"26.617": 100, "26.618": 100})
     refresh(client)
     world[1].cards += [card("r-77", "2026-11-19", "w-9", 30), card("r-78", "2026-12-01", "w-9", 8)]
     monkeypatch.setattr(raken_actuals, "CALL_CAP", 5)
@@ -457,33 +395,10 @@ def test_a_job_whose_deadline_is_past_the_longer_reads_last_day_is_never_shown_o
 
 def test_a_later_good_read_brings_the_foremen_figures_up_to_date(client, world, monkeypatch):
     monkeypatch.setattr(raken_actuals, "CALL_CAP", 5)
-    assert left_out(refresh(client))["job:26.050"][0] == "hours_not_read"
+    assert left_out(refresh(client))["job:26.050"][0] == "budget_being_read", "cap reached"
     monkeypatch.setattr(raken_actuals, "CALL_CAP", 400)
     later(monkeypatch, 60)
     body = refresh(client)
     assert body["foremen"]["raken"]["message"] is None
     assert body["foremen"]["raken"]["stale"] is False
     assert jobs(body)["job:26.050"]["actual_hours"] == 80
-
-
-# ── Claude ────────────────────────────────────────────────────────────────────
-def test_the_foremen_jobs_budget_lookup_asks_claude_nothing(client, world, claude):  # noqa: F811
-    """The Grange (on Foremen only) and the Depot (on Plan vs Actual) each have two estimates
-    about equally close by name. Only Plan vs Actual's tie is asked about after a refresh."""
-    drafts = world[2]
-    drafts.rows = [e for e in drafts.rows if e["id"] not in ("d-61", "d-69")] + [
-        estimate("d-81", "Example Grange North", "", 90),
-        estimate("d-82", "Example Grange South", "", 75),
-        estimate("d-83", "Example Depot North", "", 90),
-        estimate("d-84", "Example Depot South", "", 75)]
-    get(client)
-    refresh(client)
-    assert pva_claude.wait_idle(10)
-    get(client)
-    refresh(client)
-    assert pva_claude.wait_idle(10)
-    asked = [j["job"]["name"] for call in claude.calls
-             for j in (call.get("jobs") or {}).values() if isinstance(j, dict) and "estimates" in j]
-    assert asked == ["Example Depot"], "only Plan vs Actual's tie is asked about"
-    assert "Example Grange" not in repr(claude.calls)
-    assert left_out(get(client))["job:26.609"][0] == "no_budget"

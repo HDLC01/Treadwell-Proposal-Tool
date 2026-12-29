@@ -15,7 +15,7 @@ What it proves:
     list and the Schedule's details panel) has a label, and each shows the table's words;
   * at phone width a tap shows a label, inside the screen, and a tap elsewhere hides it; nothing
     scrolls the page sideways;
-  * a job's Projected total hours figure shows where its budget came from the same way: on hover,
+  * a job's Projected total hours figure shows where its Budgeted hours came from the same way: on hover,
     and at phone width on a tap, inside the screen, without opening the job's detail (Hanz,
     2026-12-05: "instead just create a hover of the source where it came from");
   * review fixes: a heading clicked with the mouse lets its label go when the mouse leaves; Escape
@@ -52,7 +52,7 @@ WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
            " times its Crew size, times 8 hours a day, added up.",
-           "The labor hours the schedule called for so far, not the job's whole Budget. Set against"
+           "The labor hours the schedule called for so far, not the job's Budgeted hours. Set against"
            " Actual hours; a bar with no Crew size adds nothing.")
 
 
@@ -147,7 +147,7 @@ def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
     # A count tile is a heading too: hovering it says what the count is.
     pg.hover('#pva-sum [data-st="over_budget"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs projected past their Budget.")
+    assert shown(pg)[1].startswith("Jobs projected past their Budgeted hours.")
     # The How far off heading, right after Status, says what it is.
     pg.hover('.pva thead [data-help="how_far_off"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
@@ -237,7 +237,7 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
     detail = [r["key"] for r in walk(pg, data)]
     for k in ("pair_days", "workdays_so_far", "days_clocked", "pair_crew", "crew_size", "on_site",
               "pair_hours", "planned_hours", "actual_hours", "pair_budget", "budgeted_hours",
-              "projected_total_hours", "over_under", "sec_estimate", "sec_day_by_day",
+              "projected_total_hours", "over_under", "sec_day_by_day",
               "sec_events", "fact_job_number", "fact_work_type", "fact_foreman", "fact_start",
               "deadline", "fact_marked", "key_crew_planned", "key_clocked_in", "key_missed",
               "key_future", "key_crew_missing", "sec_working"):
@@ -308,8 +308,8 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
     assert p.errors == []
 
 
-LIBRARY_SOURCE = ("Budget: 560 h from the estimate in the tool: Example Library.",
-                  "Found by Job number. An admin can change it in the job's detail.")
+LIBRARY_SOURCE = ("Budgeted hours: 560 h, from Raken's budget (all cost codes added up).",
+                  "A budget changed in Raken shows here after the next refresh.")
 SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(10) [data-source]'
 
 
@@ -397,7 +397,7 @@ def test_counts_not_known_still_explain_themselves_by_keyboard_and_tap(open_page
     assert pg.get_attribute(q, "tabindex") != "-1", "a disabled count's ? takes the focus"
     keyfocus(pg, q)
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs linked to Raken, with estimates that could be read,")
+    assert shown(pg)[1].startswith("Jobs linked to Raken, with a Raken budget that was read,")
     assert pg.get_attribute(q, "aria-describedby") == "pva-tip"
     pg.keyboard.press("Escape")
     wait_hidden(pg)

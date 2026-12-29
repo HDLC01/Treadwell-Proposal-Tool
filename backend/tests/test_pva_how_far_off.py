@@ -24,7 +24,7 @@ import pva_settings
 from test_plan_vs_actual import mob
 from test_plan_vs_actual_xlsx import download, rows as sheet_rows
 from test_pva_budget import drafts, estimate  # noqa: F401
-from test_raken_actuals import (_clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 # Mon Nov 2 to Fri Nov 27, 2 people. Booked so far: Nov 2-6, 9-13, 16-17 = 12 Workdays.
@@ -82,9 +82,7 @@ def world(google, fake, drafts):
     cards += [card("r-4", day, "w-7", 8) for day in
               ("2026-11-09", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-17")]
     fake.cards = cards
-    drafts.rows = [estimate("d-1", "Example Depot", "26.601", 260),
-                   estimate("d-2", "Example Hall", "26.602", 200),
-                   estimate("d-3", "Example Annex", "26.603", 39.9)]
+    fake.budgeted = budgeted(("26.601", 260), ("26.602", 200), ("26.603", 39.9))
     return google, fake
 
 

@@ -116,9 +116,9 @@ def test_the_get_serves_the_days_from_the_kept_read_without_calling_raken(client
     fake.projects = [project("r-1", "26.501", "Example Clinic")]
     fake.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-2", 6)]
     refresh(client)
-    calls = (fake.project_calls, len(fake.card_calls), len(fake.insight_calls))
+    calls = (fake.project_calls, len(fake.card_calls), len(fake.budget_calls))
     d = days_of(by_key(get(client))["job:26.501"])
-    assert (fake.project_calls, len(fake.card_calls), len(fake.insight_calls)) == calls
+    assert (fake.project_calls, len(fake.card_calls), len(fake.budget_calls)) == calls
     assert d["2026-11-16"]["hours"] == 8 and d["2026-11-17"]["hours"] == 6
     assert d["2026-11-17"]["on_site"] == 1
 

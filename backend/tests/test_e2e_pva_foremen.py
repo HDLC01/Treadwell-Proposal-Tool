@@ -29,12 +29,12 @@ PUBLIC REPO: every job and person below is made up.
 """
 import copy
 import json
+import urllib.parse
 
 import pytest
 
 from _bd_browser import DESKTOP, PHONE, Page, sideways
-from test_e2e_pva_budget import (ADMIN, ANNEX, DATA, MEMBER, PAGE, FakeApi,  # noqa: F401
-                                 env)
+from test_e2e_pva_budget import ADMIN, DATA, MEMBER, PAGE, FakeApi, env  # noqa: F401
 from test_e2e_pva_heading_help import calendar_handler
 
 
@@ -49,6 +49,15 @@ def job(number, foreman, deadline, budget, actual):
 def left(number, deadline, reason, **extra):
     return dict({"key": "job:" + number, "job_number": number, "name": "Left Job " + number[-3:],
                  "deadline": deadline, "reason": reason}, **extra)
+
+
+# The Foremen tab still has the estimate picker (its rework is ticket #1166), so its routes are
+# faked here: Plan vs Actual no longer calls them.
+ANNEX = {"id": "d-9", "name": "Example Depot Annex", "job_number": "", "man_hours": 90}
+OPTIONS = [dict(ANNEX, score=0.82),
+           {"id": "d-7", "name": "Example Depot Old", "job_number": "25.410", "man_hours": 75,
+            "score": 0.7},
+           {"id": "d-8", "name": "Sample Shop", "job_number": "", "man_hours": 30, "score": 0.2}]
 
 
 # A job left out for no Budget carries its budget as Plan vs Actual's row does (#953).
@@ -87,21 +96,41 @@ def foremen_data(**block):
 
 
 class CountingApi(FakeApi):
-    """The FakeApi, counting every request the page makes to the Project Analytics routes."""
+    """The FakeApi plus the Foremen tab's picker routes, counting every request the page makes to
+    the Project Analytics routes."""
 
     def __init__(self, data):
         super().__init__()
         self.data = data
         self.asked = 0
+        self.searches = []          # the (name, q) of every picker search
+        self.work_types = []        # the work_type of every picker search
+        self.options = OPTIONS
+        self.posts = []             # the body of every budget-link POST
+        self.refuse = None          # a sentence: answer every budget-link POST 503 with it
 
     def handle(self, route):
         self.asked += 1
         req = route.request
-        if req.url.split("?")[0].endswith("/budget-link") and req.method == "POST" \
-                and not self.refuse:
+        url = urllib.parse.urlsplit(req.url)
+        if url.path == "/api/project-analytics/estimates":
+            qs = dict(urllib.parse.parse_qsl(url.query, keep_blank_values=True))
+            self.searches.append((qs.get("name"), qs.get("q")))
+            self.work_types.append(qs.get("work_type"))
+            words = (qs.get("q") or "").strip().lower()
+            got = [e for e in self.options if not words or words in e["name"].lower()
+                   or words in e["job_number"].lower()]
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps({"ok": True, "estimates": got,
+                                                  "pending": False}))
+        if url.path == "/api/project-analytics/budget-link" and req.method == "POST":
+            body = json.loads(req.post_data or "{}")
+            self.posts.append(body)
+            if self.refuse:
+                return route.fulfill(status=503, content_type="application/json",
+                                     body=json.dumps({"detail": self.refuse}))
             # The server's answer to a confirm: the job, once it has a Budget, leaves the jobs left
             # out and, under budget, shows under its Foreman (pva_foremen.figures).
-            body = json.loads(req.post_data or "{}")
             chosen = next((e for e in self.options if e["id"] == body.get("draft_id")), None)
             f = self.data["foremen"]
             gone = next((x for x in f["left_out"] if x["key"] == body.get("key")), None)
@@ -110,6 +139,8 @@ class CountingApi(FakeApi):
                 f["jobs"].append(dict(job(gone["job_number"], "Kim", gone["deadline"],
                                           chosen["man_hours"], ACTUAL[gone["key"]]),
                                       name=gone["name"]))
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
         return super().handle(route)
 
 
@@ -600,8 +631,8 @@ def test_the_no_budget_count_opens_a_list_of_its_jobs_with_why(open_tab):
     open_no_budget(pg)
     assert pg.get_attribute(NO_BUDGET, "aria-expanded") == "true"
     assert no_budget_jobs(pg) == [
-        ["26.903 Left Job 903", "Thu, Nov 12, 2026", "Estimate to confirm"],
-        ["26.904 Left Job 904", "Wed, Apr 1, 2026", "No estimate found"],
+        ["26.903 Left Job 903", "Thu, Nov 12, 2026", ""],     # no suggestion from Raken (#1165)
+        ["26.904 Left Job 904", "Wed, Apr 1, 2026", "No budget in Raken"],
     ]
     # Someone who is not an admin reads the suggestion and gets no button.
     assert pg.locator("#fm-nb [data-fm-act], #fm-nb [data-fm-use]").count() == 0

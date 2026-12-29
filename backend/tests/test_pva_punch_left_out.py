@@ -23,7 +23,7 @@ import pva_settings
 from test_plan_vs_actual import mob
 from test_plan_vs_actual_xlsx import download, rows as sheet_rows, summary as summary_sheet
 from test_pva_budget import ON_TIME, drafts, estimate  # noqa: F401
-from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 # Finished in June, back for its punch next week.
@@ -67,9 +67,7 @@ def world(google, fake, drafts):
         card("r-8", "2026-11-16", "w-8", 8), card("r-8", "2026-11-17", "w-8", 8),
         card("r-6", "2026-11-17", "w-6", 4),
         card("r-7", "2026-11-16", "w-7", 5)]
-    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100),
-                   estimate("d-2", "Example School", "26.502", 50),
-                   estimate("d-9", "Example Warehouse", "25.178", 10)]
+    fake.budgeted = budgeted(("26.501", 100), ("26.502", 50), ("25.178", 10))
     return google, fake
 
 
