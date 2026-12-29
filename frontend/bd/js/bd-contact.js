@@ -250,6 +250,11 @@
   function ico(name, size) { return BD.icon(name, size || 18); }
   function first() { return BD.firstName(S.c && S.c.name) || "them"; }
   function setting(key) { return BD.setting(S.settings, key); }
+  /** Whose History entry it is (#1174): its own person, who may be someone else at the account. Every
+   *  sentence on an entry names them, never the page's person. */
+  function personOf(i) { return (i && i.contact) || S.c; }
+  function entryFirst(i) { return BD.firstName(personOf(i).name) || "them"; }
+  function ownEntry(i) { return Number(personOf(i).id) === Number(S.c.id); }
   function archived() { return !!(S.c && S.c.archived_at); }
   /** The person's company, from GET's `account` (falls back to the contact's company ref). */
   function companyName() { return (S.account && S.account.name) || (S.c && S.c.company && S.c.company.name) || "this company"; }
@@ -681,7 +686,7 @@
     var id = Number(btn.getAttribute("data-entry"));
     var i = S.items.map(function (it) { return it.interaction; }).filter(function (x) { return x && x.id === id; })[0];
     if (!i || !i.recording || !i.recording.url) return;
-    transcribe(id, S.c.name, { url: i.recording.url });
+    transcribe(id, personOf(i).name, { url: i.recording.url });
   }
 
   /** May this person make this call's transcript? The one who recorded it, or an admin (the route's rule). */
@@ -1286,7 +1291,7 @@
         return inn ? "Incoming call" : "Call";
       case "voicemail": return inn ? "Voicemail received" : "Voicemail";
       // Which way it went (#867): "Email from Dana" (they sent it) or "Email to Dana" (I sent it).
-      case "email": case "sms": return BD.messageWord(i.kind, i.direction, first());
+      case "email": case "sms": return BD.messageWord(i.kind, i.direction, entryFirst(i));
       default: return BD.LABELS.kind[i.kind] || i.kind;
     }
   }
@@ -1475,7 +1480,7 @@
     if (!host || !held) return;
     drawEditor(host, {
       action: held.action, date: held.due_date || "", promised: !!held.promised,
-      promisedLabel: first() + " asked for this date", today: S.today,
+      promisedLabel: entryFirst(it) + " asked for this date", today: S.today,
       actionLabel: "What's next", dateLabel: "When",
       // A call left waiting past its step's day, or a step with no day: its words can be fixed and the day kept.
       keepDay: true,
@@ -1629,11 +1634,12 @@
 
   function callHasWords(i) { return !!String(i.summary || "").trim(); }
 
-  /** Draft follow-up email shows under a logged call (can.send, a contact not archived) that has words,
-   *  or a recording or transcript whose summary may still be coming (then it is off, saying why). A
-   *  voicemail, or a plain call with no words and nothing recorded, has none. */
+  /** Draft follow-up email shows under a logged call of the page's own person (#1174), with can.send and
+   *  a contact not archived, that has words, or a recording or transcript whose summary may still be
+   *  coming (then it is off, saying why). A voicemail, or a plain call with no words and nothing
+   *  recorded, has none. */
   function draftShown(i) {
-    return S.canSend && !archived() && !!i && i.kind === "call" &&
+    return S.canSend && !archived() && !!i && ownEntry(i) && i.kind === "call" &&
       (callHasWords(i) || !!(i.recording || i.recording_url || i.transcript));
   }
 
@@ -1890,7 +1896,7 @@
     if (!it) return;
     var what = kindWord(it);
     BD.dialog({ title: "Delete this " + what.charAt(0).toLowerCase() + what.slice(1) + "?",
-      text: "It comes off " + first() + "'s history for good. This can't be undone.",
+      text: "It comes off " + entryFirst(it) + "'s history for good. This can't be undone.",
       yes: "Delete", no: "Cancel", danger: true })
       .then(function (yes) {
         if (!yes) { focusOn('[data-act="entry-delete"][data-entry="' + id + '"]', "#cd-hist-h"); return null; }

@@ -443,7 +443,8 @@ def test_save_makes_a_new_draft_with_the_signature_and_a_quiet_history_line(on, 
     # The history line: an event, by Avery; never an interaction, never a touch.
     items = ok(avery.get("/api/bd/contacts/%d/interactions" % DANA))["items"]
     assert items[0]["type"] == "event" and items[0]["event"] == {
-        "action": "email_drafted", "by": {"id": AVERY, "name": "Avery Quill"}, "detail": None}
+        "action": "email_drafted", "by": {"id": AVERY, "name": "Avery Quill"}, "detail": None,
+        "contact": {"id": DANA, "name": "Dana Whitlow", "company": {"id": 10, "name": "Prairie Ridge Builders LLC"}}}
     assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
     after_contact = bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone()
     assert after_contact == before_contact, "pace, cadence and the last touch never move"

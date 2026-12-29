@@ -18,6 +18,8 @@
  *             calls: [{fn: "get" | "post" | "blob" | ..., path, body}]   a call's `blob: {type, text}` is
  *                                                       sent as a Blob body (Record a Call, #884)
  *             ids: ["wk-greeting", ...]                  elements to report
+ *             inside: {"[data-x]": "element-id"}         what querySelector on any element answers for a
+ *                                                       selector holding that text (#1174)
  *             search: "?id=21", pathname: "/bd/contact.html" }   the page's address (#808; default
  *                                                       "" and "/bd/") 
  *             events: [{id, type, value, attrs, key, wait}]   after the page settles, in order: each
@@ -68,8 +70,12 @@ function element(id) {
     removeAttribute(k) { delete e.attrs[k]; },
     addEventListener(t, fn) { (e.listeners[t] = e.listeners[t] || []).push(fn); },
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {},
-    focus() { focused.push(id); }, contains() { return false; },
+    querySelector(sel) {
+      const k = Object.keys(SC.inside || {}).filter((part) => String(sel).indexOf(part) !== -1)[0];
+      return k ? byId[SC.inside[k]] || null : null;
+    },
+    querySelectorAll() { return []; }, appendChild() {},
+    focus() { focused.push(id); }, contains(x) { return !!(x && x.inside); },
     // #809: the Admin and Analytics pages add a glyph or <option>s to an element that is there.
     insertAdjacentHTML(_where, v) { e.innerHTML = e._html + String(v); },
   };
@@ -165,6 +171,7 @@ function settle(ms) { return new Promise((r) => setTimeout(r, ms || 20)); }
 // An event's target: the element itself, or a stand-in carrying `attrs` (a button inside it).
 function stub(attrs) {
   const t = {
+    inside: true,     // a button inside the element: its contains() says so
     attrs, disabled: Object.prototype.hasOwnProperty.call(attrs, "disabled"),
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? String(attrs[k]) : null; },
     closest(sel) {

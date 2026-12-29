@@ -376,8 +376,11 @@ def timeline(conn, contact_row, viewer=None) -> list:
     for a workbook contact with no logged
     "created" event, a synthetic "created ... Imported from the workbook" event at its created_at
     by whoever ran the latest import. Ties keep that order (interactions, events, created). `viewer` is the
-    signed-in user: a Recorded call's `check` says whether they may check it (#1096)."""
+    signed-in user: a Recorded call's `check` says whether they may check it (#1096). Every event carries
+    its person as `contact` (serialize.contact_ref), so contact_row also has name, company_id and
+    company_name (#1174)."""
     cid = contact_row["id"]
+    person = serialize.contact_ref(contact_row)
     items = []
     for r in conn.execute(serialize.INTERACTION_SELECT + " where i.contact_id = %s order by i.id", (cid,)):
         items.append((r["occurred_at"], {"type": "interaction", "at": serialize.ts(r["occurred_at"]),
@@ -389,7 +392,7 @@ def timeline(conn, contact_row, viewer=None) -> list:
             " where e.contact_id = %s and e.kind <> all(%s) order by e.id", (cid, list(AUDIT_ONLY_KINDS))):
         has_created = has_created or e["kind"] == "created"
         by = serialize.user_ref(e["actor_id"], e["actor_name"]) if e["actor_id"] is not None else None
-        event = {"action": e["kind"], "by": by, "detail": e["detail"]}
+        event = {"action": e["kind"], "contact": person, "by": by, "detail": e["detail"]}
         if e["kind"] in CARRIES_A_PAGE:
             # Where a found detail came from (#999, #1066): the page, and whether it was written there.
             data = e["data"] or {}
@@ -403,7 +406,7 @@ def timeline(conn, contact_row, viewer=None) -> list:
         by = serialize.user_ref(imp["by_id"], imp["by_name"]) if imp and imp["by_id"] is not None else None
         items.append((contact_row["created_at"], {
             "type": "event", "at": serialize.ts(contact_row["created_at"]),
-            "event": {"action": "created", "by": by, "detail": "Imported from the workbook"}}))
+            "event": {"action": "created", "contact": person, "by": by, "detail": "Imported from the workbook"}}))
     # A stable sort on the moment, newest first (Python's sort is stable, as JavaScript's is).
     items.sort(key=lambda pair: pair[0].timestamp(), reverse=True)
     return [it for _, it in items]
