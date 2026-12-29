@@ -610,8 +610,8 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
         for r in results:
             old = have.get(_key(r["kind"], r["value"]))
             if old is not None:
-                if r["found"] and old["status"] == "shown" and old["email_status"] == "guessed" and not old["moved"]:
-                    _now_claudes(conn, old["id"], r)   # an Apollo guess Claude then found on a page
+                if old["status"] == "shown" and old["email_status"] == "guessed" and not old["moved"]:
+                    _now_claudes(conn, old["id"], r)   # an Apollo guess Claude then came up with too
                 order.append(old["id"])
                 continue
             made = conn.execute(
@@ -627,11 +627,12 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
 
 
 def _now_claudes(conn, detail_id: int, result: dict) -> None:
-    """A value Apollo only guessed, now written on a page Claude read: the kept row becomes Claude's, so it is
-    not stored twice and the page's word is what it says."""
+    """A value Apollo only guessed, which Claude then found on a page or guessed too: the kept row becomes
+    Claude's, so it is not stored twice and may fill as any result of Claude's does (never as Apollo's guess)."""
     conn.execute("update found_details set provider = 'claude', apollo_person_id = null, email_status = null,"
                  " match_confidence = null, employer_name = null, employer_domain = null, source_url = %s,"
-                 " found = true, reason = %s where id = %s", (result["source_url"], result["reason"], detail_id))
+                 " found = %s, reason = %s where id = %s",
+                 (result["source_url"], result["found"], result["reason"], detail_id))
 
 
 def _fills(row: Any) -> bool:

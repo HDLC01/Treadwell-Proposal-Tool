@@ -6,6 +6,7 @@ The box of found details, the filled mark and History say "From Apollo" with a l
 record; Use saves a confirmed value; Draft email stays blocked until the filled email is confirmed.
 """
 import json
+import re
 
 import pytest
 
@@ -75,9 +76,18 @@ def test_the_box_the_filled_mark_and_history_say_from_apollo(page, expect):
 
 
 def test_use_on_an_apollo_result_saves_it_confirmed_and_history_says_from_apollo(page, expect):
+    # Gmail answered as connected, so only the unconfirmed address can keep Draft email off.
+    page.route(re.compile(r"/api/bd/gmail(\?.*)?$"), lambda r: r.fulfill(status=200, json={"ok": True, "gmail": {
+        "available": True, "connected": True, "email": AVERY, "connected_at": "2026-11-04T09:00:00-06:00",
+        "message": None}}))
+    page.reload()
+    page.locator("#cd-title").wait_for(timeout=15000)
+    draft = page.locator(".cd-head .cd-draft")
+    expect(draft).to_have_attribute("aria-label", "Confirm the email first: Draft email to Marisa Cole")
     page.locator('#cd-find [data-act="find-use"]').click()
     line = page.locator("#cd-history li", has_text="Email found on the web")
     expect(line.locator("a.cd-tl-src")).to_have_text("From Apollo")
     expect(line).to_contain_text("Avery")
     expect(page.locator("#cd-find .cd-find-used")).to_have_count(1)
     expect(page.locator("#cd-find .cd-find-filled")).to_have_count(0)
+    expect(draft).not_to_have_class(re.compile("is-confirm-first"))

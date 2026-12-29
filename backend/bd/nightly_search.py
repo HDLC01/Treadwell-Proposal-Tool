@@ -271,14 +271,19 @@ def queue_next(conn, now: Any, owners: Any) -> dict | None:
                     ).fetchone() is not None:
         return None
     start, end = night_bounds(night, int(config.BD_NIGHTLY_SEARCH_START_HOUR))
-    if apollo.enabled():                     # Apollo's order first (#1148), outside the night's 10
+    # A run in Apollo's order whose lookup failed was Claude's search after all: it is one of the night's 10.
+    failed = conn.execute("select count(*) as n from find_runs r where r.automatic and r.apollo_queued"
+                          " and cardinality(r.wanted) > 0 and r.created_at >= %s and r.created_at < %s"
+                          " and not exists (select 1 from apollo_lookups a where a.contact_id = r.contact_id)",
+                          (start, end)).fetchone()["n"]
+    if apollo.enabled() and failed < PER_NIGHT:     # Apollo's order first (#1148), outside the night's 10
         from . import apollo_search
         contact_id = apollo_search.pick(conn, night, owners, start, end)
         if contact_id is not None:
             due = conn.execute(_DUE_ONE, {"id": contact_id, "night": night}).fetchone()
             return _queue(conn, now, contact_id, [k for k in KINDS if due["due_" + k]], by_apollo=True)
     made = conn.execute("select count(*) as n from find_runs where automatic and not apollo_queued"
-                        " and created_at >= %s and created_at < %s", (start, end)).fetchone()["n"]
+                        " and created_at >= %s and created_at < %s", (start, end)).fetchone()["n"] + failed
     if made >= PER_NIGHT:
         return None
     everyone = owners == EVERYONE

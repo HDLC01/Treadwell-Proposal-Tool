@@ -87,12 +87,15 @@ def pick(conn, night: _dt.date, owners: Any, night_start: Any, night_end: Any) -
 
 def same_company(company: Any, patterns: Any, match: Any) -> bool:
     """Apollo's current employer is the BD account: by domain when both sides have one, else by name, cleaned
-    as Likely duplicate accounts cleans it, one containing the other counting. Unknown is the same."""
+    as Likely duplicate accounts cleans it, one containing the other's whole words counting. Unknown is the
+    same."""
     ours = {p["domain"] for p in patterns if p.get("domain")}
     if ours and match["employer_domain"]:
         return match["employer_domain"] in ours
-    a, b = normalize.account_key(company), normalize.account_key(match["employer_name"])
-    return not a or not b or a in b or b in a
+    a, b = normalize.account_words(company), normalize.account_words(match["employer_name"])
+    short, long = sorted((a, b), key=len)
+    return (not short or "".join(a) == "".join(b)
+            or any(long[i:i + len(short)] == short for i in range(len(long) - len(short) + 1)))
 
 
 def step(run: Any, contact: Any, wanted: list) -> list:
@@ -135,8 +138,11 @@ def _keep(run: Any, contact: Any, wanted: list, patterns: list, match: dict) -> 
             return wanted
         if conn.execute("select 1 from contacts where id = %s for update", (contact_id,)).fetchone() is None:
             return wanted
-        if email and conn.execute("select 1 from found_details where contact_id = %s and kind = 'email'"
-                                  " and value = %s", (contact_id, email)).fetchone() is None:
+        old = detail = None
+        if email:
+            old = conn.execute("select id, found, status, provider from found_details where contact_id = %s"
+                               " and kind = 'email' and value = %s", (contact_id, email)).fetchone()
+        if email and old is None:
             detail = conn.execute(
                 "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason, provider,"
                 " apollo_person_id, email_status, match_confidence, employer_name, employer_domain, moved)"
@@ -144,6 +150,17 @@ def _keep(run: Any, contact: Any, wanted: list, patterns: list, match: dict) -> 
                 (contact_id, run_id, email, find_email.http_link(match["record_url"]), status == "verified",
                  person_id, status, match["confidence"][:40] or None,
                  match["employer_name"][:300] or None, match["employer_domain"][:300] or None, moved)).fetchone()["id"]
+        elif (old is not None and status == "verified" and not moved and old["status"] == "shown"
+              and old["provider"] == "claude"):
+            detail = old["id"]          # Claude offered it before; Apollo now verifies it, so it may fill
+            if not old["found"]:        # only a guess until now: the row becomes Apollo's
+                conn.execute(
+                    "update found_details set provider = 'apollo', found = true, reason = '', source_url = %s,"
+                    " apollo_person_id = %s, email_status = %s, match_confidence = %s, employer_name = %s,"
+                    " employer_domain = %s where id = %s",
+                    (find_email.http_link(match["record_url"]), person_id, status, match["confidence"][:40] or None,
+                     match["employer_name"][:300] or None, match["employer_domain"][:300] or None, detail))
+        if detail is not None:
             conn.execute("update apollo_lookups set email_detail_id = %s, updated_at = bd_now() where id = %s",
                          (detail, lookup))
             find_email._fill(conn, run_id, contact_id, [detail], ["email"], only={detail})

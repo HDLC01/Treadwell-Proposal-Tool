@@ -98,12 +98,17 @@ FREE_MAIL_DOMAINS = frozenset({
 })
 
 
-def account_key(name: Any) -> str:
-    """The cleaned name two BD accounts must share to be a likely pair; "" never pairs."""
+def account_words(name: Any) -> list:
+    """The words of an account name as account_key cleans them."""
     words = [SHORT_FORMS.get(w, w) for w in normalize_company(name).split(" ") if w and w != "and"]
     while len(words) > 1 and words[-1] in ACCOUNT_ENDINGS:
         words.pop()
-    return "".join(words)
+    return words
+
+
+def account_key(name: Any) -> str:
+    """The cleaned name two BD accounts must share to be a likely pair; "" never pairs."""
+    return "".join(account_words(name))
 
 
 def email_domain(email: Any) -> str | None:

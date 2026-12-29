@@ -213,6 +213,9 @@ def test_a_person_apollo_puts_at_another_company_is_never_filled_or_offered(fake
     ([], "ACME Builders, LLC", "", True),
     ([], "", "", True),
     ([], "Northwind Example Co", "", False),
+    ([], "Acme Build", "", False),                              # part of a word is not the company
+    ([], "Me Builders", "", False),                             # nor across the words run together
+    ([], "AcmeBuilders", "", True),
     (["acme.example.com"], "Acme Holdings", "acme.example.com", True),
     (["acme.example.com"], "Acme Builders", "northwind.example.com", False),
 ])
@@ -269,6 +272,47 @@ def test_an_apollo_failure_skips_apollo_that_night_and_claude_carries_on(fake, n
     [run] = auto_runs(bd_db, DANA)
     assert run["state"] == "done" and run["wanted"] == ["email"]
     assert lookups(bd_db) == [] and queue(night) is None
+
+
+def test_failed_apollo_runs_count_in_the_nights_ten(fake, night, bd_db, monkeypatch):
+    for cid in (HAL, DANA, PRIYA):
+        name(bd_db, cid, "Verified")
+    blank(bd_db, "email", 23)
+    fake.fail = 500                                              # a bad key or an outage
+    monkeypatch.setattr(nightly_search, "PER_NIGHT", 2)
+    claude = FakeClaude(NOTHING)
+    assert [one_search(night, claude), one_search(night, claude)] == [HAL, DANA]
+    assert queue(night) is None and len(claude.calls) == 2
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["on-a-page", "a-guess"])
+def test_an_email_claude_offered_before_fills_once_apollo_verifies_it(fake, night, bd_db, found):
+    name(bd_db, DANA, "Verified")
+    value = "dana.verified@prairieridgebuildersllc.example.com"
+    bd_db.execute("update bd.contacts set email = null where company_id = (select company_id from bd.contacts"
+                  " where id = %s)", (DANA,))
+    bd_db.execute("insert into bd.find_runs (contact_id, state, started_at, finished_at)"
+                  " values (%s, 'done', bd.bd_now(), bd.bd_now())", (DANA,))
+    bd_db.execute("insert into bd.found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                  " select %s, max(id), 'email', %s, %s, %s, '' from bd.find_runs",
+                  (DANA, value, "https://prairieridge.example.com/team" if found else None, found))
+    one_search(night, FakeClaude(NOTHING))
+    assert contact_row(bd_db, DANA)["email"] == value
+    assert details(bd_db, DANA) == [("email", value, "filled")]
+    [d] = bd_db.execute("select * from bd.found_details where contact_id = %s", (DANA,)).fetchall()
+    assert (d["provider"], d["found"]) == ("claude" if found else "apollo", True)   # a page's word is kept
+    assert lookups(bd_db)[0]["email_detail_id"] == d["id"]
+
+
+def test_a_guess_both_apollo_and_claude_make_fills_as_claudes(fake, night, bd_db):
+    name(bd_db, DANA, "Guessed")
+    bd_db.execute("update bd.contacts set email = null where company_id = (select company_id from bd.contacts"
+                  " where id = %s)", (DANA,))
+    value = "dana.guessed@prairieridgebuildersllc.example.com"
+    guess = dict(page_email(value), found=False, source_url="")
+    one_search(night, FakeClaude({"results": [guess]}))
+    assert contact_row(bd_db, DANA)["email"] == value
+    assert details(bd_db, DANA) == [("email", value, "filled")] and apollo_details(bd_db, DANA) == []
 
 
 def test_apollos_email_is_kept_when_claude_then_fails(fake, night, bd_db):
