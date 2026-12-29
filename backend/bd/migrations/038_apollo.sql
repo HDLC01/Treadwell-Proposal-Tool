@@ -17,6 +17,7 @@ set local search_path = bd, pg_catalog;
 --     An Apollo row's source_url is the Apollo person record link, under 018's check.
 --   * find_runs.apollo_queued: true for a run queued by Apollo's order. It does not count in the Nightly
 --     search's 10 a night, and only such a run may carry an empty `wanted` (Claude is asked for nothing).
+--     Such a run always says `wanted`: null means every empty field (034), the opposite of nothing.
 --   * apollo_lookups: one row per Apollo lookup, and the tool's own credit count. `night` is the Central date;
 --     the week's and the month's spend are sums over it. credits_charged is null until the answer settles
 --     the cost; until then the reserved credits count. came_back holds fixed words only. A phone arrives
@@ -70,7 +71,7 @@ alter table find_runs
   drop constraint if exists find_runs_apollo_queued_automatic_check,
   drop constraint if exists find_runs_wanted_check;
 alter table find_runs
-  add constraint find_runs_apollo_queued_automatic_check check (not apollo_queued or automatic),
+  add constraint find_runs_apollo_queued_automatic_check check (not apollo_queued or (automatic and wanted is not null)),
   add constraint find_runs_wanted_check check (
     wanted is null or (automatic and (cardinality(wanted) > 0 or apollo_queued)
                        and wanted <@ array['email', 'phone']::text[]));

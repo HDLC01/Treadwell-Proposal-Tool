@@ -165,6 +165,7 @@ def test_found_details_refuses(fresh_db, extra):
 @pytest.mark.parametrize("automatic, apollo_queued, wanted, allowed", [
     (True, True, [], True),                # Apollo's order queued it: Claude may be asked for nothing
     (True, True, ["email"], True),
+    (True, True, None, False),             # null means "ask for every empty field" (034): say [] for nothing
     (True, False, [], False),              # the Nightly search's own run still names a field
     (True, True, ["fax"], False),
     (False, True, None, False),            # only an automatic run is queued by Apollo's order
