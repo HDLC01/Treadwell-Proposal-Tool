@@ -404,6 +404,8 @@ def timeline(conn, contact_row, viewer=None) -> list:
             data = e["data"] or {}
             event["source_url"] = data.get("source_url")
             event["found"] = data.get("found") is True
+            if data.get("provider") == "apollo":
+                event["provider"] = "apollo"
         items.append((e["at"], {"type": "event", "at": serialize.ts(e["at"]), "event": event}))
     if contact_row["source"] == "workbook" and contact_row.get("created_at") is not None and not has_created:
         imp = conn.execute(

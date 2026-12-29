@@ -93,6 +93,11 @@ guessed). When a person pressed Find email while the automatic run was open (fin
 settled question 4), nothing is filled: the person was watching for the results and picks with Use. No press can set
 that mark since #1103; the column and its old values stay, and the fill still reads them.
 
+APOLLO FIRST (#1148, bd/apollo_search.py). On a run Apollo's order queued (find_runs.apollo_queued), run_one asks
+Apollo for the email before Claude, keeps what it answers, fills a verified one at the same company (_fill with
+`only`), and cuts find_runs.wanted to what Claude is still asked (possibly nothing). An Apollo result is a found
+detail with provider 'apollo'; a guessed one never fills, and a moved one is never listed or filled.
+
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
 """
@@ -483,7 +488,8 @@ def _detail(row: Any, field: Any = None) -> dict:
     return {"id": row["id"], "run_id": row["run_id"], "kind": row["kind"], "value": row["value"],
             "source_url": row["source_url"], "found": bool(row["found"]), "reason": row["reason"],
             "status": row["status"], "created_at": serialize.ts(row["created_at"]),
-            "unconfirmed": row["status"] == "filled" and field is not None and row["value"] == field}
+            "unconfirmed": row["status"] == "filled" and field is not None and row["value"] == field,
+            **_from(row)}
 
 
 def state(conn, contact_id: int) -> dict:
@@ -503,7 +509,7 @@ def state(conn, contact_id: int) -> dict:
                         " order by id desc limit 1", (contact_id,)).fetchone()
     day = bizdate.biz_date(done["finished_at"]) if done else None
     details = conn.execute("select * from found_details where contact_id = %s and status <> 'not_them'"
-                           " order by id", (contact_id,)).fetchall()
+                           " and not moved order by id", (contact_id,)).fetchall()
     own = conn.execute("select lower(btrim(c.email)) as email, c.phone_e164 as phone, "
                        + serialize.results_waiting_sql("c", "email") + " as rw_email, "
                        + serialize.results_waiting_sql("c", "phone") + " as rw_phone"
@@ -560,7 +566,7 @@ def _take(conn) -> Any:
     run = conn.execute(
         "update find_runs set state = 'running', started_at = bd_now() where id = ("
         " select id from find_runs where state = 'queued' order by id limit 1 for update skip locked)"
-        " returning id, contact_id, wanted").fetchone()
+        " returning id, contact_id, wanted, apollo_queued, created_at").fetchone()
     if run is None:
         return None
     contact = conn.execute(
@@ -598,11 +604,14 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
         # Every value kept before, of any status: a Not them one is dropped again here (#999), a used or
         # shown one keeps its row and its status.
         have = {_key(r["kind"], r["value"]): r for r in conn.execute(
-            "select id, kind, value, status from found_details where contact_id = %s", (contact_id,)).fetchall()}
+            "select id, kind, value, status, email_status, moved from found_details where contact_id = %s",
+            (contact_id,)).fetchall()}
         kept, order = 0, []
         for r in results:
             old = have.get(_key(r["kind"], r["value"]))
             if old is not None:
+                if r["found"] and old["status"] == "shown" and old["email_status"] == "guessed" and not old["moved"]:
+                    _now_claudes(conn, old["id"], r)   # an Apollo guess Claude then found on a page
                 order.append(old["id"])
                 continue
             made = conn.execute(
@@ -615,6 +624,19 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
         if fill:
             _fill(conn, run_id, contact_id, order, still["wanted"])
         return kept
+
+
+def _now_claudes(conn, detail_id: int, result: dict) -> None:
+    """A value Apollo only guessed, now written on a page Claude read: the kept row becomes Claude's, so it is
+    not stored twice and the page's word is what it says."""
+    conn.execute("update found_details set provider = 'claude', apollo_person_id = null, email_status = null,"
+                 " match_confidence = null, employer_name = null, employer_domain = null, source_url = %s,"
+                 " found = true, reason = %s where id = %s", (result["source_url"], result["reason"], detail_id))
+
+
+def _fills(row: Any) -> bool:
+    """Of Apollo's results only a verified email at the same company may fill (#1148): never a guess."""
+    return row["provider"] != "apollo" or (row["kind"] == "email" and row["email_status"] == "verified")
 
 
 def _skipped(conn, contact: Any, row: Any) -> bool:
@@ -647,18 +669,20 @@ def _own_line(text: str) -> bool:
     return False
 
 
-def _fill(conn, run_id: int, contact_id: int, order: list, queued_for: Any = None) -> None:
+def _fill(conn, run_id: int, contact_id: int, order: list, queued_for: Any = None, only: Any = None) -> None:
     """The Nightly search's fill (see THE NIGHTLY SEARCH'S FILL above), inside _keep's transaction, the contact
     already locked. `order` is this run's results' found detail ids, in Claude's order. `queued_for` is the run's
     find_runs.wanted (#1105): only those fields are filled, so a field with results waiting keeps them for a person
-    to pick; None (a run from before #1105) fills every empty field."""
+    to pick; None (a run from before #1105) fills every empty field. `only` (Apollo's step) limits the candidates
+    to those found detail ids."""
     contact = conn.execute(
         "select c.id, c.company_id, c.email, c.phone, c.duplicate_of, co.archived_at from contacts c"
         " left join companies co on co.id = c.company_id where c.id = %s", (contact_id,)).fetchone()
     if contact is None or contact["archived_at"] is not None or contact["duplicate_of"] is not None:
         return                                          # archived or flagged while Claude searched: never filled
     shown = conn.execute("select * from found_details where contact_id = %s and status = 'shown'"
-                         " and kind in ('email', 'phone') order by id", (contact_id,)).fetchall()
+                         " and kind in ('email', 'phone') and not moved order by id", (contact_id,)).fetchall()
+    shown = [r for r in shown if _fills(r) and (only is None or r["id"] in only)]
     rank = {did: i for i, did in enumerate(order)}
     shown = sorted(shown, key=lambda r: (rank.get(r["id"], len(rank)), r["id"]))
     for kind in ("email", "phone"):
@@ -692,6 +716,10 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
     run, contact, not_them, patterns = taken
     run_id, contact_id = run["id"], run["contact_id"]
     wanted = wanted_fields(contact, run["wanted"])
+    if run["apollo_queued"]:                                   # Apollo first (#1148); Claude for what is left
+        from . import apollo_search                            # it imports this module
+        wanted = apollo_search.step(run, contact, wanted)
+        patterns = patterns if "email" in wanted else []
     if not wanted:
         # Erased, or the details it was queued for typed in while the run waited: nothing to look for.
         _finish(run_id, None)
@@ -747,7 +775,7 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
     already holds another value is 409 (fields.replace says what it holds) unless `replace` is True."""
     contact, detail = _takeable(conn, contact_id, detail_id)
     kind = detail["kind"]
-    if kind not in USED_EVENT:
+    if kind not in USED_EVENT or detail["moved"]:
         raise errors.conflict(NOT_USABLE)
     if detail["status"] == "used":
         raise errors.conflict(ALREADY_USED)
@@ -774,7 +802,7 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
     _mark(conn, user, detail_id, "used")
     log_event(conn, USED_EVENT[kind], actor=user, contact_id=contact_id, detail=new,
               data={"found_detail_id": detail_id, "value": detail["value"], "source_url": detail["source_url"],
-                    "found": bool(detail["found"]), "replaced": current or None})
+                    "found": bool(detail["found"]), "replaced": current or None, **_from(detail)})
     return dups
 
 
@@ -842,9 +870,14 @@ def _unconfirmed_detail(conn, contact_id: int, detail_id: int) -> tuple:
     return contact, detail
 
 
+def _from(detail: Any) -> dict:
+    """{"provider": "apollo"} on an Apollo result (the page says "From Apollo"); nothing on Claude's."""
+    return {"provider": "apollo"} if detail["provider"] == "apollo" else {}
+
+
 def _line_data(detail: Any) -> dict:
     return {"found_detail_id": detail["id"], "value": detail["value"], "source_url": detail["source_url"],
-            "found": bool(detail["found"])}
+            "found": bool(detail["found"]), **_from(detail)}
 
 
 def _shown(detail: Any) -> str:
