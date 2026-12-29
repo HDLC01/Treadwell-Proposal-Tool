@@ -40,9 +40,9 @@ MAINTENANCE_ONLY_ACCOUNT = 17
 # Every BD table, children before parents, so plain DELETEs never trip a foreign key.
 # bd.schema_migrations is never touched.
 APP_TABLES = ("return_weeks", "no_answer_emails", "potential_contacts", "apollo_lookups", "apollo_catch_up",
-              "apollo_state", "found_details", "find_runs", "events", "tasks", "task_batches", "followup_drafts",
-              "ai_recommendations", "integration_events", "unmatched_calls", "candidates", "call_intents", "call_checks", "call_summary_runs",
-              "call_recordings", "interactions",
+              "apollo_state", "found_details", "find_runs", "events", "tasks", "task_batches",
+              "followup_drafts", "ai_recommendations", "integration_events", "unmatched_calls", "candidates",
+              "call_intents", "call_checks", "call_summary_runs", "call_recordings", "interactions",
               "contacts", "account_pairs_kept", "companies", "imports", "settings", "recorder_keys",
               "gmail_connect_states", "gmail_connections", "users")
 IDENTITY_TABLES = ("users", "companies", "contacts", "interactions", "task_batches", "tasks",
