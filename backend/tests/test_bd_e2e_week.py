@@ -254,9 +254,10 @@ def pin_on_its_own_list(env, *cids, reasons=("No follow-up logged yet", "Never c
 
 
 def history(pg, cid):
-    """The contact's logged interactions, newest first, from the interactions route."""
+    """The contact's own logged interactions, newest first, from the interactions route (which answers for
+    the whole account, #1176)."""
     items = api(pg, "/api/bd/contacts/%d/interactions" % cid)["items"]
-    return [x["interaction"] for x in items if x["type"] == "interaction"]
+    return [x["interaction"] for x in items if x["type"] == "interaction" and x["interaction"]["contact_id"] == cid]
 
 
 # ── the week as the seed makes it ───────────────────────────────────────────────────────────────

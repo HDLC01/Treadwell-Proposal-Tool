@@ -232,7 +232,10 @@ Used inside tasks and lists that need just enough to act (call button, chips):
 ### Interaction
 
 Every call, voicemail, meeting, email, text, note and hosted event. The contact timeline is these,
-newest first.
+newest first, for everyone at the account (Company history, "Interactions" below).
+
+Each one is stored with its **recorded company**: the company its person was at when it was saved
+(migration 037). Editing it or moving the person never changes it. It is not part of the object.
 
 ```json
 {
@@ -1426,7 +1429,16 @@ build as the Friday worker (the carry-over first, #1012). A week that already ha
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
 "interaction": Interaction } | { "type": "event", "at", "event": { "action", "contact", "by": UserRef|null,
 "detail" } }] }`. An event's `contact` is its person, the same `{ "id", "name", "company": { "id", "name" } }`
-an Interaction carries in `contact` (#1174); today it is always the contact asked for. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
+an Interaction carries in `contact` (#1174).
+
+**Company history** (#1176): the interactions are every one recorded at the contact's company family (the
+company plus every Merged account merged into it, directly or through another), with anyone there, BD and
+maintenance people alike, plus the contact's own whatever company they are recorded at (a previous company, or
+none after a company delete). Events are the contact's own only. Each Interaction's `contact` says whose it is,
+and its `company` is that person's current company as everywhere else: the recorded company is never sent, it
+only chooses which entries come back. A page that wants one person's entries filters on `contact.id`.
+
+A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
 follow-up drafts", below): a quiet line, never a touch. An `email_found` or `phone_found` event (#999) is
 a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
 `detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries

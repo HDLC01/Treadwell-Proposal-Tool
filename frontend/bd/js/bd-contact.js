@@ -255,6 +255,12 @@
   function personOf(i) { return (i && i.contact) || S.c; }
   function entryFirst(i) { return BD.firstName(personOf(i).name) || "them"; }
   function ownEntry(i) { return Number(personOf(i).id) === Number(S.c.id); }
+  /** The Name tag on a History line (#1176, GLOSSARY.md "Name tag"): plain for the page's own person, one
+   *  colour for anyone else at the account. */
+  function nameTag(i) {
+    return '<span class="cd-nametag' + (ownEntry(i) ? "" : " is-other") + '">' +
+      esc(personOf(i).name) + "</span>";
+  }
   function archived() { return !!(S.c && S.c.archived_at); }
   /** The person's company, from GET's `account` (falls back to the contact's company ref). */
   function companyName() { return (S.account && S.account.name) || (S.c && S.c.company && S.c.company.name) || "this company"; }
@@ -1343,7 +1349,7 @@
     var words = kindWord(i) + ", " + when.join(", ");
     return '<li class="tl-item cd-tl-item" data-row="' + n + '" data-interaction="' + esc(i.id) + '">' +
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
-      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
+      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + nameTag(i) + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
       (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>"
         : (i.check && i.check.redoing ? '<p class="cd-tl-note" data-redoing>Claude is writing a new summary.</p>' : "")))) +
@@ -1764,7 +1770,7 @@
     if (SETTLED_EVENT[e.action]) text = settledWords(e, by);
     return '<li class="tl-item cd-tl-item is-event" data-row="' + n + '">' +
       '<span class="cd-tl-ico" aria-hidden="true">' + ico(m[1], 20) + "</span>" +
-      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span></span>" +
+      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span>" + nameTag(e) + "</span>" +
       '<span class="cd-tl-when">' + esc(dayWord(it.at)) + "</span></div>" +
       (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (PAGE_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
   }

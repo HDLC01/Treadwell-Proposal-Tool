@@ -453,8 +453,13 @@
         BDApi.get(BDApi.path("contacts", id, "interactions")),
       ]).then(function (rs) {
         var a = rs[0] || {}, b = rs[1] || {};
+        // The History route answers for the whole account (#1176); This Week reads this person's own.
+        var own = (b.items || []).filter(function (x) {
+          var who = (x.interaction || x.event || {}).contact;
+          return !who || String(who.id) === String(id);
+        });
         S.details[id] = { contact: a.contact || null, pending: a.pending_recommendation || null,
-          missed: a.missed_call || null, timeline: b.items || [] };
+          missed: a.missed_call || null, timeline: own };
       }, function () {
         S.details[id] = { contact: null, pending: null, missed: null, timeline: [], failed: true };
       });
