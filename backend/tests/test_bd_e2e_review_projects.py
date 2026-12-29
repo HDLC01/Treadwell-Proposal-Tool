@@ -196,6 +196,55 @@ def test_each_box_has_a_heading_that_names_it(page_as, expect):
     expect(box(pg, SHOP_HEAD).locator("h2")).to_have_text("Shop Floor")
 
 
+OXBLOOD = "rgb(158, 0, 31)"     # --bd-link, #9e001f
+
+
+def _style(loc, *props):
+    return loc.evaluate("(el, ps) => { const s = getComputedStyle(el); return ps.map(p => s.getPropertyValue(p)); }",
+                        list(props))
+
+
+def _contrast(fg, bg):
+    def lum(rgb):
+        def ch(c):
+            c = c / 255
+            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        r, g, b = (ch(int(x)) for x in rgb.split("(")[1].rstrip(")").split(",")[:3])
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_a_box_heads_project_name_is_oxblood_so_it_stands_apart_from_the_people(page_as, expect):
+    """Hanz 2026-12-28 (#1022): the project name reads as the box's title, in the app's oxblood, so it is
+    easy to tell which project each person came from. Only the name (and its scope) changes."""
+    _, pg = page_as()
+    for b in pg.locator("#rv-body .rv-proj").all():
+        h = b.locator(".rv-proj-name")
+        color, weight, line_, cursor = _style(h, "color", "font-weight", "text-decoration-line", "cursor")
+        assert color == OXBLOOD, color
+        assert int(weight) >= 600, weight
+        assert line_ == "none" and cursor != "pointer", "a title, not a link"
+        assert h.locator("a").count() == 0
+        bg = _style(b, "background-color")[0]
+        assert _contrast(color, bg) >= 4.5, (color, bg)
+        # the people's names, the money and the date keep their own colours
+        for other in (".rv-name", ".rv-money", ".rv-date"):
+            for el in b.locator(other).all():
+                assert _style(el, "color")[0] != OXBLOOD, other
+    scope = box(pg, WAREHOUSE_HEAD).locator(".rv-scope")
+    expect(scope).to_have_text("· Office")
+    assert _style(scope, "color")[0] == OXBLOOD, "the scope reads in the name's colour"
+    shot(pg, "review-projects-oxblood-names-desktop.png")
+
+
+def test_an_untitled_project_heads_its_box_in_the_same_oxblood(page_as, expect):
+    _, pg = page_as(rows=[line(MIA, "2026-10-16T14:30:00+00:00", "p-9", "", name="Mia Thornton")])
+    h = pg.locator("#rv-body .rv-proj .rv-proj-name")
+    expect(h).to_have_text("Untitled project")
+    assert _style(h, "color")[0] == OXBLOOD
+
+
 def test_a_person_under_a_box_shows_their_details_and_no_longer_repeats_their_proposals(page_as, expect):
     _, pg = page_as()
     mia = person(box(pg, WAREHOUSE_HEAD), MIA)
@@ -466,6 +515,8 @@ def test_a_decided_person_with_no_proposal_on_record_shows_in_a_last_box(env, pa
     show(pg, expect, "not_a_bd_contact")
     assert box_names(pg) == [(LOBBY_HEAD, ["No name yet"]), (ANNEX_HEAD, ["No name yet"]),
                              ("No proposal on record", ["Old Lead"])]
+    none = pg.locator("#rv-body .rv-proj-name", has_text="No proposal on record")
+    assert _style(none, "color")[0] != OXBLOOD, "not a project's name, so it is not dressed as one"
     pg.click('#rv-pipes [data-pipe="gc"]')
     assert [h for h, _ in box_names(pg)] == [ANNEX_HEAD], "no pipeline, so not on Direct or GC"
 

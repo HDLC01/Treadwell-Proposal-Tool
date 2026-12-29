@@ -134,8 +134,9 @@
           : '<p class="cd-tl-note" data-chk-summary>' + esc(noSummaryWords(i)) + "</p>");
       var coming = c.summary_coming || (!i.transcript && !!(i.recording && !i.recording.transcribed_at));
       var step = part === "step" && held ? '<div class="cd-check-stepedit" data-chk-step-editor></div>'
+        // The day Accept gives it: a day already past becomes today (call_summary.accept), so none is shown here.
         : (held ? '<p class="cd-check-step" data-chk-step>' + esc(held.action) +
-          (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, o.today)) + "</span>" : "") + "</p>"
+          (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(o.today && held.due_date < o.today ? o.today : held.due_date, o.today)) + "</span>" : "") + "</p>"
           : '<p class="cd-tl-note" data-chk-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>");
       var tx = !i.transcript ? "" : head("transcript", !part) + (part === "transcript" ? textEditor("transcript") : transcriptHTML());
       var me = o.me || {};
