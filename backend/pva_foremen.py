@@ -32,13 +32,14 @@ latest bar naming one of the tied Foremen (latest last day, then latest start; d
 are matched ignoring capitals and extra spaces; the row shows the spelling used most on the
 calendar read (decision 4), of equal counts the first in sort order.
 
-THE BUDGET. The job's Budget is its allowance (pva_allowance), by the same rules as Plan vs Actual's. A job Plan vs
-Actual lists takes its row's budget; the others are set by pva_allowance.apply's `extra` (needs_budget
-says which), after Plan vs Actual's rows, and are never handed to pva_claude: the Foremen jobs'
-budget lookup asks Claude nothing (decision 17). An admin's confirmed link counts on the next GET.
-A job left out for no Budget carries its budget and Work type, so an admin confirms or picks its
-estimate from the Foremen tab with Plan vs Actual's own confirm (#953, decision 6): the budget-link
-route, admin-only, which answers with these figures worked out again.
+THE BUDGET. The job's Budget is its allowance (pva_allowance), by the same rules as Plan vs
+Actual's. A job Plan vs Actual lists takes its row's budget; the others are set by
+pva_allowance.apply's `extra` (needs_budget says which), after Plan vs Actual's rows, and are never
+handed to pva_claude: the Foremen jobs' budget lookup asks Claude nothing (decision 17). An admin's
+confirmed link counts on the next GET. A job left out for no Budget carries its budget and Work
+type, so an admin confirms or picks its estimate from the Foremen tab with Plan vs Actual's own
+confirm (#953, decision 6): the budget-link route, admin-only, which answers with these figures
+worked out again.
 """
 from __future__ import annotations
 

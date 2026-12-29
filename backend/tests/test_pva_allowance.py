@@ -6,6 +6,8 @@ import pva_allowance
 import pva_alerts
 import pva_foremen
 import pva_snapshots
+from test_pva_budget import drafts, estimate  # noqa: F401
+from test_raken_actuals import JOB, _clean, by_key, client, get, google  # noqa: F401
 
 
 def row(**budget):
@@ -54,3 +56,10 @@ def test_the_foremen_figures_receive_each_jobs_source():
     out = pva_foremen.figures([job], [], side)
     assert out["jobs"][0]["budget_hours"] == 100
     assert out["budget_sources"] == {"job:26.050": "estimate"}
+
+
+def test_the_pages_response_carries_each_rows_source(client, google, drafts):
+    """The Download is built from these rows."""
+    google.events = [JOB]
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 160)]
+    assert by_key(get(client))["job:26.501"]["budget_source"] == "estimate"

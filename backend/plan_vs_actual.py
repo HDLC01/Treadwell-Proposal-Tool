@@ -163,14 +163,14 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
-    never called from a GET. Each row's allowance (#877, #1163, pva_allowance) is set first, whatever the state of Raken; the Raken side reads it back. `numbers`
-    are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
-    built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
-    a Punch the window would have listed, `punch_alone_left_out` how many Punches that match no
-    job, and `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen
-    figures' candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from
-    them, beside the rows, from the same budget rules and kept Raken reads, and never changes a
-    row."""
+    never called from a GET. Each row's allowance (#877, #1163, pva_allowance) is set first,
+    whatever the state of Raken; the Raken side reads it back. `numbers` are the Job numbers of
+    every job read from the calendar; `hours` the hours a day the rows were built with
+    (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with a Punch
+    the window would have listed, `punch_alone_left_out` how many Punches that match no job, and
+    `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen figures'
+    candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from them,
+    beside the rows, from the same budget rules and kept Raken reads, and never changes a row."""
     first, last = read_window(today)
     numbers = list(numbers)
     foremen_jobs = list(foremen_jobs)

@@ -1135,12 +1135,13 @@ def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optiona
 
 def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     """A linked row's Budget pair (#877, #878): Budgeted hours are the row's allowance
-    (pva_allowance.of): shown; none; or not read (also when the row carries no budget at all). Projected total hours are Treadwell's own (projected_total), with or without a budget;
-    Projected additional hours = Projected - Actual, the hours still to come (the days ahead and
-    the days not read), so the row reads Actual + additional = Projected total; None with no
-    projection. Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown.
-    `through` is the Raken read's last day. Every day ahead and not read counts at its bar's
-    Crew size, from the calendar alone (#945)."""
+    (pva_allowance.of): shown; none; or not read (also when the row carries no budget at all).
+    Projected total hours are Treadwell's own (projected_total), with or without a budget; Projected
+    additional hours = Projected - Actual, the hours still to come (the days ahead and the days not
+    read), so the row reads Actual + additional = Projected total; None with no projection.
+    Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
+    the Raken read's last day. Every day ahead and not read counts at its bar's Crew size, from the
+    calendar alone (#945)."""
     allowance = pva_allowance.of(row)
     hours = _number(allowance.hours)
     not_read = _planned_not_read(row, through)
