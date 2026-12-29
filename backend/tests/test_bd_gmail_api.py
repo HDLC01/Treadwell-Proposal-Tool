@@ -715,7 +715,7 @@ def test_a_call_that_is_not_one_of_this_contacts_saves_as_a_check_in(on, bd_as_u
     row = bd_db.execute("select contact_id, data from bd.events where kind = 'email_drafted'"
                         " order by id desc limit 1").fetchone()
     assert row["contact_id"] == DANA and row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571",
-                                                    "company_id": 10}
+                                                       "company_id": 10}
 
 
 def test_kept_words_from_a_call_deleted_since_the_preview_still_save(on, bd_as_user, bd_client, bd_db):
