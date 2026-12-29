@@ -8,7 +8,7 @@ checks, and making a contact (#808).
     cs.insert_company(conn, name, city=None, industry=None) -> the same, always a new row
     cs.live_company(conn, normalized_name) -> the account a person with that company name joins, or None
     cs.company_by_id(conn, id) -> the account a person given that id joins (404 when unknown)
-    cs.lock_companies(conn, ids) -> {id: row}, locked FOR UPDATE in id order (404 when one is unknown)
+    cs.lock_companies(conn, ids) -> {id: row}, locked FOR NO KEY UPDATE in id order (404 when one is unknown)
     cs.create_contact(conn, actor, body, source="manual") -> (Contact dict, possible_duplicates)
     cs.erase_contact(conn, contact_id) -> the ids of their unused Call clicks (#853, delete for good)
     cs.merged_family(conn, id) -> [id, the ids of the accounts merged into it] (#904)
@@ -259,13 +259,17 @@ def _accounts_named(conn, normalized_name: str) -> list:
 
 
 def lock_companies(conn, ids) -> dict:
-    """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
+    """Lock these companies FOR NO KEY UPDATE, in id order (so two callers never wait on each other in a
     ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, archived_at}. 404 when
     one does not exist. A company move and a merge, Undo or Keep separate (#810, #811) take it first, and so does
-    marking a Primary contact (#1015)."""
+    marking a Primary contact (#1015).
+
+    NO KEY: a logged entry's insert takes a key share on the company (interactions.company_id, 037) while it holds
+    its person FOR UPDATE; a full FOR UPDATE here would deadlock with it when the holder then moves or locks that
+    person. Everything else this lock keeps out (moves, merges, a FOR SHARE read) still waits."""
     want = sorted(set(ids))
     rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, archived_at"
-                        " from companies where id = any(%s) order by id for update",
+                        " from companies where id = any(%s) order by id for no key update",
                         (want,)).fetchall()
     if len(rows) != len(want):
         raise errors.not_found(COMPANY_NOT_FOUND)
