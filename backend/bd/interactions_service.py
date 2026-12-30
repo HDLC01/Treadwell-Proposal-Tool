@@ -40,7 +40,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, contacts_service, serialize
 from .events import AUDIT_ONLY_KINDS, CARRIES_A_PAGE, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
@@ -371,18 +371,24 @@ def delete_interaction(conn, interaction_id) -> bool:
 
 # ── the contact timeline ─────────────────────────────────────────────────────────────────────
 def timeline(conn, contact_row, viewer=None) -> list:
-    """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): every
-    interaction, every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
+    """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): Company history
+    (#1176), which is every interaction stamped with the person's company family
+    (contacts_service.merged_family) and the person's own whatever company they are stamped with; every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
     for a workbook contact with no logged
     "created" event, a synthetic "created ... Imported from the workbook" event at its created_at
     by whoever ran the latest import. Ties keep that order (interactions, events, created). `viewer` is the
     signed-in user: a Recorded call's `check` says whether they may check it (#1096). Every event carries
     its person as `contact` (serialize.contact_ref), so contact_row also has name, company_id and
-    company_name (#1174)."""
+    company_name (#1174). The recorded company (interactions.company_id) only chooses the entries: each
+    one's `contact.company` is still its person's current company."""
     cid = contact_row["id"]
     person = serialize.contact_ref(contact_row)
     items = []
-    for r in conn.execute(serialize.INTERACTION_SELECT + " where i.contact_id = %s order by i.id", (cid,)):
+    family = contacts_service.merged_family(conn, contact_row["company_id"])
+    # The two halves are read apart, each by its own index (interactions_company_idx, interactions_contact_idx).
+    for r in conn.execute(serialize.INTERACTION_SELECT +
+                          " where i.id = any(array(select id from interactions where company_id = any(%s)"
+                          " union select id from interactions where contact_id = %s)) order by i.id", (family, cid)):
         items.append((r["occurred_at"], {"type": "interaction", "at": serialize.ts(r["occurred_at"]),
                                          "interaction": serialize.interaction(r, viewer)}))
     has_created = False
