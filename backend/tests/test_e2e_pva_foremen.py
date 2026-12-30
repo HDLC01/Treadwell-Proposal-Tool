@@ -122,7 +122,7 @@ def visible_panels(pg):
 
 def foremen_rows(pg):
     """Each Foreman row as its cells' text: [name and jobs (or, with one job, name and that
-    job), Budget, Actual hours, Hours under, % under]."""
+    job), Budgeted hours, Actual hours, Hours under, % under]."""
     return pg.eval_on_selector_all(
         "#fm-table tbody .fm-row",
         "rows => rows.map(r => [r.cells[0].innerText.replace(/\\s+/g, ' ').trim()]"
@@ -235,7 +235,7 @@ def test_this_year_shows_each_foreman_by_percent_under_with_their_jobs_and_units
         ["26.801 Example Job 801", "Tue, Nov 10, 2026", "100 h", "90 h", "10 h", "10%"],
     ]
     heads = [t.strip().lower() for t in pg.locator("#fm-table thead th").all_inner_texts()]
-    assert heads == ["foreman and job", "deadline", "budget", "actual hours", "hours under",
+    assert heads == ["foreman and job", "deadline", "budgeted hours", "actual hours", "hours under",
                      "% under"]
     assert pg.inner_text("#fm-asof").startswith("Raken as of Nov 18")
     assert p.errors == []
@@ -366,11 +366,11 @@ def test_a_one_job_foreman_is_one_row_and_a_two_job_foreman_a_total_row_and_a_ro
     pat = pg.locator("#fm-table tbody tr.fm-sum").first
     assert pat.locator("th").inner_text().split("\n") == ["Pat", "2 jobs"]
     assert pat.locator("td").first.inner_text().strip() == "", "the total row has no Deadline"
-    # Bold Budget and Actual hours mark a total row. A one-job row has them in regular weight,
+    # Bold Budgeted hours and Actual hours mark a total row. A one-job row has them in regular weight,
     # with only its % under (and the green Hours under number) bold.
     weights = """r => Array.from(r.cells).slice(2).map(c =>
         parseInt(getComputedStyle(c.querySelector('b') || c).fontWeight, 10))"""
-    sam_w = sam.evaluate(weights)          # Budget, Actual hours, Hours under, % under
+    sam_w = sam.evaluate(weights)          # Budgeted hours, Actual hours, Hours under, % under
     pat_w = pat.evaluate(weights)
     assert sam_w[0] < 600 and sam_w[1] < 600, sam_w
     assert sam_w[2] >= 700 and sam_w[3] >= 600, sam_w
@@ -402,7 +402,7 @@ def test_hours_under_is_a_bar_of_the_budget_filled_with_the_actual_hours_and_a_k
     # The key above the table, in words.
     assert pg.is_visible("#fm-key")
     assert [t.strip() for t in pg.locator("#fm-key li").all_inner_texts()] == [
-        "Actual hours", "Hours under", "The whole bar is the Budget"]
+        "Actual hours", "Hours under", "The whole bar is the Budgeted hours"]
     assert pg.locator("#fm-key [aria-hidden='true']").count() == 2
     assert p.errors == []
 
@@ -427,8 +427,8 @@ def test_at_phone_width_each_foreman_is_a_card_with_its_bar_and_figures(open_tab
     got = cards(pg)
     assert [c[0] for c in got] == ["Sam", "Pat", "Lee"], "the same order as the table"
     assert got[0] == ["Sam", "40% under", "26.805 Example Job 805", "Deadline Fri, Feb 20, 2026",
-                      "120 h under", "Budget", "300 h", "Actual hours", "180 h"]
-    assert got[1][:7] == ["Pat", "37% under", "2 jobs", "410 h under", "Budget", "1,100 h",
+                      "120 h under", "Budgeted hours", "300 h", "Actual hours", "180 h"]
+    assert got[1][:7] == ["Pat", "37% under", "2 jobs", "410 h under", "Budgeted hours", "1,100 h",
                           "Actual hours"]
     assert "26.802 Example Job 802" in got[1] and "26.801 Example Job 801" in got[1]
     assert "Deadline Fri, Aug 14, 2026" in got[1]

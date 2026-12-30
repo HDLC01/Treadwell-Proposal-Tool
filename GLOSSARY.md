@@ -174,7 +174,7 @@ The Project Analytics tab that shows the Treadwell Projects calendar itself. Not
 _Avoid_: Calendar view
 
 **Foremen**:
-The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no budget in Raken, jobs whose Raken budget was not read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours. The count of jobs with no budget in Raken opens a list of them; a job counts once its budget is added in Raken and read.
+The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budgeted hours (Raken's budget, every cost code added up); running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no budget in Raken, jobs whose Raken budget was not read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours. The count of jobs with no budget in Raken opens a list of them; a job counts once its budget is added in Raken and read. The budgets of jobs that are only on this tab are read once a Central day.
 _Avoid_: Leaderboard, ranking, scorecard
 
 **Duration**:
@@ -263,11 +263,11 @@ A job whose Projected total hours are above its Budgeted hours, so its Over/unde
 _Avoid_: In the red, overrun
 
 **Hours under**:
-For a finished job that came in under budget: its Budget minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
+For a finished job that came in under budget: its Budgeted hours minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
 _Avoid_: Savings, hours saved, variance
 
 **% under**:
-Hours under as a share of the Budget. For a Foreman, the Hours under of all their jobs divided by the Budget of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
+Hours under as a share of the Budgeted hours. For a Foreman, the Hours under of all their jobs divided by the Budgeted hours of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Savings rate, efficiency
 
 **How far off**:

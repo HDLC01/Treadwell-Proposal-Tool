@@ -61,7 +61,9 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     the Raken projects that the Job numbers asked for (the listed rows' and the Foremen
     candidates') link to, by the one link rule, BUDGET_GROUP to a call (sent as repeated
     projectUuids keys), page by page, one call at a time, inside the same CALL_CAP and daily
-    budget. A project's budget is every one of its cost codes' budgetedHours added up; a total of
+    budget. The listed rows' are asked on every refresh; a Foremen-only project only until it has
+    been read on that Central day, its kept budget carrying forward after (#1166). A project's
+    budget is every one of its cost codes' budgetedHours added up; a total of
     0, or no cost code, is no budget. Entries that come back with none readable are a failed read.
     A failed read (an error, out of calls, or the MCP, which cannot read budgets) never fails the
     time-card read: the budgets already known are kept, the rest are not read, and the reason is
@@ -98,8 +100,9 @@ had hours that day; the span read; and when it was read, in Central. Since versi
 each card ("cards": {card uuid: [project uuid, day, worker uuid, hours]}), from which the days are
 built, the UTC time the next changed read starts from ("changed_through"), the UTC time of the
 last full read ("full_at"), the budgets ("budgets": {"projects": {project uuid: {"h": the total
-or None, "codes": how many cost codes}}, "at": when last read well, "failure": why the last read
-failed, or None}; a project present was asked, one absent is not read), and which source and
+or None, "codes": how many cost codes, "on": the Central day it was read}}, "at": when last read
+well, "failure": why the last read failed, or None}; a project present was asked, one absent is
+not read), and which source and
 sign-in read them ("producer": the source, then
 raken.signin_id() or raken_mcp.signin_id(), each read from its own file). A failed refresh
 keeps the last good read and records why (one of raken.py's fixed messages), so the page can say
@@ -681,12 +684,14 @@ def _save(store: Dict[str, Any]) -> None:
 
 def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
                   foremen_from: Optional[_dt.date] = None,
-                  budget_numbers: Iterable[Any] = ()) -> bool:
+                  budget_numbers: Iterable[Any] = (),
+                  daily_budget_numbers: Iterable[Any] = ()) -> bool:
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
     raises. `full_read`: read every date of the span, never only what changed (read_cards); the
     Sunday 7:30 AM run asks for it, a "Refresh now" never does. `budget_numbers`: the Job numbers
-    whose budgets are read last (_read_budgets_and_keep), which never fails the refresh.
+    whose budgets are read last (_read_budgets_and_keep), which never fails the refresh;
+    `daily_budget_numbers`: those read only once a Central day (the Foremen-only jobs, #1166).
 
     `foremen_from` (#951): the earliest Start of this year's finished jobs, for the Foremen
     figures. When it is before `first`, [foremen_from, last] is read AFTER a good read of
@@ -765,7 +770,7 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
         # longer read says nothing about the figures shown. (With no Foremen jobs known, as when
         # the calendar could not be read, the longer read is kept as it is.)
         _save(dict(store, foremen_failure=None))
-    _read_budgets_and_keep(budget_numbers, source, stop_at)
+    _read_budgets_and_keep(budget_numbers, daily_budget_numbers, source, stop_at)
     return True
 
 
@@ -830,23 +835,29 @@ def parse_budgets(entries: List[Dict[str, Any]], asked: List[str]
     return out, len(out) < len(asked)
 
 
-def _read_budgets_and_keep(numbers: Iterable[Any], source: str, stop_at: int) -> None:
-    """Read the budgets of the projects `numbers` link to and keep them beside the read just kept.
-    A failure keeps the budgets already known and says why. Never raises."""
+def _read_budgets_and_keep(numbers: Iterable[Any], daily: Iterable[Any], source: str,
+                           stop_at: int) -> None:
+    """Read the budgets of the projects `numbers` and `daily` link to and keep them beside the read
+    just kept. A project linked only by `daily` is not asked again once it has been read on this
+    Central day: its kept budget carries forward. A failure keeps the budgets already known and
+    says why. Never raises."""
     try:
         store = load()
         result = store.get("result")
         if not isinstance(result, dict):
             return
         index = _by_number(_names(store))
-        asked: Set[str] = set()
-        for n in numbers:
-            found = index.get(job_number(n)) or [] if job_number(n) else []
-            if len(found) == 1:
-                asked.add(found[0]["uuid"])
+
+        def linked(some: Iterable[Any]) -> Set[str]:
+            found = (index.get(job_number(n)) or [] for n in some if job_number(n))
+            return {f[0]["uuid"] for f in found if len(f) == 1}
+
+        budgets = _kept_budgets(result)
+        today = now_utc().astimezone(pc.CENTRAL).date().isoformat()
+        asked = linked(numbers) | {u for u in linked(daily)
+                                   if (budgets["projects"].get(u) or {}).get("on") != today}
         if not asked:
             return
-        budgets = _kept_budgets(result)
         failure = None
         answered = 0
         if source == SOURCE_MCP:
@@ -863,7 +874,7 @@ def _read_budgets_and_keep(numbers: Iterable[Any], source: str, stop_at: int) ->
                     log.warning("raken actuals: the budget read stopped (%s)", type(exc).__name__)
                     failure = BUDGETS_FAILED_MESSAGE
                     break
-                budgets["projects"].update(got)
+                budgets["projects"].update({u: dict(v, on=today) for u, v in got.items()})
                 answered += len(got)
                 if partial:
                     failure = BUDGETS_FAILED_MESSAGE

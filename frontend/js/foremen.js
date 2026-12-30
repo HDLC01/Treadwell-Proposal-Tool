@@ -2,7 +2,7 @@
 // Externalized (no inline scripts; CSP). Do not add inline handlers.
 //
 // WHAT THE SERVER HAS ALREADY DONE (GET /api/project-analytics, "foremen"; backend/pva_foremen.py).
-// Every finished job of this Central year whose Actual hours came in below its Budget, credited to
+// Every finished job of this Central year whose Actual hours came in below its Budgeted hours, credited to
 // one Foreman, and every job left out with its Deadline and reason. Worked out from the cached
 // calendar and the kept Raken reads: opening the page never calls Raken.
 //
@@ -43,7 +43,7 @@
   }
 
   // ── the table and the phone's cards (option A, Hanz 2026-12-16) ──
-  // Hours under is a bar and its number. The whole bar (.fm-track) is the Budget, its grey fill
+  // Hours under is a bar and its number. The whole bar (.fm-track) is the Budgeted hours, its grey fill
   // (.fm-fill) the Actual hours, the green rest the Hours under; the number at its end is the
   // Hours under. Every figure is also text in its own cell or line, so the bar is aria-hidden.
   // The fill's width is set through the CSSOM (paintFills): the CSP forbids style attributes.
@@ -62,7 +62,7 @@
       + '<span class="jname">' + esc(r.name) + "</span>";
   }
 
-  /** Budget, Actual hours, the Hours under bar and % under: the last four cells of a row. `row`
+  /** Budgeted hours, Actual hours, the Hours under bar and % under: the last four cells of a row. `row`
    *  says which figures are bold: "sum" (a Foreman's total row) all of them, "solo" (a one-job
    *  Foreman's one row) only % under, so a one-job row never reads as a total; a job under a total
    *  row none. The Hours under number is always bold (.fm-hu-n). */
@@ -100,14 +100,14 @@
     return '<tbody class="fm-group">' + head + rows + "</tbody>";
   }
 
-  /** Budget and Actual hours as a small list under a card's bar. */
+  /** Budgeted hours and Actual hours as a small list under a card's bar. */
   function figuresHtml(x) {
-    return '<dl class="fm-card-figs"><div><dt>Budget</dt><dd>' + esc(x.budget) + "</dd></div>"
+    return '<dl class="fm-card-figs"><div><dt>Budgeted hours</dt><dd>' + esc(x.budget) + "</dd></div>"
       + "<div><dt>Actual hours</dt><dd>" + esc(x.actual) + "</dd></div></dl>";
   }
 
   /** One Foreman as a phone card, in the table's order: name and % under, the job (or how many
-   *  jobs), the bar, Budget and Actual hours; with more than one job, each job under it with its
+   *  jobs), the bar, Budgeted hours and Actual hours; with more than one job, each job under it with its
    *  own thinner bar and its figures in one line. */
   function cardHtml(f) {
     const one = f.rows.length === 1 ? f.rows[0] : null;
@@ -120,7 +120,7 @@
     const jobs = one ? "" : '<ul class="fm-card-jobs">' + f.rows.map((r) => "<li>"
       + '<p class="fm-card-job">' + jobHtml(r) + '<span class="dd">Deadline ' + esc(r.deadline)
       + "</span></p>" + barHtml(r, true)
-      + '<p class="fm-card-sub">Budget ' + esc(r.budget) + " · Actual hours " + esc(r.actual)
+      + '<p class="fm-card-sub">Budgeted hours ' + esc(r.budget) + " · Actual hours " + esc(r.actual)
       + " · " + esc(r.percent) + " under</p></li>").join("") + "</ul>";
     return '<li class="fm-card">' + head + what + barHtml(f, true) + figuresHtml(f) + jobs
       + "</li>";

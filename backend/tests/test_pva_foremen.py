@@ -39,7 +39,8 @@ import raken
 import raken_actuals
 from test_plan_vs_actual import TODAY, mob
 from test_pva_budget import drafts  # noqa: F401
-from test_raken_actuals import (budgeted, JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, JOB, _clean, by_key, card, client, fake, get,  # noqa: F401
+                                give_budget, google,
                                 later, project, refresh)
 
 
@@ -402,3 +403,73 @@ def test_a_later_good_read_brings_the_foremen_figures_up_to_date(client, world, 
     assert body["foremen"]["raken"]["message"] is None
     assert body["foremen"]["raken"]["stale"] is False
     assert jobs(body)["job:26.050"]["actual_hours"] == 80
+
+
+# ── Raken's budget, read once a Central day for the Foremen-only jobs (#1166) ─
+DAILY = ("r-50", "r-69")        # the Plaza and the Grange: finished, on the Foremen tab only
+LISTED = ("r-1", "r-60")        # the Clinic and the Dock: on Plan vs Actual
+
+
+def asked_since(fake, n):
+    return {u for call in fake.budget_calls[n:] for u in call}
+
+
+def test_hours_under_and_percent_under_use_every_raken_cost_code_added_up(client, world):
+    give_budget(world[1], "r-50", 90, 70)
+    body = refresh(client)
+    j = jobs(body)["job:26.050"]
+    assert (j["budget_hours"], j["actual_hours"], j["hours_under"], j["percent_under"]) == \
+        (160, 80, 80, 50)
+    assert body["foremen"]["budget_sources"]["job:26.050"] == "raken"
+
+
+def test_a_later_refresh_that_day_carries_the_foremen_only_budgets_forward(
+        client, world, monkeypatch):
+    fake = world[1]
+    refresh(client)
+    assert set(DAILY + LISTED) <= asked_since(fake, 0)
+    n = len(fake.budget_calls)
+    for uuid in ("r-50", "r-69", "r-60"):
+        give_budget(fake, uuid, 200)
+    later(monkeypatch, 60)
+    body = refresh(client)
+    again = asked_since(fake, n)
+    assert set(LISTED) <= again and not set(DAILY) & again
+    assert jobs(body)["job:26.050"]["budget_hours"] == 100, "kept, never not read"
+    assert left_out(body)["job:26.609"][0] == "no_budget", "no budget is carried as no budget"
+    assert jobs(body)["job:26.601"]["budget_hours"] == 200, "a listed job is read every refresh"
+
+
+def test_the_next_central_day_reads_the_foremen_only_budgets_again(client, world, monkeypatch):
+    fake = world[1]
+    later(monkeypatch, 13 * 60)             # 10:05 PM Central, Wednesday (Thursday in UTC)
+    refresh(client)
+    n = len(fake.budget_calls)
+    give_budget(fake, "r-50", 200)
+    later(monkeypatch, 14 * 60)             # 11:05 PM, still Wednesday
+    assert jobs(refresh(client))["job:26.050"]["budget_hours"] == 100
+    assert not set(DAILY) & asked_since(fake, n)
+    later(monkeypatch, 16 * 60)             # 1:05 AM Thursday
+    assert jobs(refresh(client))["job:26.050"]["budget_hours"] == 200
+    assert set(DAILY) <= asked_since(fake, n)
+
+
+def test_a_failed_budget_read_is_tried_again_by_the_next_refresh_that_day(
+        client, world, monkeypatch):
+    fake = world[1]
+    fake.budget_fail = 500
+    assert left_out(refresh(client))["job:26.050"][0] == "budget_being_read"
+    fake.budget_fail = None
+    later(monkeypatch, 60)
+    assert jobs(refresh(client))["job:26.050"]["budget_hours"] == 100
+
+
+def test_a_foremen_only_job_with_no_kept_budget_is_asked_the_same_day(client, world, monkeypatch):
+    google, fake, _ = world
+    google.events = [e for e in EVENTS if e not in PLAZA]
+    refresh(client)
+    google.events = list(EVENTS)
+    n = len(fake.budget_calls)
+    later(monkeypatch, 60)
+    assert jobs(refresh(client))["job:26.050"]["budget_hours"] == 100
+    assert "r-50" in asked_since(fake, n) and "r-69" not in asked_since(fake, n)

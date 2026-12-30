@@ -1674,16 +1674,16 @@
     fm_actual: {
       from: "From Raken time cards on the Raken project with the job's Job number, " + RAKEN_READ
         + ".",
-      tells: "The labor hours really recorded on the job. Below the Budget means it came in under"
-        + " budget." },
+      tells: "The labor hours really recorded on the job. Below the Budgeted hours means it came"
+        + " in under budget." },
     fm_under: {
-      from: "Worked out by Project Analytics: the Budget minus the Actual hours.",
+      from: "Worked out by Project Analytics: the Budgeted hours minus the Actual hours.",
       tells: "How many labor hours the job came in under budget. A Foreman's row adds up their"
         + " jobs'." },
     fm_percent: {
-      from: "Worked out by Project Analytics: Hours under divided by the Budget.",
-      tells: "For a Foreman, all their Hours under divided by all their Budget, never an average"
-        + " of their jobs' percents. Foremen are sorted by it." },
+      from: "Worked out by Project Analytics: Hours under divided by the Budgeted hours.",
+      tells: "For a Foreman, all their Hours under divided by all their Budgeted hours, never an"
+        + " average of their jobs' percents. Foremen are sorted by it." },
     fm_left_out: {
       from: "Counted by Project Analytics from this year's finished jobs with a Deadline in the"
         + " period.",
