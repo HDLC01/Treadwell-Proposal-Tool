@@ -1795,7 +1795,7 @@
   }
   function foundSourceHtml(e) {
     var src = webHref(e.source_url);
-    var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "";
+    var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">" + esc(fromWords(e, src)) + "</a>" : "";
     var guess = e.found ? "" : (src ? "A guess." : "A guess, not found on a page.");
     return link || guess ? '<p class="cd-tl-links cd-tl-found">' + link + (guess ? '<span class="cd-tl-guess">' + esc(guess) + "</span>" : "") + "</p>" : "";
   }
@@ -2290,7 +2290,9 @@
    *  question 24): a caution pill, and Confirmed / Wrong, remove instead of Use / Not them. One it filled
    *  that somebody has since typed over is an ordinary shown one. */
   function findFilledHtml(d) {
-    return d.unconfirmed ? '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed</span>' : "";
+    if (!d.unconfirmed) return "";
+    return '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed' +
+      (d.provider === "apollo" ? ". From Apollo" : "") + "</span>";
   }
   function findShownStatus(d) { return d.status === "shown" || (d.status === "filled" && !d.unconfirmed); }
 
@@ -2324,12 +2326,15 @@
       '" aria-label="' + esc("Not them: " + shown) + '">Not them</button></div>';
   }
 
+  /** Where a result came from: "From Apollo" (linking the person's Apollo record) or "From <host>". */
+  function fromWords(x, src) { return x.provider === "apollo" ? "From Apollo" : "From " + hostOf(src); }
+
   function findItemHtml(d) {
     var src = webHref(d.source_url);
     return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
       '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + findFilledHtml(d) +
       (d.status === "used" ? '<span class="pill pill-ok cd-find-used">Used</span>' : "") + "</div>" +
-      (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
+      (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">" + esc(fromWords(d, src)) + "</a>" : "") +
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
   }
 

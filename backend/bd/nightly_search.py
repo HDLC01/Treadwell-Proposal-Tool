@@ -18,6 +18,11 @@ until BD_NIGHTLY_SEARCH_END_HOUR (5 AM), judged against an injectable clock (biz
 the business clock: never the machine's, which runs ~13 hours ahead). Nothing is queued after the end hour,
 and a missed night is not made up during the day. The night is the Central date of the start hour.
 
+APOLLO FIRST (#1148, spec #1144; bd/apollo_search.py). With Apollo on, a look first takes the next person on the
+credit week's This Week list who is missing an email and has had no Apollo lookup, and marks the run Apollo's
+(find_runs.apollo_queued). That run is outside the night's 10, and its `wanted` (what Claude may be asked) may be
+empty: a person inside Claude's wait still gets Apollo.
+
 HOW MANY. At most PER_NIGHT (10) automatic runs are created in one night. The count lives in the database
 (automatic runs whose created_at falls in the night; created_at is the look's own moment), so a restart
 mid-night never doubles a night. One automatic run at a time: a look queues the next only after the last one
@@ -67,7 +72,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from . import bizdate, config, db, find_email, find_email_worker, ledger
+from . import apollo, bizdate, config, db, find_email, find_email_worker, ledger
 
 log = logging.getLogger("bd.nightly_search")
 
@@ -159,7 +164,7 @@ def field_open_sql(kind: str) -> str:
     """SQL, true while contact `c`'s field is one a search may look for: empty (only spaces counts as empty, Find
     email's own test), with no found detail of that kind still shown (that would be Results waiting, #1104)."""
     return ("(btrim(coalesce(c." + kind + ", '')) = '' and not exists (select 1 from found_details fdo"
-            " where fdo.contact_id = c.id and fdo.kind = '" + kind + "' and fdo.status = 'shown'))")
+            " where fdo.contact_id = c.id and fdo.kind = '" + kind + "' and fdo.status = 'shown' and not fdo.moved))")
 
 
 def next_look_sql(kind: str) -> str:
@@ -215,6 +220,14 @@ _PICK = (
 )
 
 
+# The fields due for one contact: what Claude is asked on a run Apollo's order queues (#1148).
+_DUE_ONE = (
+    "select " + ", ".join(due_sql(k, "%(night)s::date") + " as due_" + k for k in KINDS)
+    + " from contacts c join companies co on co.id = c.company_id left join users u on u.id = c.owner_id" + _RUNS
+    + " where c.id = %(id)s"
+)
+
+
 _LOOKS_AGAIN = (
     "select " + _per_kind("case when " + field_open_sql("{k}") + " then " + next_look_sql("{k}") + " end as after_{k},"
                           " " + nothing_found_sql("{k}") + " as nothing_{k}")
@@ -258,8 +271,19 @@ def queue_next(conn, now: Any, owners: Any) -> dict | None:
                     ).fetchone() is not None:
         return None
     start, end = night_bounds(night, int(config.BD_NIGHTLY_SEARCH_START_HOUR))
-    made = conn.execute("select count(*) as n from find_runs where automatic and created_at >= %s and created_at < %s",
-                        (start, end)).fetchone()["n"]
+    # A run in Apollo's order whose lookup failed was Claude's search after all: it is one of the night's 10.
+    failed = conn.execute("select count(*) as n from find_runs r where r.automatic and r.apollo_queued"
+                          " and cardinality(r.wanted) > 0 and r.created_at >= %s and r.created_at < %s"
+                          " and not exists (select 1 from apollo_lookups a where a.contact_id = r.contact_id)",
+                          (start, end)).fetchone()["n"]
+    if apollo.enabled() and failed < PER_NIGHT:     # Apollo's order first (#1148), outside the night's 10
+        from . import apollo_search
+        contact_id = apollo_search.pick(conn, night, owners, start, end)
+        if contact_id is not None:
+            due = conn.execute(_DUE_ONE, {"id": contact_id, "night": night}).fetchone()
+            return _queue(conn, now, contact_id, [k for k in KINDS if due["due_" + k]], by_apollo=True)
+    made = conn.execute("select count(*) as n from find_runs where automatic and not apollo_queued"
+                        " and created_at >= %s and created_at < %s", (start, end)).fetchone()["n"] + failed
     if made >= PER_NIGHT:
         return None
     everyone = owners == EVERYONE
@@ -268,16 +292,24 @@ def queue_next(conn, now: Any, owners: Any) -> dict | None:
         "owners": [] if everyone else sorted(owners), "week": bizdate.week_start(night)}).fetchone()
     if pick is None:
         return None
-    wanted = [kind for kind in ("email", "phone") if pick["due_" + kind]]
+    made_now = _queue(conn, now, pick["id"], [kind for kind in KINDS if pick["due_" + kind]])
+    if made_now is not None:
+        log.info("nightly search queued run %s for contact %s (%s of %s tonight)", made_now["run_id"], pick["id"],
+                 made + 1, PER_NIGHT)
+    return made_now
+
+
+def _queue(conn, now: Any, contact_id: int, wanted: list, by_apollo: bool = False) -> dict | None:
+    """Record the automatic run, or None when another search opened on the contact at this very moment."""
     run = conn.execute(
-        "insert into find_runs (contact_id, automatic, created_at, wanted) values (%s, true, %s, %s)"
+        "insert into find_runs (contact_id, automatic, created_at, wanted, apollo_queued) values (%s, true, %s, %s, %s)"
         " on conflict (contact_id) where state in ('queued', 'running') do nothing returning id",
-        (pick["id"], bizdate.parse_ts(now), wanted)).fetchone()
+        (contact_id, bizdate.parse_ts(now), wanted, by_apollo)).fetchone()
     if run is None:
-        return None                   # another search opened on it at this very moment
-    log.info("nightly search queued run %s for contact %s (%s of %s tonight)", run["id"], pick["id"], made + 1,
-             PER_NIGHT)
-    return {"run_id": run["id"], "contact_id": pick["id"]}
+        return None
+    if by_apollo:
+        log.info("nightly search queued run %s for contact %s (Apollo's order)", run["id"], contact_id)
+    return {"run_id": run["id"], "contact_id": contact_id}
 
 
 # ── the worker ───────────────────────────────────────────────────────────────────────────────────
