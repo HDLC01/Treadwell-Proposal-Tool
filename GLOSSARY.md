@@ -118,7 +118,7 @@ The person on the Company owner role list (Will): approvals, deposits, and a job
 _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 
 **Over budget and Behind alert**:
-The Urgent notification for a job on Project Analytics whose flags change after the 7:30 AM Daily refresh read Raken fresh: it goes Behind or Over budget, a second flag joins the first, or a flag that had cleared comes back. It goes once per change to the Company owner, the Estimating head and the job's Foreman, and the card shows How far off. When every flag a job had has cleared, the same people get one Info item, "Back on track" (Hanz, 2026-12-28); one flag clearing while the other stays tells nobody; How far off growing is not a change; a job whose Budget was not read, or that is not linked, keeps the flags it had, and so does a job left off one morning's list (for up to 30 days). "Refresh now" never sends one itself, but one pressed before 7:30 counts as that day's check (Hanz, 2026-12-28), and a weekend run's waits until Monday 7 AM (#978).
+The Urgent notification for a job on Project Analytics whose flags change after the 7:30 AM Daily refresh read Raken fresh: it goes Behind or Over budget, a second flag joins the first, or a flag that had cleared comes back. It goes once per change to the Company owner, the Estimating head and the job's Foreman, and the card shows How far off. When every flag a job had has cleared, the same people get one Info item, "Back on track" (Hanz, 2026-12-28); one flag clearing while the other stays tells nobody; How far off growing is not a change; a job whose Raken budget was not read, or that is not linked, keeps the flags it had, and so does a job left off one morning's list (for up to 30 days). "Refresh now" never sends one itself, but one pressed before 7:30 counts as that day's check (Hanz, 2026-12-28), and a weekend run's waits until Monday 7 AM (#978).
 _Avoid_: Budget alert, overrun warning
 
 **Foreman directory**:
@@ -166,7 +166,7 @@ Treadwell's per-job view of what the crews' schedule planned against what Raken 
 _Avoid_: Project Calendar (its old name), ops calendar, schedule (that is only its calendar tab)
 
 **Plan vs Actual**:
-The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the page says how many such jobs were left out, with any Punch that matches no job counted apart, since it is no job.
+The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. Only all-day events on the calendar are jobs; one with a time of day, such as a weekly meeting, is left out of Project Analytics and still shows on the Schedule. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the page says how many such jobs were left out, with any Punch that matches no job counted apart, since it is no job.
 _Avoid_: Dashboard, report
 
 **Schedule**:
@@ -174,7 +174,7 @@ The Project Analytics tab that shows the Treadwell Projects calendar itself. Not
 _Avoid_: Calendar view
 
 **Foremen**:
-The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no found or confirmed Budget, jobs whose Budget is still being read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours. The count of jobs with no found or confirmed Budget opens a list of them; there an admin can confirm a suggested estimate or pick one, as on Plan vs Actual, and the job then counts.
+The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budgeted hours (Raken's budget, every cost code added up); running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no budget in Raken, jobs whose Raken budget was not read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours. The count of jobs with no budget in Raken opens a list of them; a job counts once its budget is added in Raken and read. The budgets of jobs that are only on this tab are read once a Central day.
 _Avoid_: Leaderboard, ranking, scorecard
 
 **Duration**:
@@ -210,12 +210,12 @@ _Avoid_: Crew lead, lead (that is an inbound opportunity)
 A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
-**Budget**:
-The labor hours a job is allowed in all: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number (in the tool, then in Dropbox), else by project name (in the tool, then in Dropbox). A match by name says so, and an unsure one waits for an admin to confirm it; a name naming another Work type is never more than a suggestion. A sheet left at the blank template's sample hours, with no square or linear feet typed on it, is never a budget. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budget.
-_Avoid_: Budgeted hours (total), Labor budget (the budget report's dollar column), allotted hours
+**Budgeted hours**:
+The labor hours a job is allowed in all: its budget in Raken, every cost code added up (travel included), read at each refresh. Never our estimate. A job has none when Raken has no budget for it or its cost codes add up to 0 ("No budget in Raken"), and it is then never Over budget. A budget that could not be read keeps the last one read; with none ever read, the job says "Raken budget not read". A job Not linked to Raken has no Budgeted hours.
+_Avoid_: Budget, Budgeted hours (total), Labor budget (the budget report's dollar column), allotted hours
 
 **Hours a day**:
-How many hours one crew member's Workday counts for in Budgeted hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
+How many hours one crew member's Workday counts for in Booked hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
 _Avoid_: Shift length, hours range
 
 **Budgeted workdays**:
@@ -226,9 +226,9 @@ _Avoid_: Workdays booked so far, planned days
 How many people the calendar puts on a job each Workday: the Crew size of its Mobilization running today, else the one that started most recently, else the next one to start. Set against the Actual crew size.
 _Avoid_: Planned crew, Crew size planned
 
-**Budgeted hours**:
-The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan. The name is just Budgeted hours; that it counts up to yesterday is said in its explanation, never added to the name (Hanz, 2026-12-14). Not the job's Budget, which is its whole allowance from its estimate.
-_Avoid_: Budgeted hours so far, Planned hours, scheduled hours, expected hours
+**Booked hours**:
+The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan. The name is just Booked hours; that it counts up to yesterday is said in its explanation, never added to the name (Hanz, 2026-12-14). Not the job's Budgeted hours, which are its whole allowance from its budget in Raken.
+_Avoid_: Booked hours so far, Budgeted hours (that is Raken's budget), Planned hours, scheduled hours, expected hours
 
 **Actual hours**:
 The labor hours recorded against a job on Raken time cards so far.
@@ -247,11 +247,11 @@ The labor hours a job is projected to take in all, worked out by Treadwell every
 _Avoid_: Forecast, estimated hours
 
 **Projected additional hours**:
-The labor hours still to come on a job, from the calendar alone: the Workdays ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size (its Budgeted crew size) times the Hours a day (8 unless an admin changes it; the same number counts for Budgeted hours), plus the plan of any Workday before today that Raken has not been read for yet. Every bar counts at its own Crew size, the one running today too; the people on site never change it. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
+The labor hours still to come on a job, from the calendar alone: the Workdays ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size (its Budgeted crew size) times the Hours a day (8 unless an admin changes it; the same number counts for Booked hours), plus the plan of any Workday before today that Raken has not been read for yet. Every bar counts at its own Crew size, the one running today too; the people on site never change it. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
 _Avoid_: Remaining hours, hours to go, forecast
 
 **Over/under**:
-The Budget minus Projected total hours for a job. Below zero, the job is projected to go over budget.
+Budgeted hours minus Projected total hours for a job. Below zero, the job is projected to go over budget.
 _Avoid_: Variance, gain or loss
 
 **Behind**:
@@ -259,23 +259,23 @@ A job with fewer Actual workdays than Budgeted workdays: a booked Workday was mi
 _Avoid_: Late, slipping
 
 **Over budget**:
-A job whose Projected total hours are above its Budget, so its Over/under is below zero.
+A job whose Projected total hours are above its Budgeted hours, so its Over/under is below zero.
 _Avoid_: In the red, overrun
 
 **Hours under**:
-For a finished job that came in under budget: its Budget minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
+For a finished job that came in under budget: its Budgeted hours minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
 _Avoid_: Savings, hours saved, variance
 
 **% under**:
-Hours under as a share of the Budget. For a Foreman, the Hours under of all their jobs divided by the Budget of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
+Hours under as a share of the Budgeted hours. For a Foreman, the Hours under of all their jobs divided by the Budgeted hours of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Savings rate, efficiency
 
 **How far off**:
-How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
+How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were booked for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known. Nor is a job whose Budget is still being read from Dropbox (for a minute or two after a restart): the page says so and shows it once it is read.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose Raken budget was not read is not On plan: whether it has Budgeted hours is not known.
 
 **Job note**:
 One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Actual crew size averaged 3 a day against a Budgeted crew size of 6; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A job with a Punch is left out of Plan vs Actual, so it never gets a note. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
@@ -290,11 +290,11 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Budgeted hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job's Budgeted hours up to yesterday, and not the jobs' Budget.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Booked hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job's Booked hours up to yesterday, and not the jobs' Budgeted hours.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:
-The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budget and Projected total hours added up over the linked jobs with a Budget. Pressing a count shows only its jobs. Until Raken is read, the counts are not known. A job with a Punch is in none of it.
+The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budgeted hours and Projected total hours added up over the linked jobs that have Budgeted hours. Pressing a count shows only its jobs. Until Raken is read, the counts are not known. A job with a Punch is in none of it.
 _Avoid_: Dashboard, KPI bar, scorecard
 
 **Daily refresh**:
@@ -380,6 +380,12 @@ _Avoid_: Backup, leftover data
 **Logged entry**:
 A call, voicemail, meeting, hosted event, email, text or note in a BD contact's history. An email or text is logged as "I sent it" (the default) or "They sent it"; only one they sent moves their Last connection, and the history says which ("Email from Dana", "Email to Dana"). The person who logged it can change its words, and who sent an email or text; a BD admin can change or delete any.
 _Avoid_: Activity, interaction (the API's word for it), log
+
+**Company history**:
+What a BD contact's History shows on the BD contact page (the heading stays "History"; this is not the tool's Projects "History"): every logged entry with anyone at their BD account, BD or maintenance, plus the Gmail draft and round-email draft lines, each tagged with the person's name, made while that person was at the account. Changes to one person's record (added, confirmed, a found email, primary, owner, cadence, Custom cadence return week) stay on that person's own History, and a person's own page also keeps the entries they made at a previous company. A switch shows Everyone or only this person.
+
+**Name tag**:
+The person's name on each entry in Company history: plain for the person whose page it is, and one coloured tag, the same colour for all of them, for anyone else at the account.
 
 **Archived account**:
 A BD account put to sleep, with every person at it and all their history kept. While it is archived nobody there is ever due, it is out of the cadence, and it is on no list: not the Weekly 10, not Give me another, not This Week. An open row it had on This Week is taken off; that row is not Done. Nobody can be added to it, a Workbook import skips it, and an email draft to anyone there is refused with "Restore <Company> first." It cannot be merged, or moved between BD accounts and Maintenance accounts, until it is restored. It is listed on the Contacts page's Archived tab, with who archived it, when and why, and it leaves the Done tab. Restore puts it back on the tab it came from, and its cadence starts fresh from the restore day, not from its last talk; restored the same week, its row on this week's list comes back open. It is archived with "Archive company" on any contact page there, after a confirm that names the company and how many people are at it and asks an optional "Why?". Only the account's owner or a BD admin archives or restores it. Potential BD Contacts still shows a person at it, marked "<Company> is archived in BD", with "Restore <Company> first" in place of Add to BD. One person is never archived on their own: archive their company, or Delete them for good (Hanz, 2026-12-15).
@@ -553,6 +559,14 @@ _Avoid_: email format, domain guess, template
 **Not them**:
 The button on one found detail that says it belongs to a different person. It hides that found detail for good on that contact: the next search tells Claude every value marked Not them, and the server drops any that come back anyway. It changes nothing on the contact. It is not "Not the right person", which says the contact themself is the wrong person at the company.
 _Avoid_: Not the right person, wrong person, reject, dismiss
+
+**Apollo lookup**:
+One question the Nightly search asks Apollo, a paid contact database, about one person: their name, the BD account's name and, when there is one, the domain of the company's email pattern. With Apollo switched on (off by default), a run takes the first person on the Credit week's This Week list (rows as This Week shows them, people in the order each row leads with them) who is missing an email and has not been looked up, asks Apollo first and Claude only for what Apollo left empty, and does not count in the Nightly search's 10 a night (a run whose lookup failed, leaving Claude to search, does count). A verified work email at the same company goes into the empty Email field as an Unconfirmed email; a guessed one only shows in the box of found details (unless Claude comes up with the same address, which then counts as Claude's); any other is dropped. The box, the filled mark and History say "From Apollo", linking the person's Apollo record. Each answered lookup is recorded with what came back and what it cost: 1 credit when Apollo matched the person, 0 when it matched nobody.
+_Avoid_: Apollo search (finding new people, which the tool never does), enrichment
+
+**Credit week**:
+The week Apollo's credits are counted in: Saturday to Friday, Central time. Its This Week list is the one for the Monday two days after it starts, built the Friday before.
+_Avoid_: week (alone: This Week's week runs Monday to Sunday)
 
 **Nightly search**:
 The automatic Find email search the CRM runs overnight, with nobody pressing it, for BD and Maintenance contacts missing an email or a phone (not archived, not a Possible duplicate), at most 10 a night. It looks at each field on its own (#1105): a field it filled is not searched again while it holds the value, confirmed or not, and a field with Results waiting waits for a person to pick one. A field it found nothing for is searched again only after 90 days, counted from its last search for that field (a search for the other field does not count), and the box of found details says so at its foot: "Nothing found yet. The nightly search looks again after <date>." (the date in Central time; it looks on a later night; "on one of the coming nights" once the date has passed while the contact waits its turn; without "Nothing found yet." when only failed tries or a value someone cleared set the date; only while it would look: switched on, for an owner it may touch, on a contact not archived and not a Possible duplicate). After "Wrong, remove" with no other result of that kind left, the 90 days count from the removal when that is later than the search. Each search asks only for the fields that are due, so a contact whose email it found but whose phone it did not gets only the phone searched again. A search that fails does not count: it is tried again on a later night, 3 tries in a row for a field, then that field waits 90 days from the last failed try and gets 3 more. Only its own searches start the 90 days: a contact someone searched by hand before #1103 is searched like one never searched. It searches between 1 and 5 AM Central, one contact at a time (a missed night is not made up in the day), taking contacts it has never searched first and then the ones due again; inside each group, people on this week's list first, then BD before Maintenance, then the oldest contact first, so a new contact joins the back of its group. Its best result for each field it searched that is still empty goes into the field itself as an Unconfirmed email or Unconfirmed phone: found on a page beats a guess, a phone is never a guess, and a generic address (info@, office@), a company or main line, or a number a co-worker already has is passed over. It never overwrites a value someone typed while it searched and never sets the Possible duplicate flag. Everything else it found stays under Find email as found details, and an empty field with one of them left reads Results waiting ("Found on the web, pick one"). After "Wrong, remove" those other results stay in the box, and a person picks one with Use, which saves a normal, confirmed value. It has its own on/off switch, off by default, needs Find email's switch on too, and touches only the contacts of the owners it is told it may (a list, or "everyone"); with none named it does nothing, and on staging it only touches the fixture users' contacts. Not to be confused with Needs confirming or Not the right person, which are about the contact, not one of its values.

@@ -64,6 +64,19 @@ The defaults (#805, #806):
   BD_NIGHTLY_SEARCH_END_HOUR   5      the start hour (0-23) until the end hour (1-24); none after it,
                                       and a missed night is not made up during the day. An end hour
                                       not after the start hour leaves no window (nothing runs)
+  BD_APOLLO_ENABLED           off     Apollo lookups (#1144, bd/apollo.py) in the Nightly search. Runs
+                                      only with BD_ENABLED, BD_FIND_EMAIL_ENABLED and
+                                      BD_NIGHTLY_SEARCH_ENABLED on too, and with a key set
+  BD_APOLLO_API_KEY           unset   the Apollo key, from the server environment only. Secret: never
+                                      stored, logged or shown. Staging gets none
+  BD_APOLLO_STAND_IN          off     canned Apollo answers instead of Apollo (bd/apollo_stand_in.py),
+                                      for staging. The word is the balance it reports: plenty,
+                                      under50, empty or forbidden. Never beside a key (nothing runs);
+                                      prod's compose file forces it off
+  BD_APOLLO_WEEKLY_CREDITS    35      the most Apollo credits spent in a credit week (Saturday to
+                                      Friday, Central)
+  BD_APOLLO_MONTHLY_CREDITS   150     the most spent in a calendar month (Central)
+  BD_APOLLO_TEAM_FLOOR        50      Apollo sits out the night when the team has fewer credits left
   BD_RECORDINGS_DIR           /app/data/bd_recordings
                                       where Record a Call's audio is kept (#884): a folder on the
                                       tool's data volume, outside the repo, one file per recorded
@@ -145,6 +158,14 @@ def reload() -> None:
     g["BD_NIGHTLY_SEARCH_OWNERS"] = _str("BD_NIGHTLY_SEARCH_OWNERS")
     g["BD_NIGHTLY_SEARCH_START_HOUR"] = _int("BD_NIGHTLY_SEARCH_START_HOUR", 1, lo=0, hi=23)
     g["BD_NIGHTLY_SEARCH_END_HOUR"] = _int("BD_NIGHTLY_SEARCH_END_HOUR", 5, lo=1, hi=24)
+    # ── Apollo lookups (#1144) ──
+    g["BD_APOLLO_ENABLED"] = _bool("BD_APOLLO_ENABLED", False)
+    g["BD_APOLLO_API_KEY"] = _str("BD_APOLLO_API_KEY")
+    stand_in = _str("BD_APOLLO_STAND_IN").lower()
+    g["BD_APOLLO_STAND_IN"] = "" if stand_in in ("off", "0", "false", "no") else stand_in
+    g["BD_APOLLO_WEEKLY_CREDITS"] = _int("BD_APOLLO_WEEKLY_CREDITS", 35, lo=0)
+    g["BD_APOLLO_MONTHLY_CREDITS"] = _int("BD_APOLLO_MONTHLY_CREDITS", 150, lo=0)
+    g["BD_APOLLO_TEAM_FLOOR"] = _int("BD_APOLLO_TEAM_FLOOR", 50, lo=0)
     # ── Record a Call's audio (#884) ──
     g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
     # ── Gmail follow-up drafts (bd/gmail.py, bd/gmail_drafts.py) ──
@@ -174,6 +195,12 @@ BD_NIGHTLY_SEARCH_ENABLED: bool
 BD_NIGHTLY_SEARCH_OWNERS: str
 BD_NIGHTLY_SEARCH_START_HOUR: int
 BD_NIGHTLY_SEARCH_END_HOUR: int
+BD_APOLLO_ENABLED: bool
+BD_APOLLO_API_KEY: str
+BD_APOLLO_STAND_IN: str
+BD_APOLLO_WEEKLY_CREDITS: int
+BD_APOLLO_MONTHLY_CREDITS: int
+BD_APOLLO_TEAM_FLOOR: int
 BD_RECORDINGS_DIR: str
 BD_GMAIL_CLIENT_ID: str
 BD_GMAIL_CLIENT_SECRET: str

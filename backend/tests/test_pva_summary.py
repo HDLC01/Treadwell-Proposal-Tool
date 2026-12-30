@@ -1,4 +1,4 @@
-"""Plan vs Actual, the summary strip (#788): the status counts, Last week's Budgeted hours for
+"""Plan vs Actual, the summary strip (#788): the status counts, Last week's Booked hours for
 the week against Actual hours, and the Budget totals, built on the server in the same response
 as the list.
 
@@ -10,7 +10,7 @@ claims that cost something when they are wrong:
     could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
     hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
     (#878 projects each job's hours: test_pva_projection.py has Over budget.)
-  * Last week is the previous Monday to Friday in Central: Budgeted hours for the week from each
+  * Last week is the previous Monday to Friday in Central: Booked hours for the week from each
     booked Workday that week (that day's planned crew x 8, the day-by-day's own figure), Actual
     hours from that week's time cards, both summed over LINKED jobs. A weekend adds nothing to
     either. With Raken not read, the planned figure still shows and Actual hours are no figure,
@@ -29,7 +29,7 @@ import raken
 import raken_actuals
 from test_plan_vs_actual import TODAY, mob
 from test_pva_budget import drafts, estimate  # noqa: F401
-from test_raken_actuals import (_clean, card, client, fake, get, google,  # noqa: F401
+from test_raken_actuals import (budgeted, _clean, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
 
 
@@ -50,10 +50,7 @@ def five_jobs(google, fake, drafts=None):
                   + [card("r-5", d, "w-5", 8) for d in both_days])
     if drafts is not None:
         # 26.501 and 26.502 have an estimate; 26.504 two proposals; 26.505 none (never Over budget).
-        drafts.rows = [estimate("d-1", "Example Job 1", "26.501", 100),
-                       estimate("d-2", "Example Job 2", "26.502", 100),
-                       estimate("d-4a", "Example Job 4", "26.504", 60),
-                       estimate("d-4b", "Example Job 4 Alternate", "26.504", 40)]
+        fake.budgeted = budgeted(("26.501", 100), ("26.502", 100), ("26.504", 60), ("26.504", 40))
 
 
 # ── the four counts ───────────────────────────────────────────────────────────
@@ -159,7 +156,7 @@ KILN = mob("k1", "26.604, Example Kiln (Kim)", "2026-11-09", "2026-11-13")
 
 def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
         client, google, fake):
-    """Its days add nothing to Budgeted hours for the week, so the figure is short: the strip says
+    """Its days add nothing to Booked hours for the week, so the figure is short: the strip says
     so."""
     gym_depot_annex(google, fake)
     google.events = google.events + [KILN]
@@ -170,7 +167,7 @@ def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
 
 def test_with_no_crew_size_known_all_last_week_planned_hours_are_no_figure(
         client, google, fake):
-    """Every Workday booked last week has no Crew size: Budgeted hours for the week are unknown,
+    """Every Workday booked last week has no Crew size: Booked hours for the week are unknown,
     never 0."""
     google.events = [KILN]
     fake.projects = [project("r-8", "26.604", "Example Kiln")]

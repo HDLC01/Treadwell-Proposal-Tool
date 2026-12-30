@@ -47,22 +47,15 @@ def side(days_clocked, days_booked, actual, projected, budgeted, behind=None, ov
             "how_far_off": {"behind": behind, "over_budget": over}}
 
 
-def found(hours, name, number):
-    return {"state": "found", "how": "job_number", "budgeted_hours": hours, "suggestion": None,
-            "reason": None, "estimates": [{"id": "d-" + number, "name": name,
-                                           "job_number": number, "man_hours": hours}]}
-
-
 def single_data():
     """Three linked jobs, every figure single, at 8 hours a day; two jobs with a Punch left out."""
     d = copy.deepcopy(DATA)
     d["raken"] = {"state": "connected", "message": None, "as_of": "2026-11-18T08:00:00-06:00",
                   "through": "2026-11-17", "read_from": "2026-11-01", "stale": False,
                   "refreshing": False, "source": "mcp"}
-    library = job("job:26.501", "26.501", "Example Library",
-                  found(560, "Example Library", "26.501"))
-    depot = job("job:26.502", "26.502", "Example Depot", found(159.9, "Example Depot", "26.502"))
-    hall = job("job:26.503", "26.503", "Example Hall", found(100, "Example Hall", "26.503"))
+    library = job("job:26.501", "26.501", "Example Library")
+    depot = job("job:26.502", "26.502", "Example Depot")
+    hall = job("job:26.503", "26.503", "Example Hall")
     library.update(
         workdays_so_far=33, crew_size=2, planned_hours=528, planned_hours_ahead=112,
         mobilizations=[bar("ev-lib", "26.501, Example Library (2) (Lee)", 33, 2, 528, 7, 112)],
@@ -100,15 +93,15 @@ def single_data():
 
 
 WORKING = [
-    "Budgeted hours = 33 days x 2 crew x 8 h = 528",
+    "Booked hours = 33 days x 2 crew x 8 h = 528",
     "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
     "Projected additional hours = 7 days left x 2 crew x 8 h = 112",
-    "Over/under = 560 budget - 582.4 projected = " + MINUS + "22.4 h",
+    "Over/under = 560 budgeted - 582.4 projected = " + MINUS + "22.4 h",
     "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
-    "Over budget = 582.4 projected - 560 budget = 22.4 h; 22.4 of 560 = 4%",
+    "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
     "Actual workdays = 30 of 33 booked weekdays so far (through Nov 17)",
     "Actual hours = 470.4, from Raken time cards through Nov 17",
-    "Budget = 560, from the estimate Example Library",
+    "Budgeted hours = 560, from Raken's budget (all cost codes added up)",
 ]
 
 
@@ -137,7 +130,7 @@ def check_list(pg):
     heads = headings(pg)
     # Each heading is its name alone, on one line, with no small line under it (Hanz, 2026-12-11).
     assert heads == ["JOB", "DEADLINE", "BUDGETED WORKDAYS", "ACTUAL WORKDAYS",
-                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BUDGETED HOURS",
+                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BOOKED HOURS",
                      "ACTUAL HOURS", "PROJECTED ADDITIONAL HOURS", "PROJECTED TOTAL HOURS",
                      "STATUS", "HOW FAR OFF"], heads
     assert column_of_off(pg) == len(heads), "the cells sit under their heading"
@@ -196,12 +189,12 @@ def test_a_job_not_flagged_keeps_a_short_working(open_as):
     open_detail(pg, "job:26.503")
     pg.wait_for_selector("#pd-work li")
     assert working(pg) == [
-        "Budgeted hours = 2 days x 1 crew x 8 h = 16",
+        "Booked hours = 2 days x 1 crew x 8 h = 16",
         "Projected total hours = 16 actual + 3 days left x 1 crew x 8 h = 40",
         "Projected additional hours = 3 days left x 1 crew x 8 h = 24",
-        "Over/under = 100 budget - 40 projected = +60 h",
+        "Over/under = 100 budgeted - 40 projected = +60 h",
         "Actual workdays = 2 of 2 booked weekdays so far (through Nov 17)",
         "Actual hours = 16, from Raken time cards through Nov 17",
-        "Budget = 100, from the estimate Example Hall",
+        "Budgeted hours = 100, from Raken's budget (all cost codes added up)",
     ]
     assert p.errors == []

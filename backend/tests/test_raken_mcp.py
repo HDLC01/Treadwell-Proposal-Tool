@@ -930,10 +930,11 @@ def test_the_mcp_is_used_when_the_public_api_is_not_turned_on(client, google, mc
     assert p["raken"]["state"] == "linked" and p["raken"]["actual_hours"] == 16
     assert body["raken"]["source"] == "mcp"
     assert public.data_calls == ["/api/projects"], "the Public API was asked once, first"
-    # #881: Budgeted hours come from Treadwell's estimates whichever way Raken is read; this job
-    # has no estimate, so its budget is none, which never withholds On plan.
-    assert p["raken"]["budget"] == "none"
-    assert p["statuses"] == ["on_plan"], "a job with no estimate is never kept off On plan"
+    # #1165: Budgeted hours come from Raken's budgets, which the MCP cannot read, so the page
+    # says why and the job is not shown On plan.
+    assert p["raken"]["budget"] == "not_read"
+    assert body["raken"]["budget_message"] == raken_actuals.BUDGETS_MCP_MESSAGE
+    assert p["statuses"] == []
 
 
 def test_without_the_mcp_the_public_api_refusal_still_says_raken_must_turn_it_on(

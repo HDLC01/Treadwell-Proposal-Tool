@@ -789,6 +789,8 @@ def _shape(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "last_day": last.isoformat(),
         "workdays": workdays(first, last),
         "deadline": last.isoformat(),
+        # A job bar is an all-day event; one with a time of day is a meeting (plan_vs_actual).
+        "all_day": bool(event["start"].get("date")),
         "project": None,
         "html_link": str(link) if isinstance(link, str) and link else None,
     }

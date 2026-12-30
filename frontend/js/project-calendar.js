@@ -423,7 +423,9 @@
     if (!ev) return;
     const pva = window.TWPva;
     const r = pva ? pva.openEvent(ev.id, b.dataset.k) : { opened: false, line: "" };
-    if (!r.opened) openDetails(ev, r.line);
+    // A timed event is never a row, so the window is not why. The line stays "" until loaded.
+    if (!r.opened) openDetails(ev, ev.all_day === false && r.line
+      ? "Not in Plan vs Actual: an event with a time of day is not a job" : r.line);
   };
   $("grid").addEventListener("click", openFrom);
   $("dlg-close").addEventListener("click", closeDetails);

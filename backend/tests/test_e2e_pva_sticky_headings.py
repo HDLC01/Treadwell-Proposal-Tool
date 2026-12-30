@@ -38,7 +38,6 @@ def long_data(n=30):
         p["key"] = "job:26.%03d" % (500 + i + 1)
         p["job_number"] = "26.%03d" % (500 + i + 1)
         p["name"] = "Example Job %d" % (i + 1)
-        p["budget"] = dict(p["budget"], key=p["key"])
         rows.append(p)
     d["projects"] = rows
     d["summary"] = dict(d["summary"], jobs=n)

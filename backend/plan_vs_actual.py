@@ -8,7 +8,7 @@ and "raken_only". A GET never calls Raken; refresh() does, one at a time, on "Re
 itself at 7:30 AM Central (backend/pva_refresh_worker.py, #784), and after every good run it keeps
 one snapshot of each listed row's figures (backend/pva_snapshots.py). The words are
 GLOSSARY.md's: Project, Mobilization, Punch, Job number, Crew size, Foreman, Workday, Budgeted
-workdays, Budgeted crew size, Budgeted hours so far, Deadline.
+workdays, Budgeted crew size, Booked hours so far, Deadline.
 
 READING. The calendar is read from 365 days before today to READ_AHEAD_DAYS (120) after, through
 project_calendar.read_range (its cache, its stale copies, its plain errors), in pieces of
@@ -49,6 +49,10 @@ apart from them ("punch_alone_left_out": such a Punch is no job, so it is never 
 and their bars' event ids ("punch_left_out_ids"), so the page can say so plainly and the Schedule
 can say why such a bar has no row.
 
+ONLY ALL-DAY EVENTS ARE JOBS (Hanz, 2026-12-29: a weekly meeting on the calendar was listed as a
+job). Every job bar is an all-day event, so one with a time of day is left out where the calendar is
+read (_read_year): no row, count, total or anything built from them. The Schedule still shows it.
+
 THE WINDOW. A Project is listed when today (Central) is between its Start and Deadline, its Deadline
 was in the last 14 days, its Start is in the next 14 days, or one of its Punches has a Workday within
 14 days either side of today. A listed Project's figures use EVERY Mobilization read, not only the
@@ -58,13 +62,13 @@ THE FIGURES ("so far" stops at yesterday, Central, so a mid-day read never sets 
 cards against a full planned day):
   * Budgeted workdays: the distinct Workdays (Monday to Friday) of its Mobilizations, Punches
     included, up to yesterday;
-  * Budgeted hours so far: the sum over its Mobilizations of each one's Workdays so far x its Crew
+  * Booked hours so far: the sum over its Mobilizations of each one's Workdays so far x its Crew
     size x the hours a day (backend/pva_settings.py: one number, 8 until an admin changes it, #878;
     the response states it as "hours_per_workday"). A Mobilization with no Crew size adds nothing,
     and the row says "Crew size missing" (crew_size_missing) rather than counting it as nobody on
     site. Each bar carries its own term ("planned_hours_so_far", None with no Crew size) and the
     row's figure is their sum, so the job detail's working is built from the same numbers;
-  * Budgeted hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
+  * Booked hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
     today up to its own last day x its Crew size x the hours a day (today is in no Raken read, so
     it is one of the days ahead and counts once). raken_actuals adds them to Actual hours for
     Projected total hours, every bar at its own Crew size, the one running today too (#945: the
@@ -89,12 +93,12 @@ THE SUMMARY STRIP (#788), in the same response ("summary"), worked out once the 
     Behind and Over budget counts under both and the counts can add up to more than the jobs; a row
     whose Budget pair was not read carries no flag and is counted under none ("unflagged" says how
     many). With Raken not read ("raken_read" false) the counts are no figure, never zeros;
-  * last week (raken_actuals.last_week, the previous Monday to Friday, Central): Budgeted hours for
+  * last week (raken_actuals.last_week, the previous Monday to Friday, Central): Booked hours for
     the week from the day-by-day of each booked Workday that week, against the Actual hours on those
     days' time cards, over the LINKED rows. With Raken not read, the plan of every row with a Job
     number and no Actual figure. "crew_size_missing" when a day that week has no Crew size
-    (Budgeted hours for the week are short, or no figure when no day has one);
-  * the Budget totals: Budgeted hours (#877, from the jobs' estimates) added up over the linked
+    (Booked hours for the week are short, or no figure when no day has one);
+  * the Budget totals: Budgeted hours (#1165, Raken's budgets) added up over the linked
     rows whose Budget pair shows them, against their Projected total hours (#878, Treadwell's own),
     with Over/under, and how many rows that is.
 
@@ -110,7 +114,7 @@ import threading
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
-import pva_budget
+import pva_allowance
 import pva_claude
 import pva_foremen
 import pva_settings
@@ -163,20 +167,19 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
-    never called from a GET. Each row's budget (#877, row["budget"]) is set first, from the
-    estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
-    are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
-    built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
-    a Punch the window would have listed, `punch_alone_left_out` how many Punches that match no
-    job, and `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen
-    figures' candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from
-    them, beside the rows, from the same budget rules and kept Raken reads, and never changes a
-    row."""
+    never called from a GET. Each row's allowance (#877, #1163, pva_allowance) is set first,
+    whatever the state of Raken; the Raken side reads it back. `numbers` are the Job numbers of
+    every job read from the calendar; `hours` the hours a day the rows were built with
+    (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with a Punch
+    the window would have listed, `punch_alone_left_out` how many Punches that match no job, and
+    `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen figures'
+    candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from them,
+    beside the rows, from the same budget rules and kept Raken reads, and never changes a row."""
     first, last = read_window(today)
     numbers = list(numbers)
     foremen_jobs = list(foremen_jobs)
     foremen_side, extra = _foremen_side(foremen_jobs, projects, today)
-    pva_budget.apply(projects, numbers, extra)
+    pva_allowance.apply(projects, extra)
     # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget. A
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
@@ -216,7 +219,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
 def _foremen_side(jobs: List[Dict[str, Any]], projects: List[Dict[str, Any]],
                   today: _dt.date) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """(the Foremen figures' Raken side from the kept reads, the candidates whose budget
-    pva_budget.apply sets beside the rows' as `extra`). (None, []) when it cannot be worked out:
+    pva_allowance.apply sets beside the rows' as `extra`). (None, []) when it cannot be worked out:
     the rows are set as ever."""
     try:
         listed = [p["key"] for p in projects]
@@ -244,9 +247,8 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
     """The summary strip, from the rows as the response carries them (their Raken side set).
 
     COUNTS follow each row's own flags: a row Behind and Over budget counts under both, so the
-    counts can add up to more than `jobs`. A row whose Budget pair was not read, or whose budget
-    is still being read from Dropbox (#954), carries no flag (it could be Over budget) and so is
-    counted under none; `unflagged` says how many rows that
+    counts can add up to more than `jobs`. A row whose Budget pair was not read carries no flag
+    (it could be Over budget) and so is counted under none; `unflagged` says how many rows that
     is, so the strip can say why the counts fall short. With Raken not read (`raken_read` false)
     no row carries a flag, so the counts and `unflagged` are no figure (None), never zeros."""
     read = raken_block.get("state") == raken_actuals.STATE_CONNECTED
@@ -272,7 +274,7 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
 def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Total Budgeted hours against total Projected total hours over the linked rows whose Budget
     pair shows Budgeted hours (raken_actuals.BUDGET_SHOWN), and how many rows that is. A row with no
-    estimate found, or whose estimates were not read, is left out; with none left, the totals are no
+    budget in Raken, or whose Raken budget was not read, is left out; with none left, the totals are no
     figure. Projected total hours and Over/under are no figure while any of those rows has no
     projection (#878 gives every linked row one; a row built without the plan side has none)."""
     shown = [p["raken"] for p in linked if p["raken"].get("budget") == raken_actuals.BUDGET_SHOWN]
@@ -289,8 +291,8 @@ def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _last_week(rows: List[Dict[str, Any]], read: bool, today: _dt.date) -> Dict[str, Any]:
-    """Last week: Budgeted hours for the week against Actual hours (raken_actuals.last_week: the
-    previous Monday to Friday). Budgeted hours for the week are the day-by-day's own figure for
+    """Last week: Booked hours for the week against Actual hours (raken_actuals.last_week: the
+    previous Monday to Friday). Booked hours for the week are the day-by-day's own figure for
     each booked Workday that week (that day's planned crew x the hours a day), added up; Actual
     hours every hour the rows' time cards put on those days. `rows` are the linked rows when Raken was
     read; when it was not, nothing says which rows are linked, so the plan of every row with a Job
@@ -299,8 +301,8 @@ def _last_week(rows: List[Dict[str, Any]], read: bool, today: _dt.date) -> Dict[
     the week.
 
     `crew_size_missing` when any booked Mobilization that week has no Crew size: its days add
-    nothing, so Budgeted hours for the week are short. When no day booked that week has a Crew size
-    at all, Budgeted hours for the week are no figure (None), never 0."""
+    nothing, so Booked hours for the week are short. When no day booked that week has a Crew size
+    at all, Booked hours for the week are no figure (None), never 0."""
     mon, fri = raken_actuals.last_week(today)
     lo, hi = mon.isoformat(), fri.isoformat()
     days = [d for p in rows for d in p.get("day_by_day") or [] if lo <= d["date"] <= hi]
@@ -495,6 +497,8 @@ def _read_year(cal: str, source: Any, today: _dt.date) -> Dict[str, Any]:
         for ev in got["events"]:
             if ev["last_day"] < lo or ev["start"] > hi:
                 continue                 # read with its piece, but outside the year
+            if not ev["all_day"]:
+                continue                 # a meeting, not a job
             k = _event_key(ev)
             if k not in seen:
                 seen.add(k)
@@ -610,13 +614,13 @@ def _plan_mob(mobs: List[Dict[str, Any]], today: _dt.date) -> Optional[Dict[str,
 
 
 def _crew(m: Dict[str, Any]) -> Optional[int]:
-    """A bar's Crew size when it counts toward Budgeted hours so far: a whole number above zero."""
+    """A bar's Crew size when it counts toward Booked hours so far: a whole number above zero."""
     crew = m.get("crew_size")
     return crew if isinstance(crew, int) and not isinstance(crew, bool) and crew > 0 else None
 
 
 def _bar_planned(m: Dict[str, Any], yesterday: _dt.date, hours: int) -> Optional[int]:
-    """One bar's Budgeted hours so far: its Workdays up to yesterday x its Crew size x `hours`.
+    """One bar's Booked hours so far: its Workdays up to yesterday x its Crew size x `hours`.
     None with no Crew size (it adds nothing)."""
     crew = _crew(m)
     return None if crew is None else _so_far(m, yesterday) * crew * hours
@@ -633,7 +637,7 @@ def _bar_ahead(m: Dict[str, Any], today: _dt.date, hours: int) -> Tuple[int, Opt
 
 def _mob_out(ev: Dict[str, Any], today: _dt.date, hours: int) -> Dict[str, Any]:
     """One bar as the row carries it, with its own share of the row's figures (the job detail's
-    working is built from them): Budgeted hours so far, and the Workdays and hours still ahead."""
+    working is built from them): Booked hours so far, and the Workdays and hours still ahead."""
     yesterday = today - _DAY
     ahead_days, ahead_hours = _bar_ahead(ev, today, hours)
     return {"id": ev["id"], "title": ev["title"], "name": ev["name"],
@@ -845,10 +849,6 @@ def fetch() -> Dict[str, Any]:
 # that refresh's outcome without reading Raken again; it gives up waiting after REFRESH_WAIT_S.
 _REFRESH_LOCK = threading.Lock()
 REFRESH_WAIT_S = 30 * 60
-# The daily run waits at most this long for the Dropbox reads the budgets ask for (#903), so the
-# day's snapshot holds what Dropbox gives; a page never waits for Dropbox. A full read after a
-# restart took about 160 seconds on prod (41 listings, 28 workbooks), so there is room for it.
-DROPBOX_WAIT_S = 300.0
 
 
 def refresh() -> Dict[str, Any]:
@@ -870,7 +870,7 @@ def refresh_for_daily_run(full_read: bool = False) -> Dict[str, Any]:
         if _REFRESH_LOCK.acquire(timeout=REFRESH_WAIT_S):
             _REFRESH_LOCK.release()
         return fetch()
-    return _refresh_locked(wait_for_dropbox=True, full_read=full_read)
+    return _refresh_locked(daily_run=True, full_read=full_read)
 
 
 def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
@@ -878,21 +878,20 @@ def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
     return bool(connected and not meta.get("error") and not meta.get("stale"))
 
 
-def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> Dict[str, Any]:
-    """The refresh itself, entered holding _REFRESH_LOCK, which it releases. The daily run
-    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads.
-    `full_read`: raken_actuals.read_and_keep's."""
+def _refresh_locked(daily_run: bool = False, full_read: bool = False) -> Dict[str, Any]:
+    """The refresh itself, entered holding _REFRESH_LOCK, which it releases. `daily_run`: the
+    7:30 AM run's. `full_read`: raken_actuals.read_and_keep's."""
     read = False
     try:
         today = pc.today_central()
         hours = pva_settings.hours_per_workday()
         connected, projects, meta = _calendar_side(today, hours)
         try:
-            # The daily run (`wait_for_dropbox`) is held by a good read only, never by a press
+            # The daily run is held by a good read only, never by a press
             # that failed just before it (#928); a press is held after either. Sunday's full read
             # is held by neither (#929): a changed read minutes before it is no stand-in for it.
             if raken_actuals.can_refresh() and (full_read or not raken_actuals.fresh(
-                    after_failure=not wait_for_dropbox)):
+                    after_failure=not daily_run)):
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
@@ -901,20 +900,19 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
                 # own span: its failure never fails this refresh.
                 foremen_from = pva_foremen.read_from(meta.get("foremen_jobs") or [],
                                                      read_window(today)[0])
-                read = raken_actuals.read_and_keep(first, last, full_read=full_read,
-                                                   foremen_from=foremen_from)
+                # Budgets are read for the listed rows on every refresh (#1165), and for the
+                # other Foremen candidates once a Central day (#1166).
+                listed = {p.get("key") for p in projects}
+                foremen_only = [j for j in meta.get("foremen_jobs") or []
+                                if not j.get("punch") and j.get("key") not in listed]
+                read = raken_actuals.read_and_keep(
+                    first, last, full_read=full_read, foremen_from=foremen_from,
+                    budget_numbers=[p.get("job_number") for p in projects],
+                    daily_budget_numbers=[j.get("job_number") for j in foremen_only])
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
         _REFRESH_LOCK.release()
-    if wait_for_dropbox:
-        # settle() runs the budgets once to ask Dropbox for what they need, then waits; _response
-        # runs them again on what was read. Once a day, against Dropbox's minutes of reading. The
-        # rows' reads only: the Foremen jobs' (#951) are asked for by _response, after the wait.
-        try:
-            pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
-        except Exception as exc:  # noqa: BLE001 - the run goes on with what is known
-            log.warning("plan vs actual: Dropbox not waited for (%s)", type(exc).__name__)
     body = _response(connected, today, projects, hours=hours, **meta)
     calendar_good = _calendar_good(connected, meta)
     _snapshot(body, today, read, calendar_good)

@@ -37,6 +37,12 @@ DEFAULTS = {
     "BD_NIGHTLY_SEARCH_OWNERS": "",      # whose contacts it may touch: empty = nobody's (nothing runs)
     "BD_NIGHTLY_SEARCH_START_HOUR": 1,   # the night's window, Central hours: 1 AM ...
     "BD_NIGHTLY_SEARCH_END_HOUR": 5,     # ... to 5 AM
+    "BD_APOLLO_ENABLED": False,          # Apollo lookups (#1144): off unless switched on
+    "BD_APOLLO_API_KEY": "",             # server environment only; unset = Apollo is off
+    "BD_APOLLO_STAND_IN": "",            # staging's canned Apollo (#1147): off unless selected
+    "BD_APOLLO_WEEKLY_CREDITS": 35,      # the most spent in a credit week
+    "BD_APOLLO_MONTHLY_CREDITS": 150,    # the most spent in a calendar month
+    "BD_APOLLO_TEAM_FLOOR": 50,          # under this many team credits Apollo sits out the night
     "BD_RECORDINGS_DIR": "/app/data/bd_recordings",   # Record a Call's audio, on the data volume (#884)
     "BD_GMAIL_CLIENT_ID": "",            # Gmail follow-up drafts: all three unset = the feature is off
     "BD_GMAIL_CLIENT_SECRET": "",

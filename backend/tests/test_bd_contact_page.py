@@ -660,3 +660,78 @@ def test_the_assistant_and_the_salesperson_get_the_form(tmp_path):
     out = run(tmp_path, "add.html", ADD_IDS, me("assistant"), responses=add_responses(), name="add-owner-2")
     assert '<option value="1" selected>Avery Quill</option>' in out["els"]["add-root"]["html"], \
         "an assistant starts on the first salesperson"
+
+
+# ── an entry of someone else at the account (#1174, spec #1140) ─────────────────────────────────
+LENA = {"id": 27, "name": "Lena Ortiz", "company": {"id": 10, "name": "Prairie Ridge Builders LLC"}}
+
+
+def someone_elses_history():
+    """Lena's entries on Dana's page: an email, a text she sent, and a Recorded call waiting for its
+    check with a held step and no transcript yet."""
+    avery = {"id": 1, "name": "Avery Quill"}
+    mail = entry(201, "email", None, avery, "Sent the options.", "2026-11-03T09:00:00-06:00")
+    sms = entry(202, "sms", None, avery, "Running late.", "2026-11-02T09:00:00-06:00")
+    sms["interaction"]["direction"] = "in"
+    call = entry(203, "call", "answered", avery, "Wants a quote.", "2026-11-01T09:00:00-06:00")
+    call["interaction"]["recording"] = {"url": "/api/bd/interactions/203/recording"}
+    call["interaction"]["check"] = {
+        "state": "waiting", "can_check": True, "can_redo": False, "redoing": False, "edited": None,
+        "held_step": {"id": 9, "action": "Call back", "due_date": "2026-11-10", "promised": True, "reason": None}}
+    items = [mail, sms, call]
+    for it in items:
+        it["interaction"].update(contact_id=LENA["id"], contact=LENA)
+    return items
+
+
+def lena_page(tmp_path, name, events=()):
+    require_node()
+    res = contact_responses()
+    res["GET /api/bd/contacts/21/interactions"] = ok({"items": someone_elses_history() + HISTORY})
+    spy = "../backend/tests/js/bd/bd-contact-spy.js"
+    sc = {"scripts": ["js/crm-core.js"] + page_scripts("contact.html") + [spy], "token": "tok", "ready": True,
+          "bdMe": me("admin"), "now": MORNING, "ids": ["cd-root", "spy", "editor"], "responses": res,
+          "search": "?id=21", "pathname": "/bd/contact.html",
+          "inside": {"data-check-step-editor": "editor"},
+          "events": [{"id": "cd-root", "type": "click", "attrs": a} for a in events]}
+    f = tmp_path / ("%s.json" % name)
+    f.write_text(json.dumps(sc), encoding="utf-8")
+    proc = run_node(HARNESS, FRONTEND, f)
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    out = last_json_line(proc.stdout)
+    assert out["threw"] is None, out["threw"]
+    said = json.loads(htmlmod.unescape(out["els"]["spy"]["text"]) or "[]")
+    return htmlmod.unescape(out["els"]["cd-root"]["html"]), said
+
+
+def test_an_email_or_text_names_the_entrys_own_person(tmp_path):
+    html, _said = lena_page(tmp_path, "lena-words")
+    rows = {i: row for row, i in re.findall(r'(<li class="tl-item[^>]*?data-interaction="(\d+)".*?</li>)', html)}
+    assert "Email to Lena" in rows["201"] and "Dana" not in rows["201"]
+    assert "Text from Lena" in rows["202"] and "Dana" not in rows["202"]
+    assert "Email to Dana" in rows["105"], "the page person's own email, as before"
+
+
+def test_the_delete_confirm_names_the_entrys_own_person(tmp_path):
+    _html, said = lena_page(tmp_path, "lena-delete", [{"data-act": "entry-delete", "data-entry": "201"},
+                                                      {"data-act": "entry-delete", "data-entry": "101"}])
+    assert [s["dialog"] for s in said] == [
+        "It comes off Lena's history for good. This can't be undone.",
+        "It comes off Dana's history for good. This can't be undone."]
+
+
+def test_the_held_step_editor_names_the_entrys_own_person(tmp_path):
+    _html, said = lena_page(tmp_path, "lena-held",
+                            [{"data-act": "check-edit", "data-entry": "203", "data-part": "step"}])
+    assert said == [{"editor": "Lena asked for this date"}]
+
+
+def test_make_transcript_takes_the_voice_name_of_the_entrys_own_person(tmp_path):
+    _html, said = lena_page(tmp_path, "lena-tx", [{"data-act": "make-transcript", "data-entry": "203"}])
+    assert said == [{"transcribe": "Lena Ortiz"}]
+
+
+def test_draft_follow_up_email_shows_only_on_the_page_persons_own_call(tmp_path):
+    html, _said = lena_page(tmp_path, "lena-draft")
+    assert 'data-interaction="203"' in html
+    assert list(draft_buttons(html)) == ["101"], "Lena's call with words has none; Dana's own keeps it"

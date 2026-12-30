@@ -837,3 +837,22 @@ def test_a_manager_or_admin_looking_at_a_list_sees_its_banner(tmp_path, role):
     assert b["hidden"] is False and "1 maintenance account due this week" in words(b["html"])
     tag, label = show_button(b["html"])
     assert label == "Show", "Show only moves focus, so a read-only viewer has it too"
+
+
+def test_next_up_reads_the_persons_own_history_not_a_colleagues(tmp_path):
+    """The History route answers for the whole account (#1176, Company history). This Week stays per
+    person: Nora's live talk, on Hal's history, is not Hal's last talk."""
+    require_node()
+    nora_talk = {"type": "interaction", "at": "2026-11-03T09:00:00-06:00", "interaction": {
+        "id": 900, "contact_id": 31, "kind": "call", "counts_as_touch": True,
+        "occurred_at": "2026-11-03T09:00:00-06:00", "duration_s": 300, "summary": "Made-up talk with Nora.",
+        "contact": {"id": 31, "name": "Nora Lindqvist"}}}
+    responses = {"GET /api/bd/week": company_week(), "GET /api/bd/settings": settings(),
+                 "GET /api/bd/contacts/30": {"status": 200, "body": {"ok": True, "contact": {
+                     "id": 30, "name": "Hal Brecken"}}},
+                 "GET /api/bd/contacts/30/interactions": {"status": 200, "body": {"ok": True,
+                                                                                  "items": [nora_talk]}}}
+    html = run(tmp_path, me("Avery Quill", "salesperson"), responses=responses, name="own")["els"]["lists"]["html"]
+    nxt = words(html[html.index('id="wk-next"'):])
+    assert "Hal Brecken" in nxt and "No live talk yet." in nxt, nxt[:600]
+    assert "Made-up talk with Nora." not in html

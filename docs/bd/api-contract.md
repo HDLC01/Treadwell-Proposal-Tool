@@ -232,7 +232,10 @@ Used inside tasks and lists that need just enough to act (call button, chips):
 ### Interaction
 
 Every call, voicemail, meeting, email, text, note and hosted event. The contact timeline is these,
-newest first.
+newest first, for everyone at the account (Company history, "Interactions" below).
+
+Each one is stored with its **recorded company**: the company its person was at when it was saved
+(migration 037). Editing it or moving the person never changes it. It is not part of the object.
 
 ```json
 {
@@ -1424,8 +1427,18 @@ build as the Friday worker (the carry-over first, #1012). A week that already ha
 #### `GET /api/bd/contacts/{id}/interactions` (any BD role)
 
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
-"interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
-"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
+"interaction": Interaction } | { "type": "event", "at", "event": { "action", "contact", "by": UserRef|null,
+"detail" } }] }`. An event's `contact` is its person, the same `{ "id", "name", "company": { "id", "name" } }`
+an Interaction carries in `contact` (#1174).
+
+**Company history** (#1176): the interactions are every one recorded at the contact's company family (the
+company plus every Merged account merged into it, directly or through another), with anyone there, BD and
+maintenance people alike, plus the contact's own whatever company they are recorded at (a previous company, or
+none after a company delete). Events are the contact's own only. Each Interaction's `contact` says whose it is,
+and its `company` is that person's current company as everywhere else: the recorded company is never sent, it
+only chooses which entries come back. A page that wants one person's entries filters on `contact.id`.
+
+A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
 follow-up drafts", below): a quiet line, never a touch. An `email_found` or `phone_found` event (#999) is
 a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
 `detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries
@@ -1437,6 +1450,7 @@ included). The Custom cadence lines (#1107) are `return_week_set` / `return_week
 the contact page or the Contacts list, #1108: "Return week of <day> cleared", `by` who; Undo that puts back the
 replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
 company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
+A line about an Apollo result (#1148) also carries `provider` `"apollo"` (its `source_url` is the Apollo person record, and the page reads "From Apollo"); a Claude result's line has no `provider`.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:
 the Nightly search, #1069), `email_checked` / `phone_checked` ("<name> confirmed the email", a person
@@ -3232,7 +3246,9 @@ A FindEmail:
   `filled` is the one the Nightly search put into the contact's field, #1066), `unconfirmed` (`true` when it
   is `filled` and the field still holds it: the contact's Unconfirmed email or phone, and the page marks it
   "Filled in by the nightly search, not confirmed" with Confirmed and Wrong, remove instead of Use and Not
-  them) and `run_id`.
+  them) and `run_id`. An Apollo result (#1148) also has `provider` `"apollo"`, its `source_url` is the Apollo person
+  record and the page reads "From Apollo"; a Claude result has no `provider`. A result Apollo found at another
+  company (`moved`) is not listed, cannot be Used and is not Results waiting.
 - `results_waiting_email`, `results_waiting_phone` (#1104): the contact's field of that kind is empty and at
   least one `shown` detail of that kind is listed here to pick, the same test as the Contact's fields of
   the same names. The page's empty field links to this box.

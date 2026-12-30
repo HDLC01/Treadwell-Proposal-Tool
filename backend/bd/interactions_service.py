@@ -40,7 +40,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, contacts_service, serialize
 from .events import AUDIT_ONLY_KINDS, CARRIES_A_PAGE, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
@@ -371,15 +371,24 @@ def delete_interaction(conn, interaction_id) -> bool:
 
 # ── the contact timeline ─────────────────────────────────────────────────────────────────────
 def timeline(conn, contact_row, viewer=None) -> list:
-    """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): every
-    interaction, every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
+    """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): Company history
+    (#1176), which is every interaction stamped with the person's company family
+    (contacts_service.merged_family) and the person's own whatever company they are stamped with; every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
     for a workbook contact with no logged
     "created" event, a synthetic "created ... Imported from the workbook" event at its created_at
     by whoever ran the latest import. Ties keep that order (interactions, events, created). `viewer` is the
-    signed-in user: a Recorded call's `check` says whether they may check it (#1096)."""
+    signed-in user: a Recorded call's `check` says whether they may check it (#1096). Every event carries
+    its person as `contact` (serialize.contact_ref), so contact_row also has name, company_id and
+    company_name (#1174). The recorded company (interactions.company_id) only chooses the entries: each
+    one's `contact.company` is still its person's current company."""
     cid = contact_row["id"]
+    person = serialize.contact_ref(contact_row)
     items = []
-    for r in conn.execute(serialize.INTERACTION_SELECT + " where i.contact_id = %s order by i.id", (cid,)):
+    family = contacts_service.merged_family(conn, contact_row["company_id"])
+    # The two halves are read apart, each by its own index (interactions_company_idx, interactions_contact_idx).
+    for r in conn.execute(serialize.INTERACTION_SELECT +
+                          " where i.id = any(array(select id from interactions where company_id = any(%s)"
+                          " union select id from interactions where contact_id = %s)) order by i.id", (family, cid)):
         items.append((r["occurred_at"], {"type": "interaction", "at": serialize.ts(r["occurred_at"]),
                                          "interaction": serialize.interaction(r, viewer)}))
     has_created = False
@@ -389,12 +398,14 @@ def timeline(conn, contact_row, viewer=None) -> list:
             " where e.contact_id = %s and e.kind <> all(%s) order by e.id", (cid, list(AUDIT_ONLY_KINDS))):
         has_created = has_created or e["kind"] == "created"
         by = serialize.user_ref(e["actor_id"], e["actor_name"]) if e["actor_id"] is not None else None
-        event = {"action": e["kind"], "by": by, "detail": e["detail"]}
+        event = {"action": e["kind"], "contact": person, "by": by, "detail": e["detail"]}
         if e["kind"] in CARRIES_A_PAGE:
             # Where a found detail came from (#999, #1066): the page, and whether it was written there.
             data = e["data"] or {}
             event["source_url"] = data.get("source_url")
             event["found"] = data.get("found") is True
+            if data.get("provider") == "apollo":
+                event["provider"] = "apollo"
         items.append((e["at"], {"type": "event", "at": serialize.ts(e["at"]), "event": event}))
     if contact_row["source"] == "workbook" and contact_row.get("created_at") is not None and not has_created:
         imp = conn.execute(
@@ -403,7 +414,7 @@ def timeline(conn, contact_row, viewer=None) -> list:
         by = serialize.user_ref(imp["by_id"], imp["by_name"]) if imp and imp["by_id"] is not None else None
         items.append((contact_row["created_at"], {
             "type": "event", "at": serialize.ts(contact_row["created_at"]),
-            "event": {"action": "created", "by": by, "detail": "Imported from the workbook"}}))
+            "event": {"action": "created", "contact": person, "by": by, "detail": "Imported from the workbook"}}))
     # A stable sort on the moment, newest first (Python's sort is stable, as JavaScript's is).
     items.sort(key=lambda pair: pair[0].timestamp(), reverse=True)
     return [it for _, it in items]
