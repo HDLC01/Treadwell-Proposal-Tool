@@ -113,7 +113,9 @@ def contact(pg, cid):
 
 def interactions(pg, cid):
     items = api(pg, "/api/bd/contacts/%d/interactions" % cid)["items"]
-    return [it["interaction"] for it in items if it.get("type") == "interaction"]
+    # The route answers for the whole account (#1176); these are the contact's own.
+    return [it["interaction"] for it in items
+            if it.get("type") == "interaction" and it["interaction"]["contact_id"] == cid]
 
 
 def newest(pg, cid):

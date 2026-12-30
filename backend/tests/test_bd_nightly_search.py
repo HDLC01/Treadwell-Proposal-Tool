@@ -1010,9 +1010,10 @@ def test_the_fill_logs_a_history_line_with_no_person_carrying_the_page_and_found
     search_night(night, FakeClaude({"results": [guess(), page_phone()]}))
     items = ok(bd_as_user(AVERY).get("/api/bd/contacts/%d/interactions" % MARISA))["items"]
     lines = {i["event"]["action"]: i["event"] for i in items if i["type"] == "event"}
-    assert lines["email_search_filled"] == {"action": "email_search_filled", "by": None, "detail": GUESS_EMAIL,
-                                            "source_url": TEAM_PAGE, "found": False}
-    assert lines["phone_search_filled"] == {"action": "phone_search_filled", "by": None,
+    marisa = {"id": MARISA, "name": "Marisa Cole", "company": {"id": 12, "name": "Cottonwood & Sons Paving"}}
+    assert lines["email_search_filled"] == {"action": "email_search_filled", "contact": marisa, "by": None,
+                                            "detail": GUESS_EMAIL, "source_url": TEAM_PAGE, "found": False}
+    assert lines["phone_search_filled"] == {"action": "phone_search_filled", "contact": marisa, "by": None,
                                             "detail": "816-555-0142", "source_url": CONTACT_PAGE, "found": True}
     assert "confirmed" not in lines and "unconfirmed" not in lines
 

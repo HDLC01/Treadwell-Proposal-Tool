@@ -46,11 +46,6 @@ const PROJECTS = Array.from({ length: 60 }, (_, k) => {
 // A Foreman whose name is markup, for the escaping check: job 32 has none otherwise.
 const ODD_FOREMAN = "<b>O'Neil & \"Co\"</b>";
 if (SCENARIO === "escape") PROJECTS[31].foreman = ODD_FOREMAN;
-// A job whose budget the server says is still being read from Dropbox (#954). A folder whose read
-// keeps failing comes back like this on every GET, for as long as the fault lasts.
-const readingBudget = (p) => ({ state: "none", how: null, budgeted_hours: null, estimates: [],
-  suggestion: null, reason: "no_estimate", looking: true, key: p.key });
-if (SCENARIO === "reading") PROJECTS[0].budget = readingBudget(PROJECTS[0]);
 const COUNTS_KNOWN = SCENARIO !== "unknown-counts";
 const DATA = {
   ok: true, connected: true, stale: false, today: "2026-11-18", so_far_through: "2026-11-17",
@@ -163,32 +158,10 @@ const document = {
   body: { firstChild: null, appendChild() {}, insertBefore() {} },
 };
 const window = { TWProjCal: P, addEventListener() {} };
-// What the Foremen tab (js/foremen.js) is handed: the number of jobs in each response.
-const foremenSaw = [];
-if (SCENARIO === "overtaken") window.TWForemen = { take: (d) => foremenSaw.push(d ? d.projects.length : null) };
 const TW = { resolveApiBase: () => "", authHeaders: () => ({}) };
-// "overtaken": the page's first GET is held until the scenario lets it answer (`release`), and
-// each later GET answers with the next body in `laterGets`.
-let release = null;
-const laterGets = [];
-const withJobs = (n) => Object.assign(JSON.parse(JSON.stringify(DATA)), {
-  projects: JSON.parse(JSON.stringify(PROJECTS.slice(0, n))),
-  summary: Object.assign({}, DATA.summary, { jobs: n }) });
-let DOWN = false;                       // the server cannot be reached ("reading" scenario)
 async function fetch(url, init) {
   fetched.push(url);
   calls.push([(init && init.method) || "GET", url, init && init.body ? JSON.parse(init.body) : null]);
-  if (DOWN) throw new TypeError("Failed to fetch");
-  if (url === "/api/project-analytics" && SCENARIO === "overtaken") {
-    const n = fetched.filter((u) => u === url).length;
-    if (n === 1) {
-      const body = JSON.parse(JSON.stringify(DATA));
-      await new Promise((r) => { release = r; });
-      return { ok: true, status: 200, json: async () => body };
-    }
-    const body = laterGets.shift() || JSON.parse(JSON.stringify(DATA));
-    return { ok: true, status: 200, json: async () => body };
-  }
   if (url === "/api/project-analytics") {
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(DATA)) };
   }
@@ -333,71 +306,11 @@ const pick = (s, keys) => Object.fromEntries(keys.map((k) => [k, s[k]]));
   } else if (SCENARIO === "raken") {
     out = Object.assign(pick(snap(), ["url", "rows", "values"]), {
       posts: calls.filter((c) => c[0] === "POST") });
-  } else if (SCENARIO === "reading") {
-    // Job 26.701's budget is still being read from Dropbox, and its folder's read keeps failing,
-    // so every GET says so again (#954). Each step runs the page's next pending wait, if any.
-    const gets = () => fetched.filter((u) => u === "/api/project-analytics").length;
-    const pending = () => [...timers.values()].map((t) => t.ms);
-    const runNext = async () => {
-      const [id, t] = [...timers.entries()][0];
-      timers.delete(id);
-      t.fn();
-      await settle();
-    };
-    const untilQuiet = async () => {   // run the waits until the page sets none: what they were
-      const waits = [];
-      while (timers.size && waits.length < 30) { waits.push(pending()[0]); await runNext(); }
-      return waits;
-    };
-    const every5min = async () => { intervals.forEach((i) => i.fn()); await settle(); };
-    const showing = /Reading budget from Dropbox…/.test(el("pva-body").innerHTML);
-    let g = 0;                         // the page's first GET is the opening's
-    const steps = {};
-    const step = (name, extra) => {
-      steps[name] = Object.assign({ asks: gets() - g, pending: pending() }, extra || {});
-      g = gets();
-    };
-    step("opened", { showing });
-    step("kept_failing", { waits: await untilQuiet() });
-    await every5min();
-    step("five_minute_poll");
-    PROJECTS[1].budget = readingBudget(PROJECTS[1]);   // another job starts being read
-    await every5min();
-    step("another_job");
-    document.hidden = true;            // the tab goes to the background
-    await runNext();
-    step("hidden");
-    await every5min();
-    step("hidden_five_minute_poll");
-    document.hidden = false;           // and comes back
-    (docListeners.visibilitychange || []).forEach((fn) => fn());
-    await settle();
-    step("shown");
-    DOWN = true;                       // the server cannot be reached
-    step("server_down", { waits: await untilQuiet() });
-    DOWN = false;
-    delete PROJECTS[0].budget;         // both budgets are read
-    delete PROJECTS[1].budget;
-    await every5min();
-    step("read", { showing: /Reading budget from Dropbox…/.test(el("pva-body").innerHTML) });
-    out = steps;
   } else if (SCENARIO === "download") {
     fetched.length = 0;
     fire("pva-download", "click");
     await settle();
     out = { fetched: fetched[0] || null };
-  } else if (SCENARIO === "overtaken") {
-    // The Foremen tab's confirm answers with 59 jobs while the GET that left before it is out.
-    window.TWPlanVsActual.use(withJobs(59));
-    const handed = snap().count;
-    release();                       // that GET, built before the confirm, answers 60 jobs
-    await settle();
-    const afterOld = { count: snap().count, foremen: foremenSaw[foremenSaw.length - 1] };
-    laterGets.push(withJobs(58));    // a GET that leaves after the confirm's answer
-    (docListeners.visibilitychange || []).forEach((fn) => fn());
-    await settle();
-    out = { handed, after_old_get: afterOld, after_new_get: { count: snap().count,
-      foremen: foremenSaw[foremenSaw.length - 1] } };
   } else {
     throw new Error("unknown scenario " + SCENARIO);
   }

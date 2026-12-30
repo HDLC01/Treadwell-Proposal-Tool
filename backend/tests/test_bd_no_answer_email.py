@@ -418,7 +418,8 @@ def test_the_save_puts_it_in_the_owners_gmail_leaves_the_row_open_and_starts_the
     # The history: "No-answer email drafted", by Avery. Never an interaction, never a touch, never pace.
     items = ok(avery.get("/api/bd/contacts/%d/interactions" % DANA))["items"]
     assert items[0]["type"] == "event" and items[0]["event"] == {
-        "action": "no_answer_email_drafted", "by": AVERY_REF, "detail": None}
+        "action": "no_answer_email_drafted", "by": AVERY_REF, "detail": None,
+        "contact": {"id": DANA, "name": "Dana Whitlow", "company": {"id": PRAIRIE, "name": PRAIRIE_NAME}}}
     assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
     assert bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone() == before_contact
     # Kept: who saved it, when, the try that reached the count, Gmail's id.

@@ -20,7 +20,7 @@ import pytest
 
 import pva_settings
 from test_plan_vs_actual import mob
-from test_pva_budget import as_admin, drafts, estimate  # noqa: F401
+from test_pva_budget import as_admin, drafts  # noqa: F401
 from test_raken_actuals import (_clean, by_key, card, client, fake, google,  # noqa: F401
                                 project, refresh)
 
@@ -46,8 +46,8 @@ def crews(per_day):
 def linked(fake, per_day, budget=None, drafts=None):
     fake.projects = [project("r-1", "26.501", "Example Clinic")]
     fake.cards = crews(per_day)
-    if drafts is not None and budget is not None:
-        drafts.rows = [estimate("d-1", "Example Clinic", "26.501", budget)]
+    if budget is not None:
+        fake.budgeted = {"26.501": budget}
 
 
 def two_crew_bar(first="2026-11-09", last="2026-11-20", eid="j"):

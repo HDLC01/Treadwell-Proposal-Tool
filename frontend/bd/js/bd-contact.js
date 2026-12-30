@@ -250,6 +250,17 @@
   function ico(name, size) { return BD.icon(name, size || 18); }
   function first() { return BD.firstName(S.c && S.c.name) || "them"; }
   function setting(key) { return BD.setting(S.settings, key); }
+  /** Whose History entry it is (#1174): its own person, who may be someone else at the account. Every
+   *  sentence on an entry names them, never the page's person. */
+  function personOf(i) { return (i && i.contact) || S.c; }
+  function entryFirst(i) { return BD.firstName(personOf(i).name) || "them"; }
+  function ownEntry(i) { return Number(personOf(i).id) === Number(S.c.id); }
+  /** The Name tag on a History line (#1176, GLOSSARY.md "Name tag"): plain for the page's own person, one
+   *  colour for anyone else at the account. */
+  function nameTag(i) {
+    return '<span class="cd-nametag' + (ownEntry(i) ? "" : " is-other") + '">' +
+      esc(personOf(i).name) + "</span>";
+  }
   function archived() { return !!(S.c && S.c.archived_at); }
   /** The person's company, from GET's `account` (falls back to the contact's company ref). */
   function companyName() { return (S.account && S.account.name) || (S.c && S.c.company && S.c.company.name) || "this company"; }
@@ -681,7 +692,7 @@
     var id = Number(btn.getAttribute("data-entry"));
     var i = S.items.map(function (it) { return it.interaction; }).filter(function (x) { return x && x.id === id; })[0];
     if (!i || !i.recording || !i.recording.url) return;
-    transcribe(id, S.c.name, { url: i.recording.url });
+    transcribe(id, personOf(i).name, { url: i.recording.url });
   }
 
   /** May this person make this call's transcript? The one who recorded it, or an admin (the route's rule). */
@@ -1286,7 +1297,7 @@
         return inn ? "Incoming call" : "Call";
       case "voicemail": return inn ? "Voicemail received" : "Voicemail";
       // Which way it went (#867): "Email from Dana" (they sent it) or "Email to Dana" (I sent it).
-      case "email": case "sms": return BD.messageWord(i.kind, i.direction, first());
+      case "email": case "sms": return BD.messageWord(i.kind, i.direction, entryFirst(i));
       default: return BD.LABELS.kind[i.kind] || i.kind;
     }
   }
@@ -1338,7 +1349,7 @@
     var words = kindWord(i) + ", " + when.join(", ");
     return '<li class="tl-item cd-tl-item" data-row="' + n + '" data-interaction="' + esc(i.id) + '">' +
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
-      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
+      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + nameTag(i) + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
       (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>"
         : (i.check && i.check.redoing ? '<p class="cd-tl-note" data-redoing>Claude is writing a new summary.</p>' : "")))) +
@@ -1475,7 +1486,7 @@
     if (!host || !held) return;
     drawEditor(host, {
       action: held.action, date: held.due_date || "", promised: !!held.promised,
-      promisedLabel: first() + " asked for this date", today: S.today,
+      promisedLabel: entryFirst(it) + " asked for this date", today: S.today,
       actionLabel: "What's next", dateLabel: "When",
       // A call left waiting past its step's day, or a step with no day: its words can be fixed and the day kept.
       keepDay: true,
@@ -1629,11 +1640,12 @@
 
   function callHasWords(i) { return !!String(i.summary || "").trim(); }
 
-  /** Draft follow-up email shows under a logged call (can.send, a contact not archived) that has words,
-   *  or a recording or transcript whose summary may still be coming (then it is off, saying why). A
-   *  voicemail, or a plain call with no words and nothing recorded, has none. */
+  /** Draft follow-up email shows under a logged call of the page's own person (#1174), with can.send and
+   *  a contact not archived, that has words, or a recording or transcript whose summary may still be
+   *  coming (then it is off, saying why). A voicemail, or a plain call with no words and nothing
+   *  recorded, has none. */
   function draftShown(i) {
-    return S.canSend && !archived() && !!i && i.kind === "call" &&
+    return S.canSend && !archived() && !!i && ownEntry(i) && i.kind === "call" &&
       (callHasWords(i) || !!(i.recording || i.recording_url || i.transcript));
   }
 
@@ -1758,7 +1770,7 @@
     if (SETTLED_EVENT[e.action]) text = settledWords(e, by);
     return '<li class="tl-item cd-tl-item is-event" data-row="' + n + '">' +
       '<span class="cd-tl-ico" aria-hidden="true">' + ico(m[1], 20) + "</span>" +
-      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span></span>" +
+      '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span>" + nameTag(e) + "</span>" +
       '<span class="cd-tl-when">' + esc(dayWord(it.at)) + "</span></div>" +
       (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (PAGE_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
   }
@@ -1783,7 +1795,7 @@
   }
   function foundSourceHtml(e) {
     var src = webHref(e.source_url);
-    var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "";
+    var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">" + esc(fromWords(e, src)) + "</a>" : "";
     var guess = e.found ? "" : (src ? "A guess." : "A guess, not found on a page.");
     return link || guess ? '<p class="cd-tl-links cd-tl-found">' + link + (guess ? '<span class="cd-tl-guess">' + esc(guess) + "</span>" : "") + "</p>" : "";
   }
@@ -1890,7 +1902,7 @@
     if (!it) return;
     var what = kindWord(it);
     BD.dialog({ title: "Delete this " + what.charAt(0).toLowerCase() + what.slice(1) + "?",
-      text: "It comes off " + first() + "'s history for good. This can't be undone.",
+      text: "It comes off " + entryFirst(it) + "'s history for good. This can't be undone.",
       yes: "Delete", no: "Cancel", danger: true })
       .then(function (yes) {
         if (!yes) { focusOn('[data-act="entry-delete"][data-entry="' + id + '"]', "#cd-hist-h"); return null; }
@@ -2278,7 +2290,9 @@
    *  question 24): a caution pill, and Confirmed / Wrong, remove instead of Use / Not them. One it filled
    *  that somebody has since typed over is an ordinary shown one. */
   function findFilledHtml(d) {
-    return d.unconfirmed ? '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed</span>' : "";
+    if (!d.unconfirmed) return "";
+    return '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed' +
+      (d.provider === "apollo" ? ". From Apollo" : "") + "</span>";
   }
   function findShownStatus(d) { return d.status === "shown" || (d.status === "filled" && !d.unconfirmed); }
 
@@ -2312,12 +2326,15 @@
       '" aria-label="' + esc("Not them: " + shown) + '">Not them</button></div>';
   }
 
+  /** Where a result came from: "From Apollo" (linking the person's Apollo record) or "From <host>". */
+  function fromWords(x, src) { return x.provider === "apollo" ? "From Apollo" : "From " + hostOf(src); }
+
   function findItemHtml(d) {
     var src = webHref(d.source_url);
     return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
       '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + findFilledHtml(d) +
       (d.status === "used" ? '<span class="pill pill-ok cd-find-used">Used</span>' : "") + "</div>" +
-      (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
+      (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">" + esc(fromWords(d, src)) + "</a>" : "") +
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
   }
 

@@ -312,6 +312,37 @@ def test_with_no_job_number_mobilizations_group_by_name_ignoring_case_and_spacin
     assert p["planned_hours"] == 2 * 4 * 8 + 1 * 2 * 8
 
 
+# ── timed events are not jobs ─────────────────────────────────────────────────
+# Every job bar is an all-day event; an event with a time of day is a meeting.
+WEEKLY_MEETING = [{"id": "m%d" % i, "summary": "Sample weekly check-in",
+                   "start": {"dateTime": day + "T09:00:00-06:00"},
+                   "end": {"dateTime": day + "T09:30:00-06:00"}}
+                  for i, day in enumerate(["2026-11-10", "2026-11-17", "2026-11-24",
+                                           "2027-03-02"])]
+
+
+def test_a_timed_meeting_with_the_same_name_every_week_is_not_a_job(client, google):
+    google.events = WEEKLY_MEETING + [mob("a", "26.501, Example Clinic (3)",
+                                          "2026-11-16", "2026-11-20")]
+    body = get(client)
+    assert [p["key"] for p in body["projects"]] == ["job:26.501"]
+    assert body["summary"]["jobs"] == 1
+
+
+def test_an_all_day_bar_with_no_job_number_is_still_a_job(client, google):
+    google.events = [mob("a", "Sample weekly check-in", "2026-11-17", "2026-11-17")]
+    assert [p["key"] for p in rows(client)] == ["name:sampleweeklycheck-in"]
+
+
+def test_the_calendar_view_still_returns_the_timed_event(client, google):
+    google.events = WEEKLY_MEETING
+    r = client.get("/api/project-calendar", params={"start": "2026-11-01", "end": "2026-11-30"})
+    assert r.status_code == 200, r.text
+    events = r.json()["events"]
+    assert [(e["id"], e["all_day"]) for e in events] == [("m0", False), ("m1", False),
+                                                        ("m2", False)]
+
+
 # ── Punches: a job with one is left out ───────────────────────────────────────
 def test_a_punch_joins_the_job_with_its_job_number_and_takes_it_out_of_the_list(client, google):
     google.events = [ACME_1, mob("p", "26.125, Acme Clinic Psych Punch (2) (Lee)",

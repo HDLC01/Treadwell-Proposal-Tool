@@ -50,7 +50,8 @@ def test_danas_timeline(bd_seeded, bd_as_user):
     items = r.json()["items"]
     assert set(r.json()) == {"ok", "items"}
     assert [i["type"] for i in items] == ["event", "interaction", "interaction"]
-    assert items[0]["event"] == {"action": "created", "by": {"id": EMERY, "name": "Emery Stoll"},
+    dana = {"id": 21, "name": "Dana Whitlow", "company": {"id": 10, "name": "Prairie Ridge Builders LLC"}}
+    assert items[0]["event"] == {"action": "created", "contact": dana, "by": {"id": EMERY, "name": "Emery Stoll"},
                                  "detail": "Imported from the workbook"}
     assert items[0]["at"].startswith("2026-11-04T")
     vm, call = items[1], items[2]
@@ -95,9 +96,12 @@ def test_the_timeline_has_event_rows_newest_first_and_a_logged_created_replaces_
     items = bd_as_user(AVERY).get("/api/bd/contacts/21/interactions").json()["items"]
     evs = [i for i in items if i["type"] == "event"]
     assert [e["event"]["action"] for e in evs] == ["created", "confirmed", "owner_changed"]
+    dana = {"id": 21, "name": "Dana Whitlow", "company": {"id": 10, "name": "Prairie Ridge Builders LLC"}}
+    assert [e["event"]["contact"] for e in evs] == [dana] * 3, "every event carries its person (#1174)"
     assert evs[1] == {"type": "event", "at": "2026-11-03T09:00:00-06:00",
-                      "event": {"action": "confirmed", "by": {"id": CASEY, "name": "Casey Moret"}, "detail": None}}
-    assert evs[2]["event"] == {"action": "owner_changed", "by": None, "detail": "Now Blair Fenn"}
+                      "event": {"action": "confirmed", "contact": dana, "by": {"id": CASEY, "name": "Casey Moret"},
+                                "detail": None}}
+    assert evs[2]["event"] == {"action": "owner_changed", "contact": dana, "by": None, "detail": "Now Blair Fenn"}
     ats = [bizdate.parse_ts(i["at"]) for i in items]
     assert ats == sorted(ats, reverse=True)
     events.log_event(bd_db, "created", actor=EMERY, contact_id=21, detail="Imported from the workbook",

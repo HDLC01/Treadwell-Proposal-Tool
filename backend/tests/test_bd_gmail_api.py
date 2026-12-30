@@ -443,7 +443,8 @@ def test_save_makes_a_new_draft_with_the_signature_and_a_quiet_history_line(on, 
     # The history line: an event, by Avery; never an interaction, never a touch.
     items = ok(avery.get("/api/bd/contacts/%d/interactions" % DANA))["items"]
     assert items[0]["type"] == "event" and items[0]["event"] == {
-        "action": "email_drafted", "by": {"id": AVERY, "name": "Avery Quill"}, "detail": None}
+        "action": "email_drafted", "by": {"id": AVERY, "name": "Avery Quill"}, "detail": None,
+        "contact": {"id": DANA, "name": "Dana Whitlow", "company": {"id": 10, "name": "Prairie Ridge Builders LLC"}}}
     assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
     after_contact = bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone()
     assert after_contact == before_contact, "pace, cadence and the last touch never move"
@@ -676,7 +677,7 @@ def test_the_header_save_writes_the_same_draft_and_names_the_call_it_came_from(o
     row = bd_db.execute("select actor_id, contact_id, data from bd.events where kind = 'email_drafted'"
                         " order by id desc limit 1").fetchone()
     assert (row["actor_id"], row["contact_id"]) == (AVERY, DANA)
-    assert row["data"] == {"interaction_id": DANA_CALL, "gmail_draft_id": "r-5571"}
+    assert row["data"] == {"interaction_id": DANA_CALL, "gmail_draft_id": "r-5571", "company_id": 10}
     assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
     assert bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone() == before_contact, \
         "never a touch"
@@ -689,7 +690,7 @@ def test_a_check_in_saves_with_no_call(on, bd_as_user, bd_client, bd_db):
         got = ok(avery.post(contact_save_url(PRIYA), json=dict({"subject": "Checking in", "body": "Hi Priya."}, **extra)))
         assert got["draft"]["interaction_id"] is None and got["draft"]["to"] == "priya@cedarcreek.example.com"
         row = bd_db.execute("select data from bd.events where kind = 'email_drafted' order by id desc limit 1").fetchone()
-        assert row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571"}
+        assert row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571", "company_id": 14}
 
 
 @pytest.mark.parametrize("value", ["101", True, 1.5], ids=["text", "bool", "float"])
@@ -714,7 +715,8 @@ def test_a_call_that_is_not_one_of_this_contacts_saves_as_a_check_in(on, bd_as_u
     assert got["draft"]["interaction_id"] is None and got["draft"]["to"] == DANA_EMAIL
     row = bd_db.execute("select contact_id, data from bd.events where kind = 'email_drafted'"
                         " order by id desc limit 1").fetchone()
-    assert row["contact_id"] == DANA and row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571"}
+    assert row["contact_id"] == DANA and row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571",
+                                                       "company_id": 10}
 
 
 def test_kept_words_from_a_call_deleted_since_the_preview_still_save(on, bd_as_user, bd_client, bd_db):

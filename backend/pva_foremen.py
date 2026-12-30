@@ -1,11 +1,12 @@
 """Project Analytics, the Foremen figures (#951, spec #946): who brought finished jobs in under budget.
 
 Plan vs Actual drops a job 14 days after its Deadline. The Foremen tab looks at the whole Central
-year: every finished job whose Actual hours came in below its Budget, credited to one Foreman, and
-every job left out, with its Deadline and why. The page (ticket 2) filters them by period, adds
+year: every finished job whose Actual hours came in below its Budgeted hours, credited to one
+Foreman, and every job left out, with its Deadline and why. The page (ticket 2) filters them by period, adds
 them up and sorts; the rules live here, worked out on every GET from the calendar read Plan vs
 Actual already made and the kept Raken reads, with no Raken call. The words are GLOSSARY.md's:
-Foreman, Deadline, Budget, Actual hours, Budgeted workdays, Punch, Not linked, Hours under, % under.
+Foreman, Deadline, Budgeted hours, Actual hours, Budgeted workdays, Punch, Not linked, Hours under,
+% under.
 
 WHICH JOBS. The calendar's bars are grouped into jobs exactly as Plan vs Actual groups them
 (plan_vs_actual._group, handed in); a Punch that matches no job is no job and is not counted
@@ -14,17 +15,17 @@ non-Punch bar's last day. A job is a candidate when its Deadline is in today's C
 today is after it. In order, a candidate is:
   * left out, REASON_PUNCH, when it has a Punch anywhere on the calendar read;
   * left out, REASON_NOT_LINKED, when it is not linked to Raken (raken_actuals' one link rule);
-  * left out, REASON_NO_BUDGET, with no found or confirmed Budget: a suggestion, no estimate, or
-    an estimate with no man-hours; REASON_BUDGET_BEING_READ when the estimates could not be read
-    or Dropbox is still being looked in (decision 7: its own line, never "no Budget");
+  * left out, REASON_NO_BUDGET, with no budget in Raken (none, or cost codes adding up to 0);
+    REASON_BUDGET_BEING_READ when the Raken budget was not read (its own line, never "no budget");
   * left out, REASON_HOURS_NOT_READ, when the Raken reads kept do not cover it from its Start
     through its Deadline, so it is never shown on part of its hours. A sixth reason beside the
     five the ticket names (the GLOSSARY's Foremen entry lists it): the longer Raken read has not
     reached the job yet, or has been failing for longer than Plan vs Actual keeps a job;
-  * neither shown nor counted when its Actual hours are equal to or above its Budget;
+  * neither shown nor counted when its Actual hours are equal to or above its Budgeted hours;
   * left out, REASON_NO_FOREMAN, when none of its bars names a Foreman (decision 2);
-  * otherwise shown, with its Budget, Actual hours, Hours under (Budget - Actual hours) and % under
-    (Hours under / Budget x 100). Unrounded to the hundredth: the page rounds (decision 10).
+  * otherwise shown, with its Budgeted hours, Actual hours, Hours under (Budgeted hours - Actual
+    hours) and % under (Hours under / Budgeted hours x 100). Unrounded to the hundredth: the page
+    rounds (decision 10).
 
 WHOSE JOB. Each Foreman named on the job's bars has the distinct Workdays of their own bars (a day
 on two of their bars counted once). The most wins the whole job. A tie goes to the Foreman of the
@@ -32,13 +33,11 @@ latest bar naming one of the tied Foremen (latest last day, then latest start; d
 are matched ignoring capitals and extra spaces; the row shows the spelling used most on the
 calendar read (decision 4), of equal counts the first in sort order.
 
-THE BUDGET. The job's Budget is pva_budget's, by the same rules as Plan vs Actual's. A job Plan vs
-Actual lists takes its row's budget; the others are set by pva_budget.apply's `extra` (needs_budget
-says which), after Plan vs Actual's rows, and are never handed to pva_claude: the Foremen jobs'
-budget lookup asks Claude nothing (decision 17). An admin's confirmed link counts on the next GET.
-A job left out for no Budget carries its budget and Work type, so an admin confirms or picks its
-estimate from the Foremen tab with Plan vs Actual's own confirm (#953, decision 6): the budget-link
-route, admin-only, which answers with these figures worked out again.
+THE BUDGET. The job's Budgeted hours are its allowance (pva_allowance), by the same rules as
+Plan vs Actual's. A job Plan vs Actual lists takes its row's budget; the others are set by
+pva_allowance.apply's `extra` (needs_budget says which), after Plan vs Actual's rows, and are never
+handed to pva_claude: the Foremen jobs' budget lookup asks Claude nothing (decision 17). A job left
+out for no budget is listed on the Foremen tab; its budget is added in Raken.
 """
 from __future__ import annotations
 
@@ -47,7 +46,7 @@ import datetime as _dt
 import logging
 from typing import Any, Dict, Iterable, List, Optional, Set
 
-import pva_budget
+import pva_allowance
 import raken_actuals
 
 log = logging.getLogger("treadwell.pva_foremen")
@@ -150,9 +149,9 @@ def read_from(jobs: Iterable[Dict[str, Any]], floor: _dt.date) -> Optional[_dt.d
 
 def needs_budget(jobs: Iterable[Dict[str, Any]], listed: Iterable[str],
                  side: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The candidates whose Budget must be looked up for the Foremen figures (pva_budget.apply's
-    `extra`): no Punch, linked to Raken (its hours read or not), and not listed on Plan vs Actual (a listed job takes its
-    row's budget). A job left out before its Budget counts needs no lookup."""
+    """The candidates whose budget must be looked up for the Foremen figures (pva_allowance.apply's
+    `extra`): no Punch, linked to Raken (its hours read or not), and not listed on Plan vs Actual
+    (a listed job takes its row's budget). A job left out before its budget counts needs no lookup."""
     listed = set(listed)
     sides = side.get("jobs") or {}
     return [j for j in jobs if not j["punch"] and j["key"] not in listed
@@ -160,13 +159,11 @@ def needs_budget(jobs: Iterable[Dict[str, Any]], listed: Iterable[str],
                                                              REASON_HOURS_NOT_READ)]
 
 
-def _budget_reason(budget: Any) -> Optional[str]:
-    """None when the budget counts (found or confirmed, with hours), else why it does not."""
-    b = budget if isinstance(budget, dict) else {}
-    hours = b.get("budgeted_hours")
-    if b.get("state") == pva_budget.STATE_FOUND and isinstance(hours, (int, float)) and hours > 0:
+def _budget_reason(allowance: pva_allowance.Allowance) -> Optional[str]:
+    """None when the allowance counts (shown, with hours), else why it does not."""
+    if allowance.state == pva_allowance.SHOWN and allowance.hours > 0:
         return None
-    if not b or b.get("state") == pva_budget.STATE_NOT_READ or b.get("looking"):
+    if allowance.state == pva_allowance.NOT_READ:
         return REASON_BUDGET_BEING_READ
     return REASON_NO_BUDGET
 
@@ -175,22 +172,22 @@ def figures(jobs: Iterable[Dict[str, Any]], listed_rows: Iterable[Dict[str, Any]
             side: Dict[str, Any]) -> Dict[str, Any]:
     """The response's "foremen": {"raken": the Raken block (raken_actuals.foremen_side), "jobs":
     the jobs shown, "left_out": the jobs left out, each with its Deadline and reason, and one left
-    out for no Budget with its "budget" and "work_type" (#953)}. `jobs` are
+    out for no budget with its "budget" and "work_type" (#953)}. `jobs` are
     the candidates, the extra ones with their budget set; `listed_rows` Plan vs Actual's rows,
-    whose budget a listed job takes. Nothing is shown until Raken has been read."""
-    out: Dict[str, Any] = {"raken": side["raken"], "jobs": [], "left_out": []}
+    whose budget a listed job takes. Nothing is shown until Raken has been read. "budget_sources"
+    gives each shown job's allowance source by its key (#1163)."""
+    out: Dict[str, Any] = {"raken": side["raken"], "jobs": [], "left_out": [],
+                           "budget_sources": {}}
     if not side.get("read"):
         return out
-    budgets = {r["key"]: r.get("budget") for r in listed_rows}
+    listed = {r["key"]: r for r in listed_rows}
     sides = side.get("jobs") or {}
 
     def leave(j: Dict[str, Any], reason: str, budget: Any = None) -> None:
         row = {"key": j["key"], "job_number": j["job_number"], "name": j["name"],
                "deadline": j["deadline"], "reason": reason}
         if reason == REASON_NO_BUDGET:
-            # What an admin needs to confirm or pick its estimate from the Foremen tab (#953):
-            # the budget as Plan vs Actual's row carries it (its link key, the suggestion, why
-            # none) and the Work type the picker reads a Dropbox workbook on.
+            # The budget as Plan vs Actual's row carries it, and the Work type (#953).
             row.update(budget=budget, work_type=j.get("work_type"))
         out["left_out"].append(row)
 
@@ -202,21 +199,23 @@ def figures(jobs: Iterable[Dict[str, Any]], listed_rows: Iterable[Dict[str, Any]
         if r.get("state") not in (raken_actuals.STATE_LINKED, REASON_HOURS_NOT_READ):
             leave(j, REASON_NOT_LINKED)
             continue
-        budget = budgets[j["key"]] if j["key"] in budgets else j.get("budget")
-        why = _budget_reason(budget)
+        of_row = listed.get(j["key"], j)
+        allowance = pva_allowance.of(of_row)
+        why = _budget_reason(allowance)
         if why:
-            leave(j, why, budget)
+            leave(j, why, of_row.get("budget"))
             continue
         if r["state"] == REASON_HOURS_NOT_READ:
             leave(j, REASON_HOURS_NOT_READ)
             continue
-        allowed, actual = float(budget["budgeted_hours"]), float(r["actual_hours"])
+        allowed, actual = float(allowance.hours), float(r["actual_hours"])
         if actual >= allowed:
             continue                                   # on or over budget: neither shown nor counted
         if not j["foreman"]:
             leave(j, REASON_NO_FOREMAN)
             continue
         under = round(allowed - actual, 2)
+        out["budget_sources"][j["key"]] = allowance.source
         out["jobs"].append({"key": j["key"], "job_number": j["job_number"], "name": j["name"],
                             "deadline": j["deadline"], "foreman": j["foreman"],
                             "budget_hours": round(allowed, 2), "actual_hours": round(actual, 2),
@@ -231,4 +230,4 @@ def unavailable(side: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                                                  "as_of": None, "read_from": None,
                                                  "through": None, "stale": False})
     block["message"] = ERR_BUILD
-    return {"raken": block, "jobs": [], "left_out": []}
+    return {"raken": block, "jobs": [], "left_out": [], "budget_sources": {}}

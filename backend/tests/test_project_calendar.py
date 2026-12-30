@@ -178,7 +178,7 @@ def test_the_response_has_every_contract_field(client, source):
     assert set(ev) == {"id", "title", "name", "job_number", "crew_size", "mobilization",
                        "foreman", "is_punch", "prevailing_wage", "night_work", "color_id",
                        "color", "work_type", "start", "last_day", "workdays", "deadline",
-                       "project", "html_link"}
+                       "all_day", "project", "html_link"}
     assert ev["id"] == "e1"
     assert ev["title"] == "26.125, Acme Clinic Psych (6) (Pat)"
     assert ev["html_link"] == "https://calendar.example/event?eid=e1"

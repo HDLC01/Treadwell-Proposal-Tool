@@ -149,7 +149,8 @@ def results_waiting_sql(c: str, kind: str) -> str:
     """SQL, true while contact `c`'s email (kind "email") or phone ("phone") is "results waiting". `c` is the
     alias of a contacts or contacts_summary row in the caller's query (a constant of the caller's own)."""
     return ("(nullif(btrim(" + c + "." + kind + "), '') is null and exists (select 1 from found_details fdw"
-            " where fdw.contact_id = " + c + ".id and fdw.kind = '" + kind + "' and fdw.status = 'shown'))")
+            " where fdw.contact_id = " + c + ".id and fdw.kind = '" + kind + "' and fdw.status = 'shown'"
+            " and not fdw.moved))")
 
 
 CONTACT_SELECT = ("select cs.*,"

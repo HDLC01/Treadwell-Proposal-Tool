@@ -180,9 +180,9 @@
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
-    /* After a restart, where the budget bar will be while the budget is still being read from
-       Dropbox (#954): it may wrap rather than widen the column. */
-    .pva td small.reading { white-space:normal; font-style:italic; }
+    /* Where the budget bar would be on a job with no Budgeted hours (#1165): it may wrap rather
+       than widen the column. */
+    .pva td small.nobudget { white-space:normal; font-style:italic; }
     /* The Projected total hours cell is one button (Hanz, 2026-12-05): it shows where the budget
        came from in the headings' label box. It keeps the cell's look; the dotted line under the
        figure says a label is there, as under a heading. */
@@ -360,9 +360,7 @@
       min-width:0; }
     .fm-nb-job:first-child { border-top:0; }
     .fm-nb-head { margin:0; font-weight:600; overflow-wrap:anywhere; }
-    .fm-nb-facts { margin:2px 0 6px; color:var(--ink-v); overflow-wrap:anywhere; }
-    .fm-nb-job .pd-est-line { font-weight:500; margin:0 0 4px; }
-    .fm-nb-job .pd-est-list { margin:0 0 4px; }
+    .fm-nb-facts { margin:2px 0 0; color:var(--ink-v); overflow-wrap:anywhere; }
     .pva-only .pva { min-width:560px; }
     .chip.warn { background:#fdf5e8; color:var(--warn); }
     .pva-foot { color:var(--ink-mut); font-size:12px; margin:10px 2px 0; }
@@ -506,26 +504,10 @@
     .pd-work { margin:0; padding-left:18px; font-size:13px; line-height:1.5;
       font-variant-numeric:tabular-nums; }
     .pd-work li { overflow-wrap:anywhere; }
-    /* The estimate behind the Budget (#877, js/plan-vs-actual.js paintEstimate). */
+    /* The Foremen tab's estimate picker (js/foremen.js). */
     .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
     .btn.primary:hover { background:var(--red-dark); }
     .btn.primary:disabled { color:var(--ink-mut); background:var(--surf-low); border-color:var(--line); }
-    .pd-est-line { font-weight:600; margin:0 0 6px; }
-    .pd-est-list { list-style:none; margin:0 0 8px; padding:0; }
-    .pd-est-list li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:8px 0;
-      border-top:1px solid var(--line-soft); font-size:13px; }
-    .pd-est-list li:first-child { border-top:0; }
-    .pd-est-name { font-weight:600; overflow-wrap:anywhere; }
-    .pd-est-hours { color:var(--ink-v); font-variant-numeric:tabular-nums; }
-    .pd-est-file { color:var(--ink-v); overflow-wrap:anywhere; min-width:0; }
-    .pd-est-list .btn { margin-left:auto; }
-    .pd-est-actions { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 0; }
-    .pd-est-pick { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
-    .pd-est-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; }
-    .pd-est-search label { font:600 12px system-ui; color:var(--ink-v); }
-    .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
-    .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
-    .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their
@@ -725,7 +707,7 @@
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Actual workdays</button></th>
                   <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Budgeted crew size</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">Actual crew size</button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Budgeted hours</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Booked hours</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours</button></th>
                   <!-- Hanz, 2026-12-14: the hours still to come, so the row reads Actual hours +
                        Projected additional hours = Projected total hours. -->
@@ -757,7 +739,7 @@
           <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1"
             aria-label="Hours a day" />
           <button type="button" id="pva-hours-save" class="btn">Save</button>
-          <span class="pva-hours-why">Counts for Budgeted hours and Projected total hours.</span>
+          <span class="pva-hours-why">Counts for Booked hours and Projected total hours.</span>
           <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
         </p>
       </div>
@@ -801,33 +783,10 @@
         <div id="pd-chips" class="pd-chips"></div>
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
-          <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
-            <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budget: the estimate</button></h3>
-            <p class="note">The man-hours of the job's estimate in the tool, found by its Job
-              number, else by its name; with none in the tool, of the newest estimate workbook in
-              the job's Dropbox folder.</p>
-            <p id="pd-est-line" class="pd-est-line"></p>
-            <ul id="pd-est-list" class="pd-est-list"></ul>
-            <p id="pd-est-why" class="pd-est-msg" hidden></p>
-            <p id="pd-est-skip" class="pd-est-msg" hidden></p>
-            <div id="pd-est-actions" class="pd-est-actions" hidden></div>
-            <div id="pd-est-pick" class="pd-est-pick" hidden>
-              <div class="pd-est-search">
-                <label for="pd-est-q">Find an estimate</label>
-                <input id="pd-est-q" class="tw-search" type="search" maxlength="200"
-                  autocomplete="off" placeholder="Name or Job number" />
-                <button type="button" id="pd-est-cancel" class="btn">Cancel</button>
-              </div>
-              <p id="pd-est-warn" class="pd-est-warn" hidden></p>
-              <ul id="pd-est-options" class="pd-est-list" aria-label="Estimates"></ul>
-              <p id="pd-est-pmsg" class="pd-est-msg" role="status"></p>
-            </div>
-            <p id="pd-est-msg" class="pd-est-msg" role="status" hidden></p>
-          </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
             <p class="note">One column per Workday the calendar booked. Under each day, its
-              Actual hours over its budgeted hours that day.</p>
+              Actual hours over its booked hours that day.</p>
             <div class="pd-chart-scroll">
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>
@@ -898,7 +857,7 @@
          each Foreman's jobs and sorts. Picking a period never asks the server again. -->
     <section id="panel-foremen" role="tabpanel" aria-labelledby="tab-foremen" hidden>
       <p class="fm-hint">Finished jobs that came in under budget, by the Foreman who ran them. A job
-        counts once today is after its Deadline and its Actual hours are below its Budget. Jobs
+        counts once today is after its Deadline and its Actual hours are below its Budgeted hours. Jobs
         still running, on budget or over budget are not shown or counted.</p>
       <div class="pva-bar">
         <span class="pva-f"><label for="fm-period">Period</label>
@@ -918,14 +877,14 @@
         <ul id="fm-key" class="fm-key" aria-label="How to read the bars" hidden>
           <li><span class="fm-sw fm-sw-act" aria-hidden="true"></span>Actual hours</li>
           <li><span class="fm-sw fm-sw-und" aria-hidden="true"></span>Hours under</li>
-          <li>The whole bar is the Budget</li>
+          <li>The whole bar is the Budgeted hours</li>
         </ul>
         <!-- With the cards in the table's place (less than 700px of room), the table's headings'
              labels: the same .tip buttons, keys and order as its <thead>. -->
         <p id="fm-card-help" class="fm-card-help" hidden><span>What each figure means:</span>
           <button type="button" class="tip" data-help="fm_foreman">Foreman and job</button>
           <button type="button" class="tip" data-help="fm_deadline">Deadline</button>
-          <button type="button" class="tip" data-help="fm_budget">Budget</button>
+          <button type="button" class="tip" data-help="fm_budget">Budgeted hours</button>
           <button type="button" class="tip" data-help="fm_actual">Actual hours</button>
           <button type="button" class="tip" data-help="fm_under">Hours under</button>
           <button type="button" class="tip" data-help="fm_percent">% under</button></p>
@@ -941,7 +900,7 @@
                 <tr>
                   <th scope="col"><button type="button" class="tip" data-help="fm_foreman">Foreman and job</button></th>
                   <th scope="col"><button type="button" class="tip" data-help="fm_deadline">Deadline</button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_budget">Budget</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_budget">Budgeted hours</button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="fm_actual">Actual hours</button></th>
                   <th scope="col" class="fm-under"><button type="button" class="tip" data-help="fm_under">Hours under</button></th>
                   <th scope="col" class="num"><button type="button" class="tip" data-help="fm_percent">% under</button></th>
@@ -955,25 +914,10 @@
           <h2 id="fm-out-title" class="pva-h2"><button type="button" class="tip" data-help="fm_left_out">Left out</button></h2>
           <ul id="fm-out-list" class="fm-out-list"></ul>
           <p id="fm-out-empty" class="note" hidden></p>
-          <!-- The jobs behind "No found or confirmed Budget" (#953), opened from its count. An
-               admin confirms or picks a job's estimate here with Plan vs Actual's own confirm;
-               everyone else reads the list. -->
+          <!-- The jobs behind "No budget in Raken" (#953), opened from its count. -->
           <div id="fm-nb" class="fm-nb" hidden>
-            <ul id="fm-nb-list" class="fm-nb-list" aria-label="Jobs with no found or confirmed Budget"></ul>
-            <div id="fm-pick" class="pd-est-pick fm-pick" hidden>
-              <p id="fm-pick-title" class="pd-est-line"></p>
-              <div class="pd-est-search">
-                <label for="fm-pick-q">Find an estimate</label>
-                <input id="fm-pick-q" class="tw-search" type="search" maxlength="200"
-                  autocomplete="off" placeholder="Name or Job number" />
-                <button type="button" id="fm-pick-cancel" class="btn">Cancel</button>
-              </div>
-              <ul id="fm-pick-options" class="pd-est-list" aria-label="Estimates"></ul>
-              <p id="fm-pick-msg" class="pd-est-msg" role="status"></p>
-            </div>
+            <ul id="fm-nb-list" class="fm-nb-list" aria-label="Jobs with no budget in Raken"></ul>
           </div>
-          <!-- Outside the list, so "Saved." still shows when the last job on it has left. -->
-          <p id="fm-nb-msg" class="pd-est-msg" role="status" tabindex="-1" hidden></p>
         </section>
       </div>
     </section>
